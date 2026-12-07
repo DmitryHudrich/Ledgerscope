@@ -546,7 +546,7 @@ pub struct LimitsResponse {
     max_depth: u32,
     max_nodes: usize,
     max_edges: usize,
-    max_blocks: u64,
+    max_blocks: Option<u64>,
 }
 
 impl From<ExploreLimits> for LimitsResponse {

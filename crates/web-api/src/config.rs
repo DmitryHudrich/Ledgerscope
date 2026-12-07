@@ -20,7 +20,6 @@ const DEFAULT_MAX_ROOTS: usize = 64;
 const DEFAULT_MAX_DEPTH: u32 = 5;
 const DEFAULT_MAX_NODES: usize = 5_000;
 const DEFAULT_MAX_EDGES: usize = 20_000;
-const DEFAULT_MAX_BLOCKS: u64 = 100_000;
 const DEFAULT_WINDOW_BLOCKS: u64 = 96;
 const DEFAULT_BATCH_BLOCKS: usize = 10;
 const DEFAULT_AWS_PUBLIC_URL: &str = "https://aws-public-blockchain.s3.us-east-2.amazonaws.com/";
@@ -196,7 +195,7 @@ pub struct GraphConfig {
     pub max_depth: u32,
     pub max_nodes: usize,
     pub max_edges: usize,
-    pub max_blocks: u64,
+    pub max_blocks: Option<u64>,
 }
 
 impl Default for GraphConfig {
@@ -206,7 +205,7 @@ impl Default for GraphConfig {
             max_depth: DEFAULT_MAX_DEPTH,
             max_nodes: DEFAULT_MAX_NODES,
             max_edges: DEFAULT_MAX_EDGES,
-            max_blocks: DEFAULT_MAX_BLOCKS,
+            max_blocks: None,
         }
     }
 }
@@ -641,9 +640,11 @@ impl Config {
             self.graph.max_edges = edges.parse().context("GRAPH_MAX_EDGES must be a number")?;
         }
         if let Some(blocks) = env_set("GRAPH_MAX_BLOCKS") {
-            self.graph.max_blocks = blocks
-                .parse()
-                .context("GRAPH_MAX_BLOCKS must be a number")?;
+            self.graph.max_blocks = Some(
+                blocks
+                    .parse()
+                    .context("GRAPH_MAX_BLOCKS must be a number")?,
+            );
         }
 
         Ok(())
@@ -696,7 +697,7 @@ impl Config {
             "graph.max_edges must be at least 1"
         );
         anyhow::ensure!(
-            self.graph.max_blocks > 0,
+            self.graph.max_blocks != Some(0),
             "graph.max_blocks must be at least 1"
         );
 

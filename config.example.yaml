@@ -55,7 +55,6 @@ graph:
   max_depth: ${GRAPH_MAX_DEPTH:-5}
   max_nodes: ${GRAPH_MAX_NODES:-5000}
   max_edges: ${GRAPH_MAX_EDGES:-20000}
-  max_blocks: ${GRAPH_MAX_BLOCKS:-100000}
 
 indexer:
   window_blocks: ${INDEXER_WINDOW_BLOCKS:-96}

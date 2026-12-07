@@ -194,7 +194,7 @@ pub struct ExploreLimits {
     pub max_depth: u32,
     pub max_nodes: usize,
     pub max_edges: usize,
-    pub max_blocks: u64,
+    pub max_blocks: Option<u64>,
 }
 
 impl Default for ExploreLimits {
@@ -204,7 +204,7 @@ impl Default for ExploreLimits {
             max_depth: 5,
             max_nodes: 5_000,
             max_edges: 20_000,
-            max_blocks: 100_000,
+            max_blocks: None,
         }
     }
 }
@@ -633,8 +633,10 @@ impl EthExplorer {
             return Err(ExploreError::TooDeep(self.limits.max_depth));
         }
         let total: u64 = request.spans.iter().map(BlockRange::block_count).sum();
-        if total > self.limits.max_blocks {
-            return Err(ExploreError::SpanTooWide(self.limits.max_blocks));
+        if let Some(limit) = self.limits.max_blocks
+            && total > limit
+        {
+            return Err(ExploreError::SpanTooWide(limit));
         }
 
         Ok(())

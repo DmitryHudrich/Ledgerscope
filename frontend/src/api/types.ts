@@ -233,7 +233,7 @@ export interface GraphLimits {
   max_depth: number;
   max_nodes: number;
   max_edges: number;
-  max_blocks: number;
+  max_blocks: number | null;
 }
 
 export interface CoverageResponse {

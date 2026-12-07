@@ -86,7 +86,7 @@ import { useMonitor, type Health } from './lib/useMonitor';
 import { readPalette, useTheme, type VizPalette } from './lib/theme';
 
 const INITIAL_SELECTION: BlockBounds = { from: 21_000_000, to: 21_000_010 };
-const FALLBACK_LIMITS = { maxDepth: 5, maxRoots: 64, maxBlocks: 100_000 };
+const FALLBACK_LIMITS = { maxDepth: 5, maxRoots: 64, maxBlocks: Number.POSITIVE_INFINITY };
 const HEAD_WINDOW = 100;
 const ANNOTATIONS_KEY = 'ledgerscope:annotations:v1';
 function readAnnotations(): Annotation[] {
@@ -509,7 +509,7 @@ export default function App() {
   useEffect(() => {
     if (!coverageLoaded || snapped.current) return;
     snapped.current = true;
-    const next = coverage ? storedSelection(coverage, coverage.limits.max_blocks) : null;
+    const next = coverage ? storedSelection(coverage, coverage.limits.max_blocks ?? FALLBACK_LIMITS.maxBlocks) : null;
     if (next) {
       setRanges(next);
       setActiveRange(next.length - 1);
