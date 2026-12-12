@@ -123,7 +123,6 @@ groups:
       - api.nile.trongrid.io
       - nile.trongrid.io
       - api.nileex.io
-      - api.tronstack.io
       - tron-rpc.publicnode.com
       - tron-evm-rpc.publicnode.com
       - tron.publicnode.com

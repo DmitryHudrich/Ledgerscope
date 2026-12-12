@@ -142,7 +142,6 @@ groups:
       - api.trongrid.io
       - "*.trongrid.io"
       - grpc.trongrid.io
-      - api.tronstack.io
       - tron-rpc.publicnode.com
       - tron-evm-rpc.publicnode.com
       - tron.publicnode.com

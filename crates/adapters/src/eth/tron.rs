@@ -31,7 +31,6 @@ const MAINNET_NODES: &[&str] = &[
     "https://api.trongrid.io",
     "https://tron-rpc.publicnode.com",
     "https://tron.publicnode.com",
-    "https://api.tronstack.io",
     "https://tron.api.pocket.network",
     "https://tron-mainnet.gateway.tatum.io",
 ];
