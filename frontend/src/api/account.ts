@@ -30,6 +30,7 @@ export interface Team {
 export interface Me {
   user: User;
   teams: Team[];
+  registry_curator?: boolean;
 }
 
 export interface Member {

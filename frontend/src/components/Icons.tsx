@@ -2,7 +2,7 @@ import type { SVGProps } from 'react';
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number };
 
-function Icon({ size = 16, children, ...rest }: IconProps) {
+function Icon({ size = 14, children, ...rest }: IconProps) {
   return (
     <svg
       width={size}
@@ -10,7 +10,7 @@ function Icon({ size = 16, children, ...rest }: IconProps) {
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.5}
+      strokeWidth={1.35}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -214,5 +214,104 @@ export const IconFocus = (p: IconProps) => (
   <Icon {...p}>
     <circle cx="8" cy="8" r="2.4" fill="currentColor" stroke="none" />
     <circle cx="8" cy="8" r="5.6" strokeDasharray="1.8 1.9" opacity=".55" />
+  </Icon>
+);
+
+export const IconSave = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 3h8l2 2v8H3z" />
+    <path d="M5.5 3v3.5h4V3M5.5 13V9.5h5V13" />
+  </Icon>
+);
+
+export const IconShare = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="4" cy="8" r="1.6" />
+    <circle cx="12" cy="4" r="1.6" />
+    <circle cx="12" cy="12" r="1.6" />
+    <path d="M5.4 7.2 10.6 4.8M5.4 8.8l5.2 2.4" />
+  </Icon>
+);
+
+export const IconSnapshot = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2" y="5" width="12" height="8.5" rx="1.5" />
+    <circle cx="8" cy="9.2" r="2.2" />
+    <path d="M5.5 5 6.5 3h3l1 2" />
+  </Icon>
+);
+
+export const IconFolder = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2 4.5h4l1.5 1.5H14v6.5H2z" />
+  </Icon>
+);
+
+export const IconPulse = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M1.5 8h3l1.5-4 3 8 1.5-4h4" />
+  </Icon>
+);
+
+export const IconServer = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2.5" y="3" width="11" height="4" rx="1" />
+    <rect x="2.5" y="9" width="11" height="4" rx="1" />
+    <path d="M5 5h.01M5 11h.01" />
+  </Icon>
+);
+
+export const IconUsers = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="6" cy="6" r="2.2" />
+    <path d="M2 13c0-2.2 1.8-3.6 4-3.6s4 1.4 4 3.6" />
+    <path d="M10.5 4.2a2 2 0 0 1 0 3.6M12 9.6c1.2.5 2 1.6 2 3.4" />
+  </Icon>
+);
+
+export const IconTag = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2.5 8.5V3h5.5l6 6-5.5 5.5z" />
+    <circle cx="5.5" cy="6" r=".8" />
+  </Icon>
+);
+
+export const IconBuilding = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3.5" y="2.5" width="9" height="11" />
+    <path d="M6 5.5h1M9 5.5h1M6 8h1M9 8h1M7 13.5V11h2v2.5" />
+  </Icon>
+);
+
+export const IconInbox = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2 9l1.5-5.5h9L14 9v4H2z" />
+    <path d="M2 9h3.5l.5 1.5h4l.5-1.5H14" />
+  </Icon>
+);
+
+export const IconSettings = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 5h10M3 11h10" />
+    <circle cx="6" cy="5" r="1.6" />
+    <circle cx="10" cy="11" r="1.6" />
+  </Icon>
+);
+
+export const IconRows = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
+  </Icon>
+);
+
+export const IconTimeline = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 13V8M6.5 13V3.5M10 13V6M13.5 13V9" />
+  </Icon>
+);
+
+export const IconPin = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M9.6 2.4l4 4-1.9.8-2.3 2.3.5 2.4-1.2 1.2-2.6-2.6-3.6 3.6M6.5 6.1l-2.2-.4 1.2-1.2 2.4.4z" />
   </Icon>
 );

@@ -42,10 +42,10 @@ export function Button({
     <button
       type={type}
       className={cx(
-        'inline-flex cursor-pointer items-center justify-center gap-[6px] whitespace-nowrap rounded-ui-sm border [transition:background_120ms_ease,border-color_120ms_ease,transform_80ms_ease] active:not-disabled:translate-y-px disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] aria-pressed:bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] aria-pressed:text-accent aria-pressed:hover:border-[color-mix(in_srgb,var(--accent)_58%,transparent)] aria-pressed:hover:bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] aria-pressed:hover:text-accent',
+        'inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-ui-sm border [transition:background_120ms_ease,border-color_120ms_ease,transform_80ms_ease] active:not-disabled:translate-y-px disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:border-[color-mix(in_srgb,var(--accent)_45%,transparent)] aria-pressed:bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] aria-pressed:text-accent aria-pressed:hover:border-[color-mix(in_srgb,var(--accent)_58%,transparent)] aria-pressed:hover:bg-[color-mix(in_srgb,var(--accent)_22%,transparent)] aria-pressed:hover:text-accent',
         focusRing,
         buttonVariant[variant],
-        icon ? 'size-8 p-0 [&_svg]:shrink-0' : 'h-[30px] px-3',
+        icon ? 'size-6 p-0 [&_svg]:shrink-0' : 'h-6 px-2 text-xs',
         className,
       )}
       {...props}
@@ -61,7 +61,7 @@ export function Input({ invalid = false, className, ...props }: InputProps) {
   return (
     <input
       className={cx(
-        'h-[30px] min-w-0 rounded-ui-sm border border-hairline bg-plane px-[10px] text-inherit [transition:border-color_120ms_ease,box-shadow_120ms_ease] hover:border-hairline-strong focus:border-accent focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_22%,transparent)] focus:outline-none',
+        'h-6 min-w-0 rounded-ui-sm border border-hairline bg-plane px-2 text-xs text-inherit [transition:border-color_120ms_ease,box-shadow_120ms_ease] hover:border-hairline-strong focus:border-accent focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_22%,transparent)] focus:outline-none',
         focusRing,
         invalid && 'border-critical hover:border-critical',
         className,
@@ -136,7 +136,7 @@ export function Panel<T extends ElementType = 'div'>({
 export function PanelSection({ className, ...props }: HTMLAttributes<HTMLElement>) {
   return (
     <section
-      className={cx('border-b border-hairline p-[14px] last:border-b-0', className)}
+      className={cx('border-b border-hairline p-2.5 last:border-b-0', className)}
       {...props}
     />
   );

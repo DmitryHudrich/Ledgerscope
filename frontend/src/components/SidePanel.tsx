@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from 'react';
 
+import { PinButton } from './PinButton';
+
 import type { GraphRoot } from '../api/types';
 import type { IpWalletLink } from '../api/tls';
 import type { LabelMode } from '../graph/draw';
@@ -14,13 +16,7 @@ import {
 } from '../lib/format';
 import {
   IconClose,
-  IconFilter,
-  IconFit,
-  IconGroups,
-  IconLegend,
-  IconOverview,
   IconSearch,
-  IconTarget,
 } from './Icons';
 import {
   Badge,
@@ -35,14 +31,13 @@ import {
   RangeInput,
   Stat,
   StatGrid,
-  Tooltip,
   cx,
 } from './ui';
 import { displayAddress, nativeSymbol } from '../lib/chain';
 import { BlockSpanText } from './BlockSpanText';
 import { CopyAddress } from './CopyAddress';
 
-export type WorkspacePanel = 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls';
+export type WorkspacePanel = 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline';
 
 interface Props {
   model: GraphModel;
@@ -55,7 +50,6 @@ interface Props {
   matchCount: number;
   activePanel: WorkspacePanel | null;
   onPanelChange: (next: WorkspacePanel | null) => void;
-  activeFilterCount: number;
   onResetFilters: () => void;
   onRootRemove: (address: string) => void;
   onRootDepthChange: (address: string, depth: number) => void;
@@ -64,8 +58,13 @@ interface Props {
   labelMode: LabelMode;
   onLabelModeChange: (next: LabelMode) => void;
   groupsPanel?: ReactNode;
-  groupsBadge?: number;
   advancedPanel?: ReactNode;
+  addressesForm?: ReactNode;
+  focusPanel?: ReactNode;
+  pinned: boolean;
+  onTogglePin: () => void;
+  timelinePanel?: ReactNode;
+  drawPanel?: ReactNode;
   ipLinks?: Map<string, IpWalletLink[]>;
 }
 
@@ -90,7 +89,6 @@ export function InvestigationPanel({
   matchCount,
   activePanel,
   onPanelChange,
-  activeFilterCount,
   onResetFilters,
   onRootRemove,
   onRootDepthChange,
@@ -99,8 +97,13 @@ export function InvestigationPanel({
   labelMode,
   onLabelModeChange,
   groupsPanel,
-  groupsBadge = 0,
   advancedPanel,
+  addressesForm,
+  focusPanel,
+  pinned,
+  onTogglePin,
+  timelinePanel,
+  drawPanel,
   ipLinks,
 }: Props) {
   const counts = { eoa: 0, contract: 0, root: 0 };
@@ -109,68 +112,33 @@ export function InvestigationPanel({
     if (node.root) counts.root += 1;
   }
 
-  const changePanel = (next: WorkspacePanel) =>
-    onPanelChange(activePanel === next ? null : next);
-
   const title = activePanel
-    ? ({ advanced: 'Block range', addresses: 'Addresses', filters: 'Filters', legend: 'Legend', stats: 'Graph stats', groups: 'Groups & hidden', tls: 'IP links' } as const)[activePanel]
+    ? ({ advanced: 'Block range', addresses: 'Addresses', filters: 'Filters', legend: 'Legend', stats: 'Graph stats', groups: 'Groups & hidden', tls: 'IP links', focus: 'Focus', draw: 'Drawing style', timeline: 'Show blocks' } as const)[activePanel]
     : '';
 
   return (
     <>
-      <aside
-        className="absolute bottom-[var(--sheet-h)] left-0 top-0 z-20 flex w-12 flex-col items-center border-r border-hairline bg-surface-1"
-        aria-label="Investigation rail"
-      >
-        <nav
-          className="flex flex-col items-center gap-1 py-2"
-          aria-label="Investigation sections"
-        >
-          {advancedPanel && (
-            <TabButton label="Block range" active={activePanel === 'advanced'} onClick={() => changePanel('advanced')}>
-              <IconFit />
-            </TabButton>
-          )}
-          <TabButton label="Addresses" active={activePanel === 'addresses'} onClick={() => changePanel('addresses')}>
-            <IconSearch />
-          </TabButton>
-          <TabButton label="Filters" active={activePanel === 'filters'} badge={activeFilterCount} onClick={() => changePanel('filters')}>
-            <IconFilter />
-          </TabButton>
-          <TabButton label="Legend" active={activePanel === 'legend'} onClick={() => changePanel('legend')}>
-            <IconLegend />
-          </TabButton>
-          <TabButton label="Stats" active={activePanel === 'stats'} onClick={() => changePanel('stats')}>
-            <IconOverview />
-          </TabButton>
-          <TabButton label="IP links" active={activePanel === 'tls'} onClick={() => changePanel('tls')}>
-            <IconTarget />
-          </TabButton>
-          {groupsPanel && (
-            <TabButton label="Groups & hidden" active={activePanel === 'groups'} badge={groupsBadge} onClick={() => changePanel('groups')}>
-              <IconGroups />
-            </TabButton>
-          )}
-        </nav>
-      </aside>
-
       {activePanel && (
         <Panel
           as="aside"
-          className={cx("absolute bottom-[calc(var(--sheet-h)+12px)] left-[60px] top-[var(--left-flyout-top)] z-15 flex animate-drawer-in flex-col overflow-hidden shadow-pop transition-[top] duration-150", activePanel === "groups" || activePanel === "advanced" ? "w-[300px]" : "w-[260px]")}
+          className={cx("absolute bottom-[calc(var(--sheet-h)+12px)] left-2 top-[var(--left-flyout-top)] z-15 flex animate-drawer-in flex-col overflow-hidden shadow-pop transition-[top] duration-150", activePanel === "groups" || activePanel === "advanced" || activePanel === "focus" || activePanel === "timeline" ? "w-[300px]" : "w-[260px]")}
           aria-label={`${title} flyout`}
           data-left-flyout
         >
-          <header className="flex h-11 flex-none items-center justify-between border-b border-hairline px-[14px]">
+          <header className="flex h-8 flex-none items-center justify-between border-b border-hairline px-2.5">
             <h2 className="m-0 text-[11px] font-semibold uppercase tracking-[0.08em] text-text-secondary">
               {title}
             </h2>
-            <Button variant="ghost" icon className="size-7" onClick={() => onPanelChange(null)} aria-label={`Close ${title}`}>
-              <IconClose size={14} />
-            </Button>
+            <div className="flex items-center gap-0.5">
+              <PinButton className="size-6" pinned={pinned} onToggle={onTogglePin} />
+              <Button variant="ghost" icon className="size-6" onClick={() => onPanelChange(null)} aria-label={`Close ${title}`}>
+                <IconClose size={14} />
+              </Button>
+            </div>
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {activePanel === 'advanced' && advancedPanel}
+            {activePanel === 'addresses' && addressesForm}
             {activePanel === 'addresses' && (
               <AddressesPanel
                 model={model}
@@ -216,44 +184,13 @@ export function InvestigationPanel({
               />
             )}
             {activePanel === 'groups' && groupsPanel}
+            {activePanel === 'focus' && focusPanel}
+            {activePanel === 'timeline' && timelinePanel}
+            {activePanel === 'draw' && drawPanel}
           </div>
         </Panel>
       )}
     </>
-  );
-}
-
-function TabButton({ label, active, badge = 0, onClick, children }: {
-  label: string;
-  active: boolean;
-  badge?: number;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <Tooltip label={label} disabled={active}>
-      <Button
-        variant="ghost"
-        icon
-        className={cx(
-          'relative size-9',
-          active && 'bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-accent',
-        )}
-        aria-label={badge > 0 ? `${label}, ${badge} active` : label}
-        aria-current={active ? 'page' : undefined}
-        onClick={onClick}
-      >
-        {children}
-        {badge > 0 && (
-          <span
-            className="absolute -right-0.5 -top-0.5 grid min-w-[15px] place-content-center rounded-full bg-accent px-1 text-[9px] font-semibold leading-[15px] text-accent-ink shadow-[0_0_0_2px_var(--surface-1)]"
-            aria-hidden="true"
-          >
-            {badge}
-          </span>
-        )}
-      </Button>
-    </Tooltip>
   );
 }
 

@@ -13,6 +13,7 @@ import {
 import { formatCount, formatRelative } from '../../lib/format';
 import type { MonitorState } from '../../lib/useMonitor';
 import { IconClose, IconSearch } from '../Icons';
+import { PinButton } from '../PinButton';
 import { Badge, Button, Panel, cx, focusRing } from '../ui';
 
 interface Props {
@@ -20,6 +21,8 @@ interface Props {
   chains: ChainInfo[];
   chainId: number | null;
   onClose: () => void;
+  pinned: boolean;
+  onTogglePin: () => void;
 }
 
 type Tab = 'log' | 'nodes' | 'scans';
@@ -74,7 +77,7 @@ function segmented<T extends string>(value: T, options: Array<[T, string]>, onCh
   );
 }
 
-export function MonitorPanel({ monitor, chains, chainId, onClose }: Props) {
+export function MonitorPanel({ monitor, chains, chainId, onClose, pinned, onTogglePin }: Props) {
   const [tab, setTab] = useState<Tab>('log');
   const [scope, setScope] = useState<Scope>('current');
   const [show, setShow] = useState<Show>('all');
@@ -121,7 +124,8 @@ export function MonitorPanel({ monitor, chains, chainId, onClose }: Props) {
 
   return (
     <Panel
-      className="absolute bottom-[calc(var(--sheet-h)+12px)] right-3 top-3 z-30 flex w-[min(640px,calc(100vw-80px))] flex-col overflow-hidden bg-surface-1 shadow-pop"
+      className="absolute bottom-[var(--sheet-h)] right-[var(--inspector-w)] top-0 z-20 flex w-[min(520px,100vw)] animate-drawer-in flex-col overflow-hidden bg-surface-1 shadow-none backdrop-blur-none"
+      style={{ borderRadius: 0, borderWidth: 0, borderLeftWidth: 1 }}
       role="dialog"
       aria-label="RPC monitor"
     >
@@ -135,9 +139,12 @@ export function MonitorPanel({ monitor, chains, chainId, onClose }: Props) {
           <span className="text-[11px] tabular-nums text-text-muted">
             {monitor.recent.calls} calls / min{monitor.recent.problems > 0 ? ` · ${monitor.recent.problems} problems` : ''}
           </span>
-          <Button variant="ghost" icon className="ml-auto" onClick={onClose} aria-label="Close the monitor">
-            <IconClose />
-          </Button>
+          <span className="ml-auto flex items-center gap-0.5">
+            <PinButton pinned={pinned} onToggle={onTogglePin} />
+            <Button variant="ghost" icon onClick={onClose} aria-label="Close the monitor">
+              <IconClose />
+            </Button>
+          </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {segmented(tab, [['log', 'Live log'], ['nodes', 'Nodes'], ['scans', running > 0 ? `Scans · ${running}` : 'Scans']], setTab, 'Monitor view')}

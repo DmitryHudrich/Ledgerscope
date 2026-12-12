@@ -16,6 +16,7 @@ interface Props {
   onDimSelected: () => void;
   onUndimSelected: () => void;
   onClearDimmed: () => void;
+  inline?: boolean;
 }
 
 type Slider = 'opacity' | 'blur';
@@ -52,7 +53,7 @@ const THRESHOLDS: Partial<Record<FocusRule, { key: 'connectedMin' | 'sharedMin';
   shared: { key: 'sharedMin', min: 1, max: 10, unit: 'roots' },
 };
 
-export function FocusControl({ settings, onChange, bright, total, disabled, dimmedCount, selectedCount, onDimSelected, onUndimSelected, onClearDimmed }: Props) {
+export function FocusControl({ settings, onChange, bright, total, disabled, dimmedCount, selectedCount, onDimSelected, onUndimSelected, onClearDimmed, inline = false }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [dragging, setDragging] = useState<Slider | null>(null);
@@ -97,9 +98,11 @@ export function FocusControl({ settings, onChange, bright, total, disabled, dimm
     rules: settings.rules.includes(rule) ? settings.rules.filter((entry) => entry !== rule) : [...settings.rules, rule],
   });
 
+  const shown = inline || open;
+
   return (
     <div ref={root} className="relative">
-      <Tooltip label={settings.enabled ? 'Focus is on' : 'Focus: fade the rest'} side="left" disabled={open}>
+      {!inline && <Tooltip label={settings.enabled ? 'Focus is on' : 'Focus: fade the rest'} side="left" disabled={open}>
         <Button
           variant="ghost"
           icon
@@ -111,12 +114,12 @@ export function FocusControl({ settings, onChange, bright, total, disabled, dimm
         >
           <IconFocus />
         </Button>
-      </Tooltip>
-      {open && (
+      </Tooltip>}
+      {shown && (
         <Panel
           className={cx(
-            'absolute right-[calc(100%+10px)] top-0 z-20 grid w-[280px] gap-3 p-3 [transition:background_150ms_ease,box-shadow_150ms_ease,border-color_150ms_ease]',
-            dragging ? 'border-transparent bg-transparent shadow-none backdrop-blur-none backdrop-saturate-100' : 'bg-surface-1 shadow-pop',
+            inline ? 'grid gap-3 border-0 p-3' : 'absolute right-[calc(100%+10px)] top-0 z-20 grid w-[280px] gap-3 p-3 [transition:background_150ms_ease,box-shadow_150ms_ease,border-color_150ms_ease]',
+            dragging ? 'border-transparent bg-transparent shadow-none backdrop-blur-none backdrop-saturate-100' : inline ? 'bg-transparent shadow-none' : 'bg-surface-1 shadow-pop',
           )}
           aria-label="Focus settings"
         >

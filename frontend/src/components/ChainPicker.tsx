@@ -218,7 +218,7 @@ function groupsOf(
 
 function chip(on: boolean): string {
   return cx(
-    'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium [transition:background_120ms_ease,border-color_120ms_ease,color_120ms_ease]',
+    'inline-flex h-5 cursor-pointer items-center gap-1 rounded-ui-sm border px-2 text-[11px] font-medium [transition:background_120ms_ease,border-color_120ms_ease,color_120ms_ease]',
     on
       ? 'border-[color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-accent'
       : 'border-hairline bg-plane text-text-secondary hover:border-hairline-strong hover:text-text-primary',
@@ -338,11 +338,11 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
   };
 
   return (
-    <div ref={root} className="relative flex h-9 flex-none items-center border-l border-hairline pl-3">
+    <div ref={root} className="relative flex h-6 flex-none items-center">
       <button
         type="button"
         className={cx(
-          'flex h-8 items-center gap-2 rounded-ui-sm px-1.5 text-xs font-medium text-text-secondary [transition:background_120ms_ease]',
+          'flex h-6 items-center gap-1.5 rounded-ui-sm px-1.5 text-xs font-medium text-text-secondary [transition:background_120ms_ease]',
           selectable && 'cursor-pointer hover:bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] hover:text-text-primary',
           open && 'bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] text-text-primary',
           focusRing,
@@ -354,7 +354,7 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
         title={chain ? `${chain.name} · chain ${chain.chain_id} · ${chain.rpc_nodes} rpc nodes` : 'Ethereum network'}
         onClick={toggle}
       >
-        <span className={cx('grid size-5 place-content-center rounded-full text-[10px] font-semibold', toneGlyph[tone])}>
+        <span className={cx('grid size-4 place-content-center rounded-full text-[9px] font-semibold', toneGlyph[tone])}>
           {chainGlyph(chain)}
         </span>
         <span className="max-w-[16ch] overflow-hidden text-ellipsis whitespace-nowrap">{chain?.name ?? 'Ethereum'}</span>
@@ -370,15 +370,15 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
 
       {open && (
         <Panel
-          className="absolute left-3 top-[calc(100%+6px)] z-30 flex max-h-[min(520px,calc(100vh-90px))] w-[min(360px,calc(100vw-32px))] flex-col overflow-hidden bg-surface-1 shadow-pop"
+          className="absolute left-0 top-[calc(100%+4px)] z-30 flex max-h-[min(480px,calc(100vh-56px))] w-[min(340px,calc(100vw-16px))] flex-col overflow-hidden bg-surface-1 shadow-pop"
           onKeyDown={onKeyDown}
         >
-          <div className="flex flex-col gap-2 border-b border-hairline p-2.5">
-            <label className="flex h-8 items-center gap-2 rounded-ui-sm border border-hairline bg-plane px-2.5 text-text-muted focus-within:border-accent focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_22%,transparent)]">
+          <div className="flex flex-col gap-1.5 border-b border-hairline p-2">
+            <label className="flex h-7 items-center gap-1.5 rounded-ui-sm border border-hairline bg-plane px-2 text-text-muted focus-within:border-accent focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_22%,transparent)]">
               <IconSearch size={14} />
               <input
                 ref={search}
-                className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-text-primary outline-none placeholder:text-text-muted"
+                className="h-full min-w-0 flex-1 bg-transparent text-xs text-text-primary outline-none placeholder:text-text-muted"
                 placeholder={`Search ${chains.length} networks`}
                 value={query}
                 spellCheck={false}
@@ -428,7 +428,7 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
                     role="radio"
                     aria-checked={sort === option.key}
                     className={cx(
-                      'h-6 cursor-pointer rounded-[4px] px-2 font-medium [transition:background_120ms_ease,color_120ms_ease]',
+                      'h-5 cursor-pointer rounded-[2px] px-1.5 font-medium [transition:background_120ms_ease,color_120ms_ease]',
                       sort === option.key
                         ? 'bg-surface-2 text-text-primary shadow-[0_1px_2px_rgba(0,0,0,0.12)]'
                         : 'text-text-muted hover:text-text-primary',
@@ -444,18 +444,18 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
             </div>
           </div>
 
-          <div ref={list} id="chain-picker-list" role="listbox" aria-label="Networks" className="min-h-0 flex-1 overflow-y-auto pb-1.5">
+          <div ref={list} id="chain-picker-list" role="listbox" aria-label="Networks" className="min-h-0 flex-1 overflow-y-auto pb-1">
             {groups.length === 0 && (
               <div className="px-4 py-8 text-center text-xs text-text-muted">{needle ? <>No network matches “{query.trim()}”</> : 'No networks in the picked ecosystems'}</div>
             )}
             {groups.map((group) => (
               <div key={group.key} role="group" aria-label={group.title}>
-                <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-hairline bg-surface-1 px-3 pb-1.5 pt-2.5 text-[10px] font-semibold uppercase tracking-[0.07em] text-text-muted">
+                <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-hairline bg-surface-1 px-2.5 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.07em] text-text-muted">
                   <span className={cx('size-1.5 rounded-full', toneDot[group.tone])} />
                   <span>{group.title}</span>
                   <span className="ml-auto font-medium tabular-nums">{group.chains.length}</span>
                 </div>
-                <div className="px-1.5 pt-1">
+                <div className="px-1 pt-0.5">
                   {group.chains.map((option) => {
                     const selected = option.chain_id === chain?.chain_id;
                     const highlighted = option.chain_id === active;
@@ -467,7 +467,7 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
                         role="option"
                         aria-selected={selected}
                         className={cx(
-                          'flex h-9 cursor-pointer items-center gap-2.5 rounded-ui-sm px-2 text-[13px]',
+                          'flex h-7 cursor-pointer items-center gap-2 rounded-ui-sm px-2 text-xs',
                           highlighted && 'bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)]',
                           selected && 'text-accent',
                           option.rpc_nodes === 0 && !selected && 'text-text-muted',
@@ -475,7 +475,7 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
                         onPointerMove={() => setActive(option.chain_id)}
                         onClick={() => pick(option.chain_id)}
                       >
-                        <span className={cx('grid size-5 flex-none place-content-center rounded-full text-[10px] font-semibold', toneGlyph[toneOf(option)])}>
+                        <span className={cx('grid size-4 flex-none place-content-center rounded-full text-[9px] font-semibold', toneGlyph[toneOf(option)])}>
                           {chainGlyph(option)}
                         </span>
                         <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">

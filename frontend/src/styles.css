@@ -103,9 +103,9 @@
 
   --font-ui: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono-ui: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  --radius-ui-sm: 6px;
-  --radius-ui: 10px;
-  --radius-ui-lg: 14px;
+  --radius-ui-sm: 3px;
+  --radius-ui: 4px;
+  --radius-ui-lg: 6px;
   --shadow-panel: var(--shadow-panel);
   --shadow-pop: var(--shadow-pop);
   --animate-drawer-in: drawer-in 180ms ease;

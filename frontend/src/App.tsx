@@ -12,23 +12,34 @@ import type {
   RpcConfirmation,
 } from './api/types';
 import { DetailsDrawer } from './components/DetailsDrawer';
-import { EdgeInspector, MultiSelectionInspector } from './components/ContextInspector';
-import { IconFilter } from './components/Icons';
+import { EdgeInspector } from './components/ContextInspector';
+import { MultiInspector } from './components/multi/MultiInspector';
+import {
+  IconArrow, IconBuilding, IconDownload, IconEllipse, IconEye, IconFilter, IconFit, IconFlow, IconFolder, IconFreeze,
+  IconGroups, IconInbox, IconJson, IconLabels, IconLegend, IconLine, IconOverview, IconPencil, IconPointer, IconPulse,
+  IconRectangle, IconRows, IconSave, IconSearch, IconServer, IconSettings, IconShare, IconSnapshot, IconTag, IconTarget,
+  IconText, IconTimeline, IconUnpin, IconUsers, IconZoomIn, IconZoomOut,
+} from './components/Icons';
+import { RailMenu, type RailGroup, type RailEntry } from './components/RailMenu';
+import { AnnotatePanel } from './components/AnnotatePanel';
+import { FocusControl } from './components/FocusControl';
+import { TxSheet, SHEET_HEIGHT } from './components/TxSheet';
+import { useAddressForm } from './lib/useAddressForm';
 import { InvestigationPanel, type WorkspacePanel } from './components/SidePanel';
 import { BlockRangePanel } from './components/BlockRangePanel';
 import { Timeline, type BlockBounds } from './components/Timeline';
-import { ToolRail } from './components/ToolRail';
+import { AddressForm } from './components/AddressForm';
+import { IndexedStrip } from './components/IndexedStrip';
 import { TopBar } from './components/TopBar';
-import { SHEET_HEIGHT, TxSheet } from './components/TxSheet';
 import { getFilterActivity } from './components/filterActivity';
 import { RpcConfirm } from './components/RpcConfirm';
+import { CommandPalette, type Command } from './components/CommandPalette';
 import { ShortcutsHelp } from './components/ShortcutsHelp';
 import { CanvasSearch } from './components/CanvasSearch';
-import { MIN_QUERY, searchNodes } from './lib/nodeSearch';
-import { formatCount } from './lib/format';
+import { searchNodes } from './lib/nodeSearch';
 import { AccountMenu, type AccountAction } from './components/account/AccountMenu';
 import { AuthDialog } from './components/account/AuthDialog';
-import { CanvasControls, type SaveState } from './components/account/CanvasControls';
+import { type SaveState } from './components/account/CanvasControls';
 import { CanvasesDialog } from './components/account/CanvasesDialog';
 import { InfoDialog } from './components/account/InfoDialog';
 import { LabelsDialog } from './components/account/LabelsDialog';
@@ -40,6 +51,12 @@ import { SaveCanvasDialog } from './components/account/SaveCanvasDialog';
 import { SnapshotDialog } from './components/account/SnapshotDialog';
 import { ShareDialog } from './components/account/ShareDialog';
 import { TeamsDialog } from './components/account/TeamsDialog';
+import { NodeRegistry } from './components/registry/NodeRegistry';
+import { EntitiesDialog } from './components/registry/EntitiesDialog';
+import { ClusterDialog } from './components/registry/ClusterDialog';
+import { ClaimsDialog } from './components/registry/ClaimsDialog';
+import { RegistrySettingsDialog } from './components/registry/RegistrySettingsDialog';
+import type { AddressInfo } from './api/registry';
 import { errorText } from './components/Modal';
 import { MonitorPanel } from './components/monitor/MonitorPanel';
 import { BuildProgress } from './components/monitor/BuildProgress';
@@ -60,7 +77,7 @@ import {
   type NodePosition,
 } from './graph/model';
 import { clampRange, indexedWithin, sameRange, type BlockLimits, type BlockSpan } from './lib/blockRange';
-import { readStoredChain, setActiveChain, storeChain } from './lib/chain';
+import { chainFamily, parseAddressInput, readStoredChain, setActiveChain, setAddressForm, storeChain } from './lib/chain';
 import {
   documentBytes,
   fingerprint,
@@ -73,15 +90,14 @@ import {
 import { readLastCanvas, readSession, writeLastCanvas, writeSession } from './lib/session';
 import { applySelection, component, grow, invert, neighborsOnly, shrink, type SelectMode } from './lib/selection';
 import { useAccount } from './lib/useAccount';
-import { useAddressForm } from './lib/useAddressForm';
 import { useTlsLinks } from './lib/useTlsLinks';
 import { addToGroup, hiddenSets, withoutTxs, type GraphGroup } from './lib/groups';
 import { downloadJson, graphExport } from './lib/exportGraph';
 import { focusSets, readFocus, writeFocus, type FocusSettings } from './lib/focus';
-import { FocusControl } from './components/FocusControl';
 import { GroupPicker } from './components/GroupPicker';
 import { GroupsPanel } from './components/GroupsPanel';
-import { IconEyeOff, IconFocus, IconSearch } from './components/Icons';
+import { IconEyeOff, IconFocus } from './components/Icons';
+import { formatRelative } from './lib/format';
 import { useMonitor, type Health } from './lib/useMonitor';
 import { readPalette, useTheme, type VizPalette } from './lib/theme';
 
@@ -94,7 +110,7 @@ function readAnnotations(): Annotation[] {
 }
 
 type TemporaryPanel = WorkspacePanel | 'advanced';
-type Dialog = 'auth' | 'profile' | 'teams' | 'canvases' | 'labels' | 'rpc' | 'tls' | 'info' | 'save' | 'snapshot' | 'share';
+type Dialog = 'auth' | 'profile' | 'teams' | 'canvases' | 'labels' | 'rpc' | 'tls' | 'info' | 'save' | 'snapshot' | 'share' | 'entities' | 'claims' | 'registry' | 'cluster';
 
 const SNAPSHOT_BUDGET = 7 * 1024 * 1024;
 const AUTOSAVE_MS = 60_000;
@@ -146,6 +162,23 @@ function withUserLabels(graph: GraphResponse, fresh: Map<string, UserLabel[]>): 
   };
 }
 
+const REGISTRY_SOURCE = 'registry:';
+
+function withRegistryLabel(graph: GraphResponse, address: string, info: AddressInfo): GraphResponse {
+  const id = address.toLowerCase();
+  const best = info.attribution;
+  return {
+    ...graph,
+    nodes: graph.nodes.map((node) => {
+      if (node.address.toLowerCase() !== id) return node;
+      const rest = node.labels.filter((label) => !label.source.startsWith(REGISTRY_SOURCE));
+      if (!info.entity || !best) return { ...node, labels: rest };
+      const path = best.path === 'direct' ? best.method : best.path;
+      return { ...node, labels: [...rest, { value: info.entity.name, source: `${REGISTRY_SOURCE}${path}` }] };
+    }),
+  };
+}
+
 function withoutUserLabels(graph: GraphResponse): GraphResponse {
   return {
     ...graph,
@@ -175,7 +208,6 @@ export default function App() {
   const [palette, setPalette] = useState<VizPalette>(() => readPalette());
   const [roots, setRoots] = useState<GraphRoot[]>([]);
   const [scope, setScope] = useState<GraphScope>('roots');
-  const [timelineOpen, setTimelineOpen] = useState(true);
   const [ranges, setRanges] = useState<BlockSpan[]>([INITIAL_SELECTION]);
   const [activeRange, setActiveRange] = useState(0);
   const selection = ranges[activeRange] ?? ranges[0] ?? INITIAL_SELECTION;
@@ -217,21 +249,26 @@ export default function App() {
   const [labelMode, setLabelMode] = useState<LabelMode>('auto');
   const [showFlow, setShowFlow] = useState(true);
   const [frozen, setFrozen] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [sheetHeight, setSheetHeight] = useState<number>(SHEET_HEIGHT.default);
-  const [sheetScope, setSheetScope] = useState<string | null>(null);
-  const [sheetLinkScope, setSheetLinkScope] = useState<string | null>(null);
   const [temporaryPanel, setTemporaryPanel] = useState<TemporaryPanel | null>(null);
+  const [monitorOpen, setMonitorOpen] = useState(false);
+  const [pins, setPins] = useState({ panel: false, inspector: false, monitor: false });
+  const pinsRef = useRef(pins);
+  pinsRef.current = pins;
+  const togglePin = useCallback((key: 'panel' | 'inspector' | 'monitor') => {
+    setPins((current) => ({ ...current, [key]: !current[key] }));
+  }, []);
 
   const account = useAccount();
   useAddressForm();
   const tlsLinks = useTlsLinks(chainId, !!account.me);
   const monitor = useMonitor(chainsLoaded && chains.length > 0);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [entityTarget, setEntityTarget] = useState<string | null>(null);
+  const [clusterTarget, setClusterTarget] = useState<string | null>(null);
   const [canvas, setCanvas] = useState<CanvasInfo | null>(null);
   const [shareTarget, setShareTarget] = useState<CanvasInfo | null>(null);
   const [savedPrint, setSavedPrint] = useState<string | null>(null);
-  const [openedVersion, setOpenedVersion] = useState<CanvasVersion | null>(null);
+  const [, setOpenedVersion] = useState<CanvasVersion | null>(null);
   const [lastAutosave, setLastAutosave] = useState<string | null>(null);
   const [autosaveFailed, setAutosaveFailed] = useState(false);
   const autosavedPrint = useRef<string | null>(null);
@@ -240,10 +277,15 @@ export default function App() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [publicView, setPublicView] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [monitorOpen, setMonitorOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [scanHidden, setScanHidden] = useState(false);
   const [canvasSearchOpen, setCanvasSearchOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetHeight, setSheetHeight] = useState<number>(SHEET_HEIGHT.default);
+  const [sheetScope, setSheetScope] = useState<string | null>(null);
+  const [sheetLinkScope, setSheetLinkScope] = useState<string | null>(null);
+  const addressForm = useAddressForm();
   const loadStartedAt = useRef(0);
 
   const graph = useRef<GraphHandle | null>(null);
@@ -365,6 +407,7 @@ export default function App() {
     () => (focusResult ? { nodes: focusResult.nodes, links: focusResult.links, opacity: focus.opacity, blur: focus.blur } : null),
     [focus.blur, focus.opacity, focusResult],
   );
+
   const changeFocus = useCallback((next: FocusSettings) => {
     setFocus(next);
     writeFocus(next);
@@ -628,7 +671,8 @@ export default function App() {
 
   const select = useCallback((id: string | null, mode: SelectMode = 'replace') => {
     if (id === null) {
-      setTemporaryPanel(null);
+      if (!pinsRef.current.panel) setTemporaryPanel(null);
+      if (pinsRef.current.inspector) return;
       setSelectedLinkId(null);
       setSelectedId(null);
       setSelectedIds(new Set());
@@ -647,7 +691,8 @@ export default function App() {
   }, []);
 
   const selectLink = useCallback((id: string | null) => {
-    setTemporaryPanel(null);
+    if (!pinsRef.current.panel) setTemporaryPanel(null);
+    if (id === null && pinsRef.current.inspector) return;
     setSelectedIds(new Set());
     setSelectedId(null);
     setSelectedLinkId(id);
@@ -671,13 +716,18 @@ export default function App() {
       if (event.key === 'Escape') {
         if (event.defaultPrevented) return;
         if (shortcutsOpen) setShortcutsOpen(false);
-        else if (monitorOpen) setMonitorOpen(false);
-        else if (selectedIds.size > 0 || selectedLinkId) {
+        else if (monitorOpen && !pins.monitor) setMonitorOpen(false);
+        else if ((selectedIds.size > 0 || selectedLinkId) && !pins.inspector) {
           setSelectedIds(new Set());
           setSelectedId(null);
           setSelectedLinkId(null);
-        } else if (temporaryPanel) setTemporaryPanel(null);
+        } else if (temporaryPanel && !pins.panel) setTemporaryPanel(null);
         else if (pending) setPending(null);
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.code === 'KeyP') {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
         return;
       }
       if ((event.ctrlKey || event.metaKey) && event.code === 'KeyF') {
@@ -755,7 +805,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [monitorOpen, pending, removeSelected, reshapeSelection, selectedIds.size, selectedLinkId, shortcutsOpen, temporaryPanel]);
+  }, [monitorOpen, pins, pending, removeSelected, reshapeSelection, selectedIds.size, selectedLinkId, shortcutsOpen, temporaryPanel]);
 
   const canvasState = useCallback((): CanvasState => ({
     chainId: chainId ?? defaultChain ?? 1,
@@ -1061,8 +1111,96 @@ export default function App() {
       void account.logout().finally(signedOut);
       return;
     }
+    if (action === 'entities') setEntityTarget(null);
     setDialog(action);
   }, [account, signedOut]);
+
+  const exportJson = useCallback(() => {
+    const data = graphExport({
+      model,
+      chain,
+      roots,
+      selection,
+      groups,
+      hiddenNodes: removedNodeIds,
+      hiddenTxs,
+      allEdges: response?.edges ?? [],
+    });
+    const name = (canvas?.title ?? `ledgerscope-${chain?.slug ?? 'graph'}-${selection.from}-${selection.to}`)
+      .replace(/[^\w.-]+/g, '-');
+    downloadJson(data, `${name}.json`);
+  }, [canvas?.title, chain, groups, hiddenTxs, model, removedNodeIds, response, roots, selection]);
+
+  const paletteCommands = useMemo<Command[]>(() => {
+    const list: Command[] = [
+      { id: 'fit', group: 'View', title: 'Fit graph to screen', keys: 'f', run: () => graph.current?.fit() },
+      { id: 'freeze', group: 'View', title: frozen ? 'Unfreeze layout' : 'Freeze layout', keys: 'space', run: () => setFrozen((value) => !value) },
+      { id: 'theme', group: 'View', title: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', run: () => setTheme(theme === 'dark' ? 'light' : 'dark') },
+      { id: 'monitor', group: 'View', title: monitorOpen ? 'Close RPC monitor' : 'Open RPC monitor', run: () => setMonitorOpen((value) => !value) },
+      { id: 'zoom-in', group: 'View', title: 'Zoom in', run: () => graph.current?.zoomBy(1.35) },
+      { id: 'zoom-out', group: 'View', title: 'Zoom out', run: () => graph.current?.zoomBy(1 / 1.35) },
+      { id: 'flow', group: 'View', title: showFlow ? 'Hide flow animation' : 'Show flow animation', run: () => setShowFlow((value) => !value) },
+      { id: 'unpin', group: 'Canvas', title: 'Unpin all nodes', run: () => graph.current?.unpinAll() },
+      { id: 'export-png', group: 'Canvas', title: 'Export PNG', run: () => graph.current?.exportPng('ledgerscope.png') },
+      { id: 'export-json', group: 'Canvas', title: 'Export JSON', run: exportJson },
+      { id: 'search', group: 'Canvas', title: 'Search nodes on canvas', keys: 'Ctrl+F', run: () => setCanvasSearchOpen(true) },
+      {
+        id: 'filters',
+        group: 'Canvas',
+        title: 'Open filters',
+        keys: '/',
+        run: () => {
+          setTemporaryPanel('filters');
+          window.requestAnimationFrame(() => document.getElementById('f-search')?.focus());
+        },
+      },
+      { id: 'shortcuts', group: 'Help', title: 'Selection shortcuts', keys: '?', run: () => setShortcutsOpen(true) },
+      { id: 'info', group: 'Help', title: 'About Ledgerscope', run: () => accountAction('info') },
+      { id: 'rpc', group: 'Settings', title: 'RPC nodes', run: () => accountAction('rpc') },
+      { id: 'tls', group: 'Settings', title: 'TLS deanonymization', run: () => accountAction('tls') },
+    ];
+    if (account.me) {
+      list.push(
+        { id: 'canvases', group: 'Account', title: 'Browse canvases', run: () => accountAction('canvases') },
+        { id: 'save', group: 'Account', title: 'Save canvas', run: () => setDialog('save') },
+        { id: 'teams', group: 'Account', title: 'Teams', run: () => accountAction('teams') },
+        { id: 'labels', group: 'Account', title: 'Labels', run: () => accountAction('labels') },
+        { id: 'entities', group: 'Registry', title: 'Entities', run: () => accountAction('entities') },
+        { id: 'claims', group: 'Registry', title: 'Claims', run: () => accountAction('claims') },
+        { id: 'registry', group: 'Registry', title: 'Registry settings', run: () => accountAction('registry') },
+        { id: 'profile', group: 'Account', title: 'Profile', run: () => accountAction('profile') },
+        { id: 'logout', group: 'Account', title: 'Sign out', run: () => accountAction('logout') },
+      );
+    } else if (account.config?.enabled) {
+      list.push({ id: 'signin', group: 'Account', title: 'Sign in', run: () => setDialog('auth') });
+    }
+    return list;
+  }, [account.me, account.config?.enabled, accountAction, exportJson, frozen, monitorOpen, setTheme, showFlow, theme]);
+
+  const openEntity = useCallback((id: string) => {
+    setEntityTarget(id);
+    setDialog('entities');
+  }, []);
+
+  const openCluster = useCallback((id: string) => {
+    setClusterTarget(id);
+    setDialog('cluster');
+  }, []);
+
+  const focusRegistryAddress = useCallback((chain: number, raw: string) => {
+    const id = parseAddressInput(raw);
+    if (chain !== chainId) {
+      setNotice('That address lives on another chain, switch the chain to see it.');
+      return;
+    }
+    if (id && model.byId.has(id)) {
+      setDialog(null);
+      setSelectedId(id);
+      graph.current?.centerOn(id);
+    } else {
+      setNotice('This address is not on the current graph.');
+    }
+  }, [chainId, model]);
 
   useEffect(() => {
     if (openedFromUrl.current || !chainsLoaded || !account.ready) return;
@@ -1150,25 +1288,179 @@ export default function App() {
     setNotice(typeof target === 'string' ? 'Added to the group.' : `Group “${target.name.trim() || 'new'}” created.`);
   }, []);
 
-  const exportJson = useCallback(() => {
-    const data = graphExport({
-      model,
-      chain,
-      roots,
-      selection,
-      groups,
-      hiddenNodes: removedNodeIds,
-      hiddenTxs,
-      allEdges: response?.edges ?? [],
-    });
-    const name = (canvas?.title ?? `ledgerscope-${chain?.slug ?? 'graph'}-${selection.from}-${selection.to}`)
-      .replace(/[^\w.-]+/g, '-');
-    downloadJson(data, `${name}.json`);
-  }, [canvas?.title, chain, groups, hiddenTxs, model, removedNodeIds, response, roots, selection]);
-
   const selectedNode = selectedId ? (model.byId.get(selectedId) ?? null) : null;
   const selectedLink = selectedLinkId ? (model.links.find((link) => link.id === selectedLinkId) ?? null) : null;
   const hasGraph = model.nodes.length > 0;
+
+  const panelItem = (id: TemporaryPanel, label: string, icon: React.ReactNode, extra: Partial<RailEntry & object> = {}): RailEntry => ({
+    id: `panel-${id}`,
+    label,
+    icon,
+    active: temporaryPanel === id,
+    onClick: () => setTemporaryPanel(temporaryPanel === id ? null : id),
+    ...extra,
+  });
+  const annotationTools: Array<[AnnotationTool, string, React.ReactNode, string?]> = [
+    ['select', 'Select', <IconPointer key="select" />, 'V'],
+    ['text', 'Text', <IconText key="text" />, 'T'],
+    ['arrow', 'Arrow', <IconArrow key="arrow" />, 'A'],
+    ['line', 'Line', <IconLine key="line" />],
+    ['rectangle', 'Rectangle', <IconRectangle key="rectangle" />, 'R'],
+    ['ellipse', 'Ellipse', <IconEllipse key="ellipse" />, 'O'],
+    ['pencil', 'Pencil', <IconPencil key="pencil" />, 'P'],
+  ];
+  const labelCycle: Record<LabelMode, LabelMode> = { auto: 'all', all: 'none', none: 'auto' };
+  const labelTitle: Record<LabelMode, string> = { auto: 'Labels: automatic', all: 'Labels: always on', none: 'Labels: off' };
+  const editable = !canvas || canvas.access !== 'view';
+  const canvasStatus = autosaveFailed
+    ? 'autosave failed'
+    : saveState === 'saving'
+      ? 'saving…'
+      : lastAutosave && saveState !== 'clean'
+        ? `autosaved ${formatRelative(Date.parse(lastAutosave) / 1000)}`
+        : saveState === 'clean'
+          ? 'saved'
+          : null;
+  const accountOn = !!account.config?.enabled;
+  const railGroups: RailGroup[] = [
+    {
+      id: 'investigate',
+      label: 'Investigate',
+      icon: <IconSearch />,
+      active: temporaryPanel === 'addresses' || temporaryPanel === 'advanced' || temporaryPanel === 'timeline' || temporaryPanel === 'filters' || temporaryPanel === 'groups',
+      badge: filterActivity.activeFilterCount + groups.length + (removedNodeIds.size > 0 || hiddenTxs.size > 0 ? 1 : 0),
+      items: [
+        panelItem('addresses', 'Addresses', <IconSearch />),
+        panelItem('advanced', 'Block range', <IconFit />),
+        panelItem('timeline', 'Show blocks', <IconTimeline />),
+        panelItem('filters', 'Filters', <IconFilter />, { badge: filterActivity.activeFilterCount }),
+        panelItem('groups', 'Groups & hidden', <IconGroups />, { badge: groups.length + (removedNodeIds.size > 0 || hiddenTxs.size > 0 ? 1 : 0) }),
+        'separator',
+        { id: 'find', label: 'Find wallet', icon: <IconSearch />, keys: 'Ctrl+F', disabled: !hasGraph, onClick: () => setCanvasSearchOpen(true) },
+        {
+          id: 'transactions',
+          label: 'Transactions',
+          icon: <IconRows />,
+          active: sheetOpen,
+          disabled: !hasGraph,
+          onClick: () => {
+            setSheetScope(null);
+            setSheetLinkScope(null);
+            setSheetOpen(!sheetOpen);
+          },
+        },
+      ],
+    },
+    {
+      id: 'view',
+      label: 'View',
+      icon: <IconEye />,
+      active: temporaryPanel === 'focus' || temporaryPanel === 'legend' || temporaryPanel === 'stats' || temporaryPanel === 'tls',
+      items: [
+        { id: 'zoom-in', label: 'Zoom in', icon: <IconZoomIn />, disabled: !hasGraph, onClick: () => graph.current?.zoomBy(1.35) },
+        { id: 'zoom-out', label: 'Zoom out', icon: <IconZoomOut />, disabled: !hasGraph, onClick: () => graph.current?.zoomBy(1 / 1.35) },
+        { id: 'fit', label: 'Fit to view', icon: <IconFit />, keys: 'F', disabled: !hasGraph, onClick: () => graph.current?.fit() },
+        'separator',
+        { id: 'freeze', label: frozen ? 'Resume layout' : 'Freeze layout', icon: <IconFreeze />, keys: 'Space', active: frozen, disabled: !hasGraph, onClick: () => setFrozen(!frozen) },
+        { id: 'unpin', label: 'Unpin dragged nodes', icon: <IconUnpin />, disabled: !hasGraph, onClick: () => graph.current?.unpinAll() },
+        'separator',
+        { id: 'flow', label: showFlow ? 'Hide flow animation' : 'Show flow animation', icon: <IconFlow />, active: showFlow, disabled: !hasGraph, onClick: () => setShowFlow(!showFlow) },
+        { id: 'labels', label: labelTitle[labelMode], icon: <IconLabels />, active: labelMode === 'all', disabled: !hasGraph, onClick: () => setLabelMode(labelCycle[labelMode]) },
+        ...(chainFamily() === 'tron'
+          ? [{ id: 'address-form', label: addressForm === 'hex' ? 'Addresses: hex, switch to base58' : 'Addresses: base58, switch to hex', icon: <span className="font-mono-ui text-[11px] font-semibold">{addressForm === 'hex' ? '0x' : 'T'}</span>, active: addressForm === 'hex', onClick: () => setAddressForm(addressForm === 'hex' ? 'auto' : 'hex') } as RailEntry]
+          : []),
+        'separator',
+        panelItem('focus', 'Focus…', <IconFocus />, { active: temporaryPanel === 'focus' || focus.enabled }),
+        panelItem('legend', 'Legend', <IconLegend />),
+        panelItem('stats', 'Graph stats', <IconOverview />),
+        panelItem('tls', 'IP links', <IconTarget />),
+      ],
+    },
+    {
+      id: 'annotate',
+      label: 'Annotate',
+      icon: <IconPencil />,
+      active: annotationTool !== 'select' || temporaryPanel === 'draw',
+      items: [
+        ...annotationTools.map(([tool, label, icon, keys]): RailEntry => ({
+          id: `tool-${tool}`,
+          label,
+          icon,
+          keys,
+          active: annotationTool === tool,
+          disabled: !hasGraph,
+          onClick: () => setAnnotationTool(tool),
+        })),
+        'separator',
+        panelItem('draw', 'Drawing style…', <IconSettings />),
+      ],
+    },
+    {
+      id: 'export',
+      label: 'Export',
+      icon: <IconDownload />,
+      items: [
+        { id: 'png', label: 'Export PNG', icon: <IconDownload />, disabled: !hasGraph, onClick: () => graph.current?.exportPng('ledgerscope.png') },
+        { id: 'json', label: 'Export JSON', icon: <IconJson />, disabled: !hasGraph, onClick: exportJson },
+      ],
+    },
+    ...(accountOn && (account.me || publicView)
+      ? [{
+          id: 'canvas',
+          label: 'Canvas',
+          icon: <IconFolder />,
+          dot: !canvas ? 'bg-text-muted opacity-60' : saveState === 'clean' ? 'bg-good' : saveState === 'error' || autosaveFailed ? 'bg-critical' : 'bg-series-focus',
+          header: publicView
+            ? 'Read-only shared canvas'
+            : canvas
+              ? `${canvas.title} · v${canvas.version}${canvasStatus ? ` · ${canvasStatus}` : ''}${canvas.access === 'view' ? ' · view only' : ''}`
+              : 'Unsaved canvas',
+          items: publicView
+            ? []
+            : [
+                { id: 'save', label: canvas ? 'Save' : 'Save…', icon: <IconSave />, keys: 'Ctrl+S', disabled: !editable || saveState === 'saving' || (canvas !== null && saveState === 'clean'), onClick: () => void save() },
+                { id: 'snapshot', label: 'Snapshot…', icon: <IconSnapshot />, disabled: !editable || !canvas || saveState === 'saving', onClick: () => setDialog('snapshot') },
+                { id: 'share', label: 'Share…', icon: <IconShare />, disabled: canvas?.access !== 'manage', onClick: () => { setShareTarget(canvas); setDialog('share'); } },
+                'separator',
+                { id: 'browse', label: 'Canvases…', icon: <IconFolder />, onClick: () => setDialog('canvases') },
+              ],
+        } as RailGroup]
+      : []),
+    {
+      id: 'network',
+      label: 'Network',
+      icon: <IconPulse />,
+      dot: HEALTH_DOT[monitor.health],
+      active: monitorOpen,
+      items: [
+        { id: 'monitor', label: 'RPC monitor', icon: <IconPulse />, active: monitorOpen, hint: HEALTH_TITLE[monitor.health], onClick: () => setMonitorOpen(!monitorOpen) },
+        ...(monitor.scans.some((job) => job.running)
+          ? [{ id: 'progress', label: 'Show fetch progress', icon: <IconDownload />, onClick: () => setScanHidden(false) } as RailEntry]
+          : []),
+        ...(accountOn && account.me
+          ? [
+              ...(account.config?.personal_rpc ? [{ id: 'rpc', label: 'My RPC nodes', icon: <IconServer />, onClick: () => accountAction('rpc') } as RailEntry] : []),
+              { id: 'tls-deanon', label: 'TLS deanon', icon: <IconTarget />, onClick: () => accountAction('tls') } as RailEntry,
+            ]
+          : []),
+      ],
+    },
+    ...(accountOn && account.me
+      ? [{
+          id: 'registry',
+          label: 'Registry & team',
+          icon: <IconBuilding />,
+          items: [
+            { id: 'entities', label: 'Entities', icon: <IconBuilding />, onClick: () => accountAction('entities') },
+            { id: 'claims', label: 'Review queue', icon: <IconInbox />, onClick: () => accountAction('claims') },
+            { id: 'registry-settings', label: 'Registry settings', icon: <IconSettings />, onClick: () => accountAction('registry') },
+            'separator',
+            { id: 'my-labels', label: 'My labels', icon: <IconTag />, onClick: () => accountAction('labels') },
+            { id: 'teams', label: 'Teams', icon: <IconUsers />, onClick: () => accountAction('teams') },
+          ],
+        } as RailGroup]
+      : []),
+  ];
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -1178,75 +1470,25 @@ export default function App() {
         defaultChain={defaultChain}
         onChainChange={changeChain}
         onChainsRefresh={() => void refreshChains()}
-        roots={roots}
-        maxRoots={limits.maxRoots}
-        scope={scope}
-        onScopeChange={setScope}
-        selection={selection}
-        onSubmit={submitFromTopBar}
+        menuSlot={<RailMenu groups={railGroups} />}
         loading={loading || buildingFromId !== null}
-        advancedOpen={temporaryPanel === 'advanced'}
-        onAdvancedOpenChange={(open) => setTemporaryPanel(open ? 'advanced' : null)}
         theme={theme}
         onThemeChange={setTheme}
-        canvasSlot={<>
-          {chains.length > 0 && (
-            <Button
-              variant="ghost"
-              className="h-8 gap-1.5 px-2.5 text-xs"
-              aria-pressed={monitorOpen}
-              title={HEALTH_TITLE[monitor.health]}
-              onClick={() => setMonitorOpen(!monitorOpen)}
-            >
-              <span className={`size-1.5 rounded-full ${HEALTH_DOT[monitor.health]}`} aria-hidden="true" />
-              RPC
-              {monitor.scans.some((job) => job.running) && (
-                <span
-                  className="cursor-pointer text-[10px] text-accent"
-                  title="Show the fetch progress"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setScanHidden(false);
-                  }}
-                >
-                  scanning
-                </span>
-              )}
-            </Button>
-          )}
-          {account.config?.enabled && (account.me || publicView) ? (
-          <CanvasControls
-            canvas={canvas}
-            saveState={saveState}
-            publicView={publicView}
-            openedVersion={openedVersion}
-            lastAutosave={lastAutosave}
-            autosaveFailed={autosaveFailed}
-            onSave={() => void save()}
-            onSnapshot={() => setDialog('snapshot')}
-            onShare={() => {
-              setShareTarget(canvas);
-              setDialog('share');
-            }}
-            onBrowse={() => setDialog('canvases')}
-          />
-          ) : null}
-        </>}
         accountSlot={account.config?.enabled ? (
-          <AccountMenu me={account.me} personalRpc={account.config?.personal_rpc ?? false} onSignIn={() => setDialog('auth')} onAction={accountAction} />
+          <AccountMenu me={account.me} onSignIn={() => setDialog('auth')} onAction={accountAction} />
         ) : null}
       />
 
       <main
-        className="relative min-h-0 flex-1 overflow-hidden bg-plane [--inspector-w:0px] [--investigation-w:48px] [--sheet-h:40px]"
+        className="relative min-h-0 flex-1 overflow-hidden bg-plane [--inspector-w:0px] [--investigation-w:0px] [--sheet-h:0px]"
         style={
           {
-            '--sheet-h': `${hasGraph && sheetOpen ? sheetHeight : SHEET_HEIGHT.collapsed}px`,
-            '--investigation-w': '48px',
-            '--inspector-w': selectedNode || selectedIds.size > 1 || selectedLink ? '320px' : '0px',
-            '--left-flyout-top': '12px',
+            '--sheet-h': `${hasGraph && sheetOpen ? sheetHeight : 0}px`,
+            '--investigation-w': '0px',
+            '--inspector-w': selectedNode || selectedIds.size > 1 || selectedLink ? '264px' : '0px',
+            '--left-flyout-top': '6px',
             '--filter-indicator-left':
-              temporaryPanel === 'groups' || temporaryPanel === 'advanced' ? '372px' : temporaryPanel !== null ? '332px' : '60px',
+              temporaryPanel === 'groups' || temporaryPanel === 'advanced' || temporaryPanel === 'focus' || temporaryPanel === 'timeline' ? '316px' : temporaryPanel !== null ? '276px' : '12px',
           } as CSSProperties
         }
       >
@@ -1294,7 +1536,6 @@ export default function App() {
           matchCount={searchMatches.size}
           activePanel={temporaryPanel}
           onPanelChange={setTemporaryPanel}
-          activeFilterCount={filterActivity.activeFilterCount}
           onResetFilters={resetFilters}
           onRootRemove={removeRoot}
           onRootDepthChange={changeDepth}
@@ -1305,7 +1546,33 @@ export default function App() {
           onCenter={(id) => graph.current?.centerOn(id)}
           labelMode={labelMode}
           onLabelModeChange={setLabelMode}
-          groupsBadge={groups.length + (removedNodeIds.size > 0 || hiddenTxs.size > 0 ? 1 : 0)}
+          timelinePanel={visibleResponse && visibleResponse.edges.length > 0 ? (
+            <Timeline
+              edges={visibleResponse.edges}
+              window={filterState.window}
+              onWindowChange={(window) => setFilterState((current) => ({ ...current, window }))}
+            />
+          ) : (
+            <p className="m-0 p-3 text-xs leading-relaxed text-text-muted">Build a graph to filter it by block range.</p>
+          )}
+          pinned={pins.panel}
+          onTogglePin={() => togglePin('panel')}
+          focusPanel={(
+            <FocusControl
+              inline
+              settings={focus}
+              onChange={changeFocus}
+              bright={focusResult?.nodes.size ?? null}
+              total={model.nodes.length}
+              disabled={!hasGraph}
+              dimmedCount={dimmed.size}
+              selectedCount={selectedIds.size}
+              onDimSelected={() => dimNodes([...selectedIds], true)}
+              onUndimSelected={() => dimNodes([...selectedIds], false)}
+              onClearDimmed={() => setDimmed(new Set())}
+            />
+          )}
+          drawPanel={<AnnotatePanel tool={annotationTool} style={annotationStyle} onStyleChange={setAnnotationStyle} />}
           advancedPanel={(
             <BlockRangePanel
               ranges={ranges}
@@ -1325,6 +1592,17 @@ export default function App() {
                 }
               }}
               applyDisabled={loading}
+            />
+          )}
+          addressesForm={(
+            <AddressForm
+              chain={chain}
+              roots={roots}
+              maxRoots={limits.maxRoots}
+              scope={scope}
+              onScopeChange={setScope}
+              onSubmit={submitFromTopBar}
+              loading={loading || buildingFromId !== null}
             />
           )}
           ipLinks={tlsLinks.byAddress}
@@ -1358,7 +1636,6 @@ export default function App() {
           )}
         />
 
-
         {filterActivity.hasActiveFilters && temporaryPanel !== 'filters' && (
           <Panel
             className="absolute left-[var(--filter-indicator-left)] top-[var(--left-flyout-top)] z-10 flex items-center gap-1 p-1 text-xs text-text-secondary transition-[left,top] duration-150"
@@ -1372,40 +1649,6 @@ export default function App() {
             <Button variant="ghost" className="h-7 px-2" onClick={resetFilters}>Reset</Button>
           </Panel>
         )}
-
-        <ToolRail
-          onZoomIn={() => graph.current?.zoomBy(1.35)}
-          onZoomOut={() => graph.current?.zoomBy(1 / 1.35)}
-          onFit={() => graph.current?.fit()}
-          frozen={frozen}
-          onFrozenChange={setFrozen}
-          showFlow={showFlow}
-          onShowFlowChange={setShowFlow}
-          labelMode={labelMode}
-          onLabelModeChange={setLabelMode}
-          onUnpin={() => graph.current?.unpinAll()}
-          onExport={() => graph.current?.exportPng('ledgerscope.png')}
-          onExportJson={exportJson}
-          focusControl={(
-            <FocusControl
-              settings={focus}
-              onChange={changeFocus}
-              bright={focusResult?.nodes.size ?? null}
-              total={model.nodes.length}
-              disabled={!hasGraph}
-              dimmedCount={dimmed.size}
-              selectedCount={selectedIds.size}
-              onDimSelected={() => dimNodes([...selectedIds], true)}
-              onUndimSelected={() => dimNodes([...selectedIds], false)}
-              onClearDimmed={() => setDimmed(new Set())}
-            />
-          )}
-          annotationTool={annotationTool}
-          onAnnotationToolChange={setAnnotationTool}
-          annotationStyle={annotationStyle}
-          onAnnotationStyleChange={setAnnotationStyle}
-          disabled={!hasGraph}
-        />
 
         {selectedNode && (
           <DetailsDrawer
@@ -1431,9 +1674,12 @@ export default function App() {
             onShowTransactions={() => {
               setTemporaryPanel(null);
               setSheetScope(selectedNode.id);
+              setSheetLinkScope(null);
               setSheetOpen(true);
             }}
-            onClose={() => setSelectedId(null)}
+            onClose={() => { setSelectedId(null); setSelectedIds(new Set()); }}
+            pinned={pins.inspector}
+            onTogglePin={() => togglePin('inspector')}
             actionsSlot={(
               <div className="mt-2 grid gap-1.5 border-t border-hairline pt-2">
                 <GroupPicker groups={groups} onPick={(target) => groupItems(target, [selectedNode.id], [])} />
@@ -1452,32 +1698,68 @@ export default function App() {
             )}
             onPickTag={(tag) => setFilterState((current) => ({ ...current, tag }))}
             labelsSlot={account.config?.enabled ? (
-              <NodeLabels
-                me={account.me}
-                chainId={chainId}
-                address={selectedNode.id}
-                readOnly={publicView}
-                onSignIn={() => setDialog('auth')}
-                onChanged={(address, labels) => setResponse((current) => (
-                  current ? withUserLabels(current, new Map([[address.toLowerCase(), labels]])) : current
-                ))}
-              />
+              <>
+                <NodeRegistry
+                  me={account.me}
+                  chainId={chainId}
+                  address={selectedNode.id}
+                  readOnly={publicView}
+                  onOpenEntity={openEntity}
+                  onOpenCluster={openCluster}
+                  onChanged={(address, info) => setResponse((current) => (
+                    current ? withRegistryLabel(current, address, info) : current
+                  ))}
+                />
+                <NodeLabels
+                  me={account.me}
+                  chainId={chainId}
+                  address={selectedNode.id}
+                  readOnly={publicView}
+                  onSignIn={() => setDialog('auth')}
+                  onChanged={(address, labels) => setResponse((current) => (
+                    current ? withUserLabels(current, new Map([[address.toLowerCase(), labels]])) : current
+                  ))}
+                />
+              </>
             ) : null}
           />
         )}
 
         {selectedIds.size > 1 && (
-          <MultiSelectionInspector
+          <MultiInspector
             ids={selectedIds}
             model={model}
-            onRemove={removeSelected}
-            onClear={() => select(null)}
+            chainId={chainId}
+            me={account.me}
+            accountsEnabled={!!account.config?.enabled}
+            readOnly={publicView}
             groups={groups}
-            onGroup={(target) => groupItems(target, [...selectedIds], [])}
-            onFade={() => dimNodes([...selectedIds], true)}
-            onScan={() => void scanFromSelected()}
             scanning={loading || buildingFromId !== null}
             scannable={[...selectedIds].filter((id) => !roots.some((root) => root.address === id)).length}
+            fadedCount={[...selectedIds].filter((id) => dimmed.has(id)).length}
+            onSignIn={() => setDialog('auth')}
+            onOpenEntity={openEntity}
+            onOpenCluster={openCluster}
+            onRegistryChanged={(address, info) => setResponse((current) => (
+              current ? withRegistryLabel(current, address, info) : current
+            ))}
+            onLabelsChanged={(fresh) => setResponse((current) => (current ? withUserLabels(current, fresh) : current))}
+            onIsolate={(id) => select(id)}
+            onDeselect={(id) => {
+              const next = new Set(selectedIds);
+              next.delete(id);
+              setSelectedIds(next);
+              setSelectedId(next.size === 1 ? [...next][0] : null);
+            }}
+            onPickTag={(tag) => setFilterState((current) => ({ ...current, tag }))}
+            onGroup={(target) => groupItems(target, [...selectedIds], [])}
+            onFade={() => dimNodes([...selectedIds], true)}
+            onRestore={() => dimNodes([...selectedIds], false)}
+            onScan={() => void scanFromSelected()}
+            onRemove={removeSelected}
+            onClear={() => { setSelectedLinkId(null); setSelectedId(null); setSelectedIds(new Set()); }}
+            pinned={pins.inspector}
+            onTogglePin={() => togglePin('inspector')}
           />
         )}
 
@@ -1488,7 +1770,9 @@ export default function App() {
             onGroup={(target) => groupItems(target, [], selectedLink.txs.map((tx) => tx.tx_hash))}
             onHide={() => hideTxs(selectedLink.txs.map((tx) => tx.tx_hash))}
             onPickTag={(tag) => setFilterState((current) => ({ ...current, tag }))}
-            onClose={() => selectLink(null)}
+            onClose={() => { setSelectedLinkId(null); }}
+            pinned={pins.inspector}
+            onTogglePin={() => togglePin('inspector')}
             onShowTransactions={() => {
               setSheetScope(null);
               setSheetLinkScope(selectedLink.id);
@@ -1497,39 +1781,6 @@ export default function App() {
           />
         )}
 
-        {visibleResponse && visibleResponse.edges.length > 0 && (
-          <Timeline
-            edges={visibleResponse.edges}
-            window={filterState.window}
-            onWindowChange={(window) => setFilterState((current) => ({ ...current, window }))}
-            open={timelineOpen}
-            onOpenChange={setTimelineOpen}
-          />
-        )}
-
-        {hasGraph && (
-          <TxSheet
-            model={model}
-            scope={sheetScope}
-            linkScope={sheetLinkScope}
-            open={sheetOpen}
-            height={sheetHeight}
-            onOpenChange={(open) => {
-              if (open) setTemporaryPanel(null);
-              setSheetOpen(open);
-            }}
-            onHeightChange={setSheetHeight}
-            onScopeClear={() => { setSheetScope(null); setSheetLinkScope(null); }}
-            groups={groups}
-            onHideTxs={hideTxs}
-            onGroupTxs={(target, hashes) => groupItems(target, [], hashes)}
-            onSelect={(id) => {
-              setTemporaryPanel(null);
-              setSelectedId(id);
-              graph.current?.centerOn(id);
-            }}
-          />
-        )}
 
         {pending && (
           <RpcConfirm
@@ -1574,15 +1825,41 @@ export default function App() {
           <div className="pointer-events-none absolute bottom-[var(--sheet-h)] left-[var(--investigation-w)] right-0 top-0 z-11 grid place-content-center p-6 text-center">
             <div className="grid max-w-[420px] justify-items-center gap-2 px-6 py-[22px]">
               <h2 className="m-0 text-base font-semibold">Start an investigation</h2>
-              <p className="m-0 text-[13px] text-text-secondary">Paste an Ethereum address above to add it to the canvas.</p>
+              <p className="m-0 text-[13px] text-text-secondary">Add an address to put it on the canvas.</p>
+              <Button variant="primary" className="pointer-events-auto mt-1" onClick={() => setTemporaryPanel('addresses')}>Add addresses</Button>
               <p className="m-0 text-xs text-text-muted">Explore transfers, counterparties and transaction paths.</p>
               <div className="mt-2 text-[11px] text-text-muted"><Kbd>/</Kbd> filters · <Kbd>f</Kbd> fit · <Kbd>space</Kbd> freeze · <Kbd>?</Kbd> selection keys</div>
             </div>
           </div>
         )}
         {shortcutsOpen && <ShortcutsHelp onClose={() => setShortcutsOpen(false)} />}
+        {paletteOpen && <CommandPalette commands={paletteCommands} onClose={() => setPaletteOpen(false)} />}
 
-        {hasGraph && (canvasSearchOpen ? (
+        {hasGraph && sheetOpen && (
+          <TxSheet
+            model={model}
+            scope={sheetScope}
+            linkScope={sheetLinkScope}
+            open
+            height={sheetHeight}
+            onOpenChange={(open) => {
+              if (open) setTemporaryPanel(null);
+              setSheetOpen(open);
+            }}
+            onHeightChange={setSheetHeight}
+            onScopeClear={() => { setSheetScope(null); setSheetLinkScope(null); }}
+            groups={groups}
+            onHideTxs={hideTxs}
+            onGroupTxs={(target, hashes) => groupItems(target, [], hashes)}
+            onSelect={(id) => {
+              setTemporaryPanel(null);
+              setSelectedId(id);
+              graph.current?.centerOn(id);
+            }}
+          />
+        )}
+
+        {hasGraph && canvasSearchOpen && (
           <CanvasSearch
             query={search}
             hits={searchHits}
@@ -1593,15 +1870,7 @@ export default function App() {
             }}
             onClose={() => setCanvasSearchOpen(false)}
           />
-        ) : (
-          <Panel className="absolute right-[calc(var(--inspector-w)+72px)] top-4 z-10 p-[5px]">
-            <Button variant="ghost" className="h-8 gap-1.5 px-2.5 text-xs" title="Find wallets on the canvas (Ctrl+F)" onClick={() => setCanvasSearchOpen(true)}>
-              <IconSearch size={14} />
-              Find wallet
-              {search.trim().length >= MIN_QUERY && <span className="tabular-nums text-accent">{formatCount(searchMatches.size)}</span>}
-            </Button>
-          </Panel>
-        ))}
+        )}
 
         {backgroundScan && !scanHidden && (
           <Panel
@@ -1618,7 +1887,7 @@ export default function App() {
         )}
 
         {monitorOpen && (
-          <MonitorPanel monitor={monitor} chains={chains} chainId={chainId} onClose={() => setMonitorOpen(false)} />
+          <MonitorPanel monitor={monitor} chains={chains} chainId={chainId} onClose={() => setMonitorOpen(false)} pinned={pins.monitor} onTogglePin={() => togglePin('monitor')} />
         )}
 
         {notice && (
@@ -1627,6 +1896,9 @@ export default function App() {
             <Button variant="ghost" className="h-7 px-2" onClick={() => setNotice(null)}>Dismiss</Button>
           </Panel>
         )}
+        <div className="absolute bottom-0 left-[var(--investigation-w)] right-0 z-10 w-fit max-w-[calc(100%-var(--investigation-w))]">
+          <IndexedStrip coverage={coverage} />
+        </div>
       </main>
 
       {dialog === 'auth' && account.config && (
@@ -1707,6 +1979,34 @@ export default function App() {
           onChanged={(address) => void refreshUserLabels([address]).catch(() => undefined)}
           onClose={() => setDialog(null)}
         />
+      )}
+      {dialog === 'entities' && account.me && (
+        <EntitiesDialog
+          key={entityTarget ?? 'list'}
+          me={account.me}
+          chains={chains}
+          initialEntity={entityTarget}
+          onFocusAddress={focusRegistryAddress}
+          onOpenCluster={openCluster}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'cluster' && account.me && clusterTarget && (
+        <ClusterDialog
+          key={clusterTarget}
+          id={clusterTarget}
+          chains={chains}
+          onFocusAddress={focusRegistryAddress}
+          onOpen={openCluster}
+          onChanged={() => undefined}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'claims' && account.me && (
+        <ClaimsDialog me={account.me} onOpenEntity={openEntity} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'registry' && account.me && (
+        <RegistrySettingsDialog me={account.me} onClose={() => setDialog(null)} />
       )}
       {dialog === 'info' && account.me && (
         <InfoDialog onClose={() => setDialog(null)} />

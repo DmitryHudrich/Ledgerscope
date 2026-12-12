@@ -644,9 +644,20 @@ export function GraphCanvas({
         event.button === 0 ? findNodeAt(live.current.model, world, transform.current.k) : null;
       if (node) {
         const selected = live.current.selectedIds.has(node.id);
-        dragNodes = selected
+        const base = selected
           ? live.current.model.nodes.filter((candidate) => live.current.selectedIds.has(candidate.id))
           : [node];
+        if (event.shiftKey) {
+          const members = new Set(base.map((candidate) => candidate.id));
+          const extra: GraphNode[] = [];
+          for (const id of live.current.model.neighbors.get(node.id) ?? []) {
+            const neighbor = live.current.model.byId.get(id);
+            if (neighbor && !members.has(id)) extra.push(neighbor);
+          }
+          dragNodes = [...base, ...extra];
+        } else {
+          dragNodes = base;
+        }
         dragOrigin = world;
         dragPositions = dragNodes.map((candidate) => ({ node: candidate, x: candidate.x, y: candidate.y }));
         simulation.current?.stop();

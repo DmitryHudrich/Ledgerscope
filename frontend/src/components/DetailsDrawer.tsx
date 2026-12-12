@@ -15,6 +15,7 @@ import { assetLabel, sortedAssets, type GraphModel, type GraphNode, type TaintRo
 import { getPrimarySystemLabel } from '../graph/labels';
 import { IconChevron, IconClose, IconCopy, IconTable, IconTarget } from './Icons';
 import { TagList } from './TagList';
+import { PinButton } from './PinButton';
 import { BlockSpanText } from './BlockSpanText';
 import { CopyAddress } from './CopyAddress';
 import {
@@ -41,6 +42,8 @@ interface Props {
   onCenter: (id: string) => void;
   onShowTransactions: () => void;
   onClose: () => void;
+  pinned: boolean;
+  onTogglePin: () => void;
   labelsSlot?: ReactNode;
   actionsSlot?: ReactNode;
   onPickTag?: (key: string) => void;
@@ -91,6 +94,8 @@ export function DetailsDrawer({
   onCenter,
   onShowTransactions,
   onClose,
+  pinned,
+  onTogglePin,
   labelsSlot,
   onPickTag,
   actionsSlot,
@@ -189,7 +194,7 @@ export function DetailsDrawer({
       style={{ borderRadius: 0, borderWidth: 0, borderLeftWidth: 1 }}
       aria-label="Address details"
     >
-      <header className="flex items-start gap-3 border-b border-hairline px-4 py-[14px]">
+      <header className="flex items-start gap-3 border-b border-hairline px-3 py-2">
         <div className="min-w-0 flex-1">
           <span className="inline-flex items-center gap-[6px] text-[10px] uppercase tracking-[0.07em] text-text-secondary">
             <Dot tone={node.kind} />
@@ -204,15 +209,18 @@ export function DetailsDrawer({
             {displayAddress(node.id)} <CopyAddress address={node.id} />
           </div>
         </div>
-        <Button
-          variant="ghost"
-          icon
-          onClick={onClose}
-          aria-label="Close details"
-          title="Close"
-        >
-          <IconClose />
-        </Button>
+        <div className="flex flex-none items-center gap-0.5">
+          <PinButton pinned={pinned} onToggle={onTogglePin} />
+          <Button
+            variant="ghost"
+            icon
+            onClick={onClose}
+            aria-label="Close details"
+            title="Close"
+          >
+            <IconClose />
+          </Button>
+        </div>
       </header>
 
       <div className="overflow-y-auto overscroll-contain">

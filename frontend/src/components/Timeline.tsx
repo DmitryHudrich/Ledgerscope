@@ -3,8 +3,7 @@ import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import type { GraphEdge } from '../api/types';
 import type { BlockWindow } from '../graph/model';
 import { formatCount, formatTimestamp } from '../lib/format';
-import { Button, Panel, cx } from './ui';
-import { BlockSpanText } from './BlockSpanText';
+import { Button, cx } from './ui';
 
 export interface BlockBounds {
   from: number;
@@ -14,9 +13,9 @@ export interface BlockBounds {
 const BUCKETS = 72;
 
 const thumb = cx(
-  'pointer-events-none absolute inset-x-0 top-0 m-0 h-5 w-full appearance-none bg-transparent outline-none',
-  '[&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:cursor-ew-resize [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-surface-1 [&::-webkit-slider-thumb]:bg-accent',
-  '[&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:size-3 [&::-moz-range-thumb]:cursor-ew-resize [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-surface-1 [&::-moz-range-thumb]:bg-accent',
+  'pointer-events-none absolute inset-x-0 top-0 m-0 h-2.5 w-full appearance-none bg-transparent outline-none',
+  '[&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:size-2.5 [&::-webkit-slider-thumb]:cursor-ew-resize [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-surface-1 [&::-webkit-slider-thumb]:bg-accent',
+  '[&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:size-2.5 [&::-moz-range-thumb]:cursor-ew-resize [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border [&::-moz-range-thumb]:border-surface-1 [&::-moz-range-thumb]:bg-accent',
   'focus-visible:[&::-webkit-slider-thumb]:ring-2 focus-visible:[&::-webkit-slider-thumb]:ring-accent',
 );
 
@@ -24,8 +23,6 @@ interface Props {
   edges: GraphEdge[];
   window: BlockWindow | null;
   onWindowChange: (next: BlockWindow | null) => void;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
 }
 
 function clamp(value: number, low: number, high: number): number {
@@ -62,7 +59,7 @@ function BlockInput({ id, value, low, high, onCommit }: {
   return (
     <input
       id={id}
-      className="h-7 w-[104px] rounded-ui-sm border border-hairline bg-surface-2 px-2 font-mono-ui text-[11px] tabular-nums text-text-primary outline-none focus-visible:border-accent"
+      className="h-6 min-w-0 flex-1 rounded-ui-sm border border-hairline bg-surface-2 px-1.5 font-mono-ui text-[11px] tabular-nums text-text-primary outline-none focus-visible:border-accent"
       inputMode="numeric"
       value={draft}
       onChange={(event) => setDraft(event.target.value.replace(/\D/g, ''))}
@@ -75,7 +72,7 @@ function BlockInput({ id, value, low, high, onCommit }: {
   );
 }
 
-export function Timeline({ edges, window, onWindowChange, open, onOpenChange }: Props) {
+export function Timeline({ edges, window, onWindowChange }: Props) {
   const domain = useMemo(() => {
     if (edges.length === 0) return null;
     let from = Number.POSITIVE_INFINITY;
@@ -138,39 +135,24 @@ export function Timeline({ edges, window, onWindowChange, open, onOpenChange }: 
   const fromStamp = stampOf(from);
   const toStamp = stampOf(to);
 
-  if (!open) {
-    return (
-      <Panel className="absolute bottom-[calc(var(--sheet-h)+12px)] left-1/2 z-12 flex -translate-x-1/2 items-center gap-2 px-2 py-1 text-xs text-text-secondary">
-        <Button variant="ghost" className="h-7 px-2" onClick={() => onOpenChange(true)}>Timeline</Button>
-        {window && (
-          <BlockSpanText from={from} to={to} />
-        )}
-      </Panel>
-    );
-  }
-
   return (
-    <Panel
-      className="absolute bottom-[calc(var(--sheet-h)+12px)] left-[calc(var(--investigation-w)+12px)] right-[calc(var(--inspector-w)+12px)] z-12 mx-auto grid max-w-[880px] gap-2 px-3 py-2.5 text-xs text-text-secondary"
-      aria-label="Display timeline"
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="text-[10px] uppercase tracking-[0.07em] text-text-muted" htmlFor="tl-from">Show blocks</label>
-        <BlockInput id="tl-from" value={from} low={domain.from} high={to} onCommit={(value) => apply({ from: value, to })} />
-        <span aria-hidden="true">–</span>
-        <BlockInput id="tl-to" value={to} low={from} high={domain.to} onCommit={(value) => apply({ from, to: value })} />
-        <span className="tabular-nums text-text-muted max-[720px]:hidden">
-          {fromStamp ? formatTimestamp(fromStamp) : ''}{fromStamp && toStamp ? ' → ' : ''}{toStamp ? formatTimestamp(toStamp) : ''}
-        </span>
-        <span className="ml-auto tabular-nums">
-          <strong className="font-semibold text-text-primary">{formatCount(shown)}</strong> of {formatCount(edges.length)} txs
-        </span>
-        <Button variant="ghost" className="h-7 px-2" disabled={!window} onClick={() => onWindowChange(null)}>All</Button>
-        <Button variant="ghost" className="h-7 px-2" onClick={() => onOpenChange(false)} aria-label="Collapse timeline">Hide</Button>
+    <div className="grid gap-3 p-3 text-[11px] text-text-secondary" role="group" aria-label="Display timeline">
+      <div className="grid gap-1.5">
+        <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-text-muted">Show blocks</div>
+        <div className="flex items-center gap-1.5">
+          <label className="sr-only" htmlFor="tl-from">First block shown</label>
+          <BlockInput id="tl-from" value={from} low={domain.from} high={to} onCommit={(value) => apply({ from: value, to })} />
+          <span aria-hidden="true" className="flex-none">–</span>
+          <label className="sr-only" htmlFor="tl-to">Last block shown</label>
+          <BlockInput id="tl-to" value={to} low={from} high={domain.to} onCommit={(value) => apply({ from, to: value })} />
+        </div>
+        {fromStamp && toStamp && (
+          <div className="tabular-nums text-text-muted">{formatTimestamp(fromStamp)} → {formatTimestamp(toStamp)}</div>
+        )}
       </div>
 
-      <div className="relative">
-        <div className="flex h-9 items-end gap-px" aria-hidden="true">
+      <div className="relative h-12">
+        <div className="absolute inset-x-0 top-0 flex h-9 items-end gap-px" aria-hidden="true">
           {bars.map((bar) => {
             const inside = bar.to >= from && bar.from <= to;
             return (
@@ -178,18 +160,18 @@ export function Timeline({ edges, window, onWindowChange, open, onOpenChange }: 
                 type="button"
                 tabIndex={-1}
                 key={bar.from}
-                className={cx('min-w-0 flex-1 cursor-pointer rounded-t-[2px] border-0 p-0', inside ? 'bg-accent' : 'bg-hairline-strong opacity-60')}
-                style={{ height: `${peak > 0 ? Math.max((bar.txs / peak) * 100, bar.txs > 0 ? 6 : 2) : 2}%` }}
+                className={cx('min-w-0 flex-1 cursor-pointer rounded-t-[1px] border-0 p-0', inside ? 'bg-accent' : 'bg-hairline-strong opacity-60')}
+                style={{ height: `${peak > 0 ? Math.max((bar.txs / peak) * 100, bar.txs > 0 ? 8 : 3) : 3}%` }}
                 title={`${formatCount(bar.from)}–${formatCount(bar.to)}: ${formatCount(bar.txs)} txs`}
                 onClick={() => apply({ from: bar.from, to: bar.to })}
               />
             );
           })}
         </div>
-        <div className="relative mt-1 h-5">
-          <div className="absolute inset-x-0 top-[9px] h-0.5 rounded-full bg-hairline" aria-hidden="true" />
+        <div className="absolute inset-x-0 bottom-0 h-2.5">
+          <div className="absolute inset-x-0 top-[4px] h-px bg-hairline-strong" aria-hidden="true" />
           <div
-            className="absolute top-[9px] h-0.5 rounded-full bg-accent"
+            className="absolute top-[4px] h-px bg-accent"
             style={{ left: `${((from - domain.from) / span) * 100}%`, right: `${100 - ((to - domain.from) / span) * 100}%` }}
             aria-hidden="true"
           />
@@ -213,6 +195,13 @@ export function Timeline({ edges, window, onWindowChange, open, onOpenChange }: 
           />
         </div>
       </div>
-    </Panel>
+
+      <div className="flex items-center justify-between gap-2">
+        <span className="tabular-nums">
+          <strong className="font-semibold text-text-primary">{formatCount(shown)}</strong> of {formatCount(edges.length)} txs
+        </span>
+        <Button variant="ghost" disabled={!window} onClick={() => onWindowChange(null)}>All</Button>
+      </div>
+    </div>
   );
 }

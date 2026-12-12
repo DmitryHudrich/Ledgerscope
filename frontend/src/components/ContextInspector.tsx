@@ -1,73 +1,22 @@
 import { edgeLabel } from '../api/edges';
 import { formatCount, formatTimestamp, formatUnits, shortAddress } from '../lib/format';
-import type { GraphLink, GraphModel } from '../graph/model';
+import type { GraphLink } from '../graph/model';
 import type { GraphGroup } from '../lib/groups';
 import { GroupPicker } from './GroupPicker';
 import { TagList } from './TagList';
+import { PinButton } from './PinButton';
 import { CopyAddress } from './CopyAddress';
-import { IconClose, IconEyeOff, IconFocus, IconTable } from './Icons';
+import { IconClose, IconEyeOff, IconTable } from './Icons';
 import { Button, MetaList, Panel, PanelSection, PanelTitle, Tag } from './ui';
 
 const shell = 'absolute bottom-[var(--sheet-h)] right-0 top-0 z-10 flex w-[var(--inspector-w)] animate-drawer-in flex-col overflow-hidden bg-surface-1 shadow-none backdrop-blur-none transition-[width] duration-200 ease-[cubic-bezier(0.22,0.61,0.36,1)]';
 
-export function MultiSelectionInspector({
-  ids,
-  model,
-  onRemove,
-  onClear,
-  groups,
-  onGroup,
-  onFade,
-  onScan,
-  scanning,
-  scannable,
-}: {
-  ids: Set<string>;
-  model: GraphModel;
-  onRemove: () => void;
-  onClear: () => void;
-  groups: GraphGroup[];
-  onGroup: (target: string | { name: string }) => void;
-  onFade: () => void;
-  onScan: () => void;
-  scanning: boolean;
-  scannable: number;
-}) {
-  const connections = model.links.filter((link) => ids.has(link.source.id) || ids.has(link.target.id)).length;
-  return (
-    <Panel as="aside" className={shell} style={{ borderRadius: 0, borderWidth: 0, borderLeftWidth: 1 }} aria-label="Selected addresses">
-      <header className="flex items-start justify-between border-b border-hairline px-4 py-[14px]">
-        <div><div className="text-[10px] uppercase tracking-[.07em] text-text-secondary">Selection</div><h2 className="m-0 mt-1 text-base font-semibold">{formatCount(ids.size)} addresses selected</h2></div>
-        <Button variant="ghost" icon onClick={onClear} aria-label="Close selection"><IconClose /></Button>
-      </header>
-      <PanelSection>
-        <MetaList className="mt-0"><div><dt>Visible connections</dt><dd>{formatCount(connections)}</dd></div></MetaList>
-        <p className="mb-0 mt-3 text-xs leading-relaxed text-text-muted">Drag any selected node to move the group. Relative positions stay pinned.</p>
-        <div className="mt-4 grid gap-2">
-          <Button
-            variant="primary"
-            onClick={onScan}
-            disabled={scanning || scannable === 0}
-            title="Add the selected addresses as investigation roots and scan from all of them at once"
-          >
-            {scanning ? 'Scanning…' : scannable === 0 ? 'Already scanned from these' : `Scan from ${formatCount(scannable)} selected`}
-          </Button>
-          <GroupPicker groups={groups} onPick={onGroup} />
-          <div className="grid grid-cols-2 gap-2">
-            <Button onClick={onFade} title="Make them and their transactions dim, see Focus"><IconFocus size={14} /> Fade</Button>
-            <Button onClick={onRemove}><IconEyeOff size={14} /> Hide</Button>
-          </div>
-          <Button variant="ghost" onClick={onClear}>Clear selection</Button>
-        </div>
-      </PanelSection>
-    </Panel>
-  );
-}
-
-export function EdgeInspector({ link, onClose, onShowTransactions, groups, onGroup, onHide, onPickTag }: {
+export function EdgeInspector({ link, onClose, pinned, onTogglePin, onShowTransactions, groups, onGroup, onHide, onPickTag }: {
   link: GraphLink;
   onPickTag?: (key: string) => void;
   onClose: () => void;
+  pinned: boolean;
+  onTogglePin: () => void;
   onShowTransactions: () => void;
   groups: GraphGroup[];
   onGroup: (target: string | { name: string }) => void;
@@ -76,9 +25,12 @@ export function EdgeInspector({ link, onClose, onShowTransactions, groups, onGro
   const first = link.txs[0];
   return (
     <Panel as="aside" className={shell} style={{ borderRadius: 0, borderWidth: 0, borderLeftWidth: 1 }} aria-label="Transfer details">
-      <header className="flex items-start justify-between border-b border-hairline px-4 py-[14px]">
+      <header className="flex items-start justify-between border-b border-hairline px-3 py-2">
         <div><div className="text-[10px] uppercase tracking-[.07em] text-text-secondary">Transfer</div><h2 className="m-0 mt-1 text-sm font-semibold">{shortAddress(link.source.id, 7, 5)} → {shortAddress(link.target.id, 7, 5)}</h2></div>
-        <Button variant="ghost" icon onClick={onClose} aria-label="Close transfer details"><IconClose /></Button>
+        <div className="flex flex-none items-center gap-0.5">
+          <PinButton pinned={pinned} onToggle={onTogglePin} />
+          <Button variant="ghost" icon onClick={onClose} aria-label="Close transfer details"><IconClose /></Button>
+        </div>
       </header>
       <PanelSection>
         <PanelTitle>Interaction</PanelTitle>
