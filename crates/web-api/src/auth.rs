@@ -7,13 +7,16 @@ use std::{
 use axum::{
     extract::FromRequestParts,
     http::{
-        HeaderMap, HeaderValue,
-        header::{COOKIE, SET_COOKIE},
+        HeaderMap, HeaderValue, StatusCode,
+        header::{AUTHORIZATION, COOKIE, SET_COOKIE},
         request::Parts,
     },
 };
 
-use application::account::{AccountError, User};
+use application::{
+    account::{AccountError, User},
+    registry::{Actor, ApiKeyService, Via},
+};
 
 use crate::{
     routes::ApiError,
@@ -36,6 +39,16 @@ pub fn session_token(headers: &HeaderMap) -> Option<String> {
         .find(|(name, _)| *name == SESSION_COOKIE)
         .map(|(_, value)| value.trim().to_owned())
         .filter(|value| !value.is_empty())
+}
+
+pub fn api_key(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get(AUTHORIZATION)?.to_str().ok()?;
+    let token = raw.strip_prefix("Bearer ")?.trim();
+    ApiKeyService::looks_like_key(token).then(|| token.to_owned())
+}
+
+fn reads_only(parts: &Parts) -> bool {
+    parts.method.is_safe() || parts.uri.path().ends_with("/addresses/lookup")
 }
 
 pub fn session_cookie(token: &str, max_age_secs: i64, secure: bool) -> HeaderValue {
@@ -62,6 +75,27 @@ pub fn accounts(state: &AppState) -> Result<&Arc<Accounts>, ApiError> {
 
 pub struct CurrentUser {
     pub user: User,
+    pub actor: Actor,
+}
+
+impl CurrentUser {
+    pub fn session_only(&self) -> Result<(), ApiError> {
+        match self.actor.via {
+            Via::Session => Ok(()),
+            Via::Key(_) => Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "an api key cannot do this, sign in",
+            )),
+        }
+    }
+}
+
+async fn key_actor(accounts: &Accounts, token: &str) -> Result<Actor, ApiError> {
+    accounts
+        .api_keys
+        .authenticate(token)
+        .await?
+        .ok_or_else(|| ApiError::unauthorized("the api key is unknown or revoked"))
 }
 
 impl FromRequestParts<AppState> for CurrentUser {
@@ -72,13 +106,29 @@ impl FromRequestParts<AppState> for CurrentUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let accounts = accounts(state)?;
+        if let Some(token) = api_key(&parts.headers) {
+            let actor = key_actor(accounts, &token).await?;
+            if !actor.can_write() && !reads_only(parts) {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "this api key only reads",
+                ));
+            }
+            return Ok(Self {
+                user: actor.user.clone(),
+                actor,
+            });
+        }
         let token = session_token(&parts.headers).ok_or(AccountError::Unauthenticated)?;
         let user = accounts
             .auth
             .authenticate(&token)
             .await?
             .ok_or(AccountError::Unauthenticated)?;
-        Ok(Self { user })
+        Ok(Self {
+            actor: Actor::session(user.clone()),
+            user,
+        })
     }
 }
 
@@ -91,8 +141,15 @@ impl FromRequestParts<AppState> for MaybeUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let (Some(accounts), Some(token)) = (state.accounts(), session_token(&parts.headers))
-        else {
+        let Some(accounts) = state.accounts() else {
+            return Ok(Self(None));
+        };
+        if let Some(token) = api_key(&parts.headers) {
+            return key_actor(accounts, &token)
+                .await
+                .map(|actor| Self(Some(actor.user)));
+        }
+        let Some(token) = session_token(&parts.headers) else {
             return Ok(Self(None));
         };
         match accounts.auth.authenticate(&token).await {

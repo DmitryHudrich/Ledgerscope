@@ -29,6 +29,8 @@ services:
       POSTGRES_URL: ${POSTGRES_URL:-postgres://${POSTGRES_USER:-ledgerscope}:${POSTGRES_PASSWORD:-ledgerscope}@postgres:5432/${POSTGRES_DB:-ledgerscope}}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
       AUTH_REGISTRATION: ${AUTH_REGISTRATION:-true}
+      # Comma-separated emails that may write the global entity registry.
+      REGISTRY_CURATORS: ${REGISTRY_CURATORS:-}
       # Local eth devnet (anvil) served alongside the configured chains.
       CHAINS_DEVNETS: ${CHAINS_DEVNETS:-true}
       DEVNET_EVM_RPC: ${DEVNET_EVM_RPC:-http://anvil:8545}

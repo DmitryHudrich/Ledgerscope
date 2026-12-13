@@ -7,7 +7,7 @@ pub struct ValueError {
 }
 
 impl ValueError {
-    fn new(field: &'static str, reason: impl Into<String>) -> Self {
+    pub(crate) fn new(field: &'static str, reason: impl Into<String>) -> Self {
         Self {
             field,
             reason: reason.into(),
@@ -27,7 +27,12 @@ impl fmt::Display for ValueError {
 
 impl std::error::Error for ValueError {}
 
-fn bounded(field: &'static str, raw: &str, min: usize, max: usize) -> Result<String, ValueError> {
+pub fn bounded(
+    field: &'static str,
+    raw: &str,
+    min: usize,
+    max: usize,
+) -> Result<String, ValueError> {
     let trimmed = raw.trim();
     let length = trimmed.chars().count();
     if length < min {
@@ -153,6 +158,8 @@ macro_rules! text {
         }
     };
 }
+
+pub(crate) use text;
 
 text!(DisplayName, "name", 1, 64);
 text!(TeamName, "team name", 1, 64);

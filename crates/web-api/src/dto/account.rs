@@ -189,13 +189,15 @@ impl From<&User> for UserResponse {
 pub struct MeResponse {
     user: UserResponse,
     teams: Vec<TeamResponse>,
+    registry_curator: bool,
 }
 
 impl MeResponse {
-    pub fn new(user: &User, teams: &[Membership]) -> Self {
+    pub fn new(user: &User, teams: &[Membership], registry_curator: bool) -> Self {
         Self {
             user: user.into(),
             teams: teams.iter().map(TeamResponse::from).collect(),
+            registry_curator,
         }
     }
 }

@@ -12,6 +12,7 @@ use adapters::eth::{
     networks::known_name, tron,
 };
 use adapters::observe::PgObservations;
+use adapters::registry::PgRegistry;
 use application::account::{
     AuthService, CanvasService, LabelService, RpcNodeService, TeamService, User,
 };
@@ -25,6 +26,11 @@ use application::eth::{
     },
 };
 use application::observe::{ObservationStore, TlsCorrelationConfig};
+use application::registry::{
+    ApiKeyService, AttributionService, CategoryService, ClaimService, ClusterService,
+    EntityService, Gate, IdentityService,
+};
+use domain::eth::SourceKind;
 use reqwest::{NoProxy, Proxy, Url};
 use time::OffsetDateTime;
 
@@ -32,7 +38,7 @@ pub use networks::Network;
 
 use crate::{
     auth::LoginThrottle,
-    config::{AccountsConfig, Config, GraphConfig, IndexerConfig, StorageConfig},
+    config::{AccountsConfig, Config, GraphConfig, IndexerConfig, RegistryConfig, StorageConfig},
 };
 
 const DEFAULT_NATIVE_SYMBOL: &str = "ETH";
@@ -165,12 +171,70 @@ pub struct Accounts {
     pub teams: TeamService,
     pub canvases: CanvasService,
     pub labels: LabelService,
+    pub registry: Registry,
+    pub api_keys: ApiKeyService,
     pub rpc_nodes: Option<RpcNodeService>,
     pub observations: Option<Arc<dyn ObservationStore>>,
     pub observer_token: Option<String>,
     pub correlation: TlsCorrelationConfig,
     pub cookie_secure: bool,
     pub throttle: LoginThrottle,
+}
+
+pub struct Registry {
+    pub gate: Arc<Gate>,
+    pub categories: CategoryService,
+    pub entities: EntityService,
+    pub clusters: ClusterService,
+    pub attributions: Arc<AttributionService>,
+    pub identity: Arc<IdentityService>,
+    pub claims: ClaimService,
+}
+
+impl Registry {
+    fn new(store: Arc<PgRegistry>, teams: Arc<PgAccounts>, config: &RegistryConfig) -> Self {
+        let gate = Arc::new(Gate::new(teams, config.curators()));
+        let attributions = Arc::new(AttributionService::new(
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            gate.clone(),
+        ));
+        let identity = Arc::new(IdentityService::new(
+            store.clone(),
+            store.clone(),
+            gate.clone(),
+        ));
+        let auto_accept = [
+            (SourceKind::Provider, config.auto_accept.provider),
+            (SourceKind::Agent, config.auto_accept.agent),
+            (SourceKind::User, config.auto_accept.user),
+        ]
+        .into_iter()
+        .filter_map(|(kind, threshold)| threshold.map(|threshold| (kind, threshold)))
+        .collect();
+        Self {
+            categories: CategoryService::new(store.clone(), gate.clone()),
+            entities: EntityService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                gate.clone(),
+            ),
+            clusters: ClusterService::new(store.clone(), gate.clone()),
+            claims: ClaimService::new(
+                store,
+                attributions.clone(),
+                identity.clone(),
+                gate.clone(),
+                auto_accept,
+            ),
+            gate,
+            attributions,
+            identity,
+        }
+    }
 }
 
 impl AppState {
@@ -582,7 +646,10 @@ async fn accounts(
     }
 
     let tokens = Arc::new(RandomTokens);
+    let registry_store = Arc::new(PgRegistry::new(store.pool().clone()));
     let accounts = Arc::new(Accounts {
+        registry: Registry::new(registry_store.clone(), store.clone(), &config.registry),
+        api_keys: ApiKeyService::new(registry_store, tokens.clone(), config.registry.max_api_keys),
         auth: AuthService::new(
             store.clone(),
             store.clone(),

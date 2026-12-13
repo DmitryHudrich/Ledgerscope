@@ -9,6 +9,18 @@ impl utoipa::Modify for ObserverAuth {
     fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
         if let Some(components) = openapi.components.as_mut() {
             components.add_security_scheme(
+                "api_key",
+                SecurityScheme::Http(
+                    HttpBuilder::new()
+                        .scheme(HttpAuthScheme::Bearer)
+                        .bearer_format("lsk_…")
+                        .description(Some(
+                            "An api key from /api-keys, sent as Authorization: Bearer lsk_…",
+                        ))
+                        .build(),
+                ),
+            );
+            components.add_security_scheme(
                 "observer_token",
                 SecurityScheme::Http(
                     HttpBuilder::new()
@@ -72,6 +84,44 @@ impl utoipa::Modify for ObserverAuth {
         routes::labels::create_label,
         routes::labels::update_label,
         routes::labels::delete_label,
+        routes::registry::address,
+        routes::registry::lookup,
+        routes::registry::create_cluster,
+        routes::registry::cluster,
+        routes::registry::members,
+        routes::registry::add_members,
+        routes::registry::history,
+        routes::registry::merge,
+        routes::registry::split,
+        routes::registry::revert,
+        routes::registry::create_attribution,
+        routes::registry::attribution,
+        routes::registry::retire_attribution,
+        routes::entities::entities,
+        routes::entities::create_entity,
+        routes::entities::entity,
+        routes::entities::update_entity,
+        routes::entities::entity_clusters,
+        routes::entities::entity_attributions,
+        routes::entities::add_fact,
+        routes::entities::retire_fact,
+        routes::entities::add_relation,
+        routes::entities::retire_relation,
+        routes::identity::fields,
+        routes::identity::create_field,
+        routes::identity::update_field,
+        routes::identity::retire_field,
+        routes::identity::claims,
+        routes::identity::submit_claim,
+        routes::identity::accept_claim,
+        routes::identity::reject_claim,
+        routes::categories::categories,
+        routes::categories::create_category,
+        routes::categories::update_category,
+        routes::categories::delete_category,
+        routes::api_keys::api_keys,
+        routes::api_keys::create_api_key,
+        routes::api_keys::revoke_api_key,
         routes::rpc_nodes::rpc_nodes,
         routes::rpc_nodes::add_rpc_node,
         routes::rpc_nodes::delete_rpc_node,
@@ -93,6 +143,11 @@ impl utoipa::Modify for ObserverAuth {
         (name = "teams", description = "Teams, members and roles"),
         (name = "canvases", description = "Saved canvases, sharing and public links"),
         (name = "labels", description = "Your own and your teams' address labels"),
+        (name = "registry", description = "Address lookup, clusters with merge, split and revert, attributions to entities"),
+        (name = "entities", description = "Organisations, people, protocols and unknown actors, global or your teams' own"),
+        (name = "identity", description = "Configurable identity fields, facts and relations with provenance, claims from collectors"),
+        (name = "categories", description = "The category tree that sets an entity's risk"),
+        (name = "api-keys", description = "Bearer keys for scripts, providers and agents"),
         (name = "rpc-nodes", description = "Your own rpc nodes, asked first on your requests"),
         (name = "monitor", description = "Live rpc calls, node health and block scans"),
         (name = "info", description = "Disk and rpc traffic the server takes"),
@@ -124,10 +179,40 @@ mod tests {
         assert!(spec["paths"]["/rpc-nodes/{node_id}"]["delete"].is_object());
         assert!(spec["paths"]["/info/usage"]["get"].is_object());
         assert!(spec["components"]["schemas"]["GraphResponse"].is_object());
+        assert!(spec["paths"]["/addresses/{chain}/{address}"]["get"].is_object());
+        assert!(spec["paths"]["/addresses/lookup"]["post"].is_object());
+        assert!(spec["paths"]["/clusters/{cluster_id}/split"]["post"].is_object());
+        assert!(spec["paths"]["/clusters/operations/{op_id}/revert"]["post"].is_object());
+        assert!(spec["paths"]["/attributions/{attribution_id}"]["delete"].is_object());
+        assert!(spec["paths"]["/entities/{entity_id}/facts"]["post"].is_object());
+        assert!(spec["paths"]["/identity/fields/{field_id}"]["patch"].is_object());
+        assert!(spec["paths"]["/identity/claims/{claim_id}/accept"]["post"].is_object());
+        assert!(spec["paths"]["/categories/{category_id}"]["patch"].is_object());
+        assert!(spec["paths"]["/api-keys"]["post"].is_object());
         assert_eq!(
             spec["paths"]["/coverage/histogram"]["get"]["parameters"][2]["name"],
             serde_json::json!("buckets")
         );
+    }
+
+    #[test]
+    fn registry_kinds_reach_the_spec_as_enums() {
+        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
+        let schemas = &spec["components"]["schemas"];
+
+        assert!(
+            schemas["ProvenanceRequest"]["properties"]["method"]["enum"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("sanctions_list"))
+        );
+        assert!(
+            schemas["FieldResponse"]["properties"]["kind"]["enum"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("enum"))
+        );
+        assert!(schemas["ErrorResponse"]["properties"]["code"].is_object());
     }
 
     #[test]

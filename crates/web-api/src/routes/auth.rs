@@ -35,7 +35,15 @@ async fn signed_in(
     status: StatusCode,
 ) -> Result<Response, ApiError> {
     let teams = accounts.teams.list(&session.user).await?;
-    let mut response = (status, Json(MeResponse::new(&session.user, &teams))).into_response();
+    let mut response = (
+        status,
+        Json(MeResponse::new(
+            &session.user,
+            &teams,
+            accounts.registry.gate.is_curator(&session.user),
+        )),
+    )
+        .into_response();
     set_cookie(
         response.headers_mut(),
         session_cookie(
@@ -156,6 +164,7 @@ pub(crate) async fn logout_everywhere(
     State(state): State<AppState>,
     current: CurrentUser,
 ) -> Result<Response, ApiError> {
+    current.session_only()?;
     let accounts = accounts(&state)?;
     accounts.auth.logout_everywhere(&current.user).await?;
     let mut response = StatusCode::NO_CONTENT.into_response();
@@ -179,8 +188,10 @@ pub(crate) async fn me(
     State(state): State<AppState>,
     current: CurrentUser,
 ) -> Result<Json<MeResponse>, ApiError> {
-    let teams = accounts(&state)?.teams.list(&current.user).await?;
-    Ok(Json(MeResponse::new(&current.user, &teams)))
+    let accounts = accounts(&state)?;
+    let teams = accounts.teams.list(&current.user).await?;
+    let curator = accounts.registry.gate.is_curator(&current.user);
+    Ok(Json(MeResponse::new(&current.user, &teams, curator)))
 }
 
 #[utoipa::path(
@@ -198,10 +209,15 @@ pub(crate) async fn update_me(
     current: CurrentUser,
     Json(request): Json<ProfileRequest>,
 ) -> Result<Json<MeResponse>, ApiError> {
+    current.session_only()?;
     let accounts = accounts(&state)?;
     let user = accounts.auth.rename(&current.user, &request.name).await?;
     let teams = accounts.teams.list(&user).await?;
-    Ok(Json(MeResponse::new(&user, &teams)))
+    Ok(Json(MeResponse::new(
+        &user,
+        &teams,
+        accounts.registry.gate.is_curator(&user),
+    )))
 }
 
 #[utoipa::path(
@@ -219,6 +235,7 @@ pub(crate) async fn change_password(
     current: CurrentUser,
     Json(request): Json<PasswordRequest>,
 ) -> Result<Response, ApiError> {
+    current.session_only()?;
     let accounts = accounts(&state)?;
     let session = accounts
         .auth

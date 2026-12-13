@@ -1,8 +1,13 @@
+pub(crate) mod api_keys;
 pub(crate) mod auth;
 pub(crate) mod canvases;
+pub(crate) mod categories;
+pub(crate) mod entities;
+pub(crate) mod identity;
 pub(crate) mod info;
 pub(crate) mod labels;
 pub(crate) mod monitor;
+pub(crate) mod registry;
 pub(crate) mod rpc_nodes;
 pub(crate) mod teams;
 pub(crate) mod tls;
@@ -51,6 +56,11 @@ pub fn router(state: AppState) -> Router {
         .merge(canvases::router(max_document_bytes))
         .merge(info::router())
         .merge(labels::router())
+        .merge(registry::router())
+        .merge(entities::router())
+        .merge(identity::router())
+        .merge(categories::router())
+        .merge(api_keys::router())
         .merge(monitor::router())
         .merge(rpc_nodes::router())
         .merge(tls::router())
@@ -78,6 +88,25 @@ async fn openapi() -> Json<utoipa::openapi::OpenApi> {
 #[derive(Serialize, ToSchema)]
 pub struct ErrorResponse {
     error: String,
+    #[schema(example = "not_found")]
+    code: &'static str,
+}
+
+fn error_code(status: StatusCode) -> &'static str {
+    match status {
+        StatusCode::BAD_REQUEST => "invalid",
+        StatusCode::UNAUTHORIZED => "unauthenticated",
+        StatusCode::FORBIDDEN => "forbidden",
+        StatusCode::NOT_FOUND => "not_found",
+        StatusCode::CONFLICT => "conflict",
+        StatusCode::PAYLOAD_TOO_LARGE => "too_large",
+        StatusCode::UNPROCESSABLE_ENTITY => "unprocessable",
+        StatusCode::TOO_MANY_REQUESTS => "rate_limited",
+        StatusCode::BAD_GATEWAY => "upstream",
+        StatusCode::SERVICE_UNAVAILABLE => "unavailable",
+        status if status.is_server_error() => "internal",
+        _ => "error",
+    }
 }
 
 #[derive(Debug)]
@@ -134,6 +163,7 @@ impl IntoResponse for ApiError {
             self.status,
             Json(ErrorResponse {
                 error: self.message,
+                code: error_code(self.status),
             }),
         )
             .into_response()
@@ -148,6 +178,7 @@ impl From<AccountError> for ApiError {
             AccountError::Forbidden(_) => StatusCode::FORBIDDEN,
             AccountError::NotFound(_) => StatusCode::NOT_FOUND,
             AccountError::Conflict(_) => StatusCode::CONFLICT,
+            AccountError::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             AccountError::Storage(cause) => {
                 tracing::error!("account storage failed: {cause}");
                 return Self::new(

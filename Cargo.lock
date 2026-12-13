@@ -3218,6 +3218,7 @@ dependencies = [
  "bon",
  "bs58",
  "hex",
+ "serde",
  "uuid",
 ]
 

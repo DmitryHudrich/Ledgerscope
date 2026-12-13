@@ -32,6 +32,7 @@ pub enum AccountError {
     Forbidden(String),
     NotFound(&'static str),
     Conflict(String),
+    Unprocessable(String),
     Storage(io::Error),
 }
 
@@ -48,9 +49,10 @@ impl AccountError {
 impl fmt::Display for AccountError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Invalid(message) | Self::Forbidden(message) | Self::Conflict(message) => {
-                f.write_str(message)
-            }
+            Self::Invalid(message)
+            | Self::Forbidden(message)
+            | Self::Conflict(message)
+            | Self::Unprocessable(message) => f.write_str(message),
             Self::Unauthenticated => f.write_str("sign in first"),
             Self::NotFound(what) => write!(f, "{what} not found"),
             Self::Storage(error) => write!(f, "storage failed: {error}"),

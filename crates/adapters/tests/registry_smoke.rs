@@ -1,0 +1,676 @@
+use std::{collections::HashMap, sync::Arc};
+
+use adapters::{
+    account::{Argon2Hasher, PgAccounts, RandomTokens},
+    registry::PgRegistry,
+};
+use application::{
+    account::{AccountError, AuthService, TeamService},
+    registry::{
+        Actor, ApiKeyService, AttributionService, ClaimPayload, ClaimService, ClusterService,
+        EntityFilter, EntityPatch, EntityService, FieldPatch, Gate, IdentityService,
+        NewAttribution, NewCluster, NewEntity, NewFact, Page, Path, ProvenanceInput, ScopeInput,
+        TargetInput,
+    },
+};
+use domain::{
+    account::TeamRole,
+    eth::{EthAddress, SourceKind},
+    registry::{AddressRole, ClaimStatus, EntityKind, Heuristic, KeyScope, Method},
+};
+use sqlx::{AssertSqlSafe, Connection, PgConnection};
+
+const POSTGRES_URL: &str = "LEDGERSCOPE_TEST_POSTGRES_URL";
+
+struct Harness {
+    auth: AuthService,
+    teams: TeamService,
+    entities: EntityService,
+    clusters: ClusterService,
+    attributions: Arc<AttributionService>,
+    identity: Arc<IdentityService>,
+    claims: ClaimService,
+    keys: ApiKeyService,
+    admin_url: String,
+    database: String,
+}
+
+impl Harness {
+    async fn start() -> Option<Self> {
+        let Ok(admin_url) = std::env::var(POSTGRES_URL) else {
+            eprintln!("{POSTGRES_URL} is not set, skipping");
+            return None;
+        };
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let database = format!("ledgerscope_registry_{nanos}");
+        let mut admin = PgConnection::connect(&admin_url).await.unwrap();
+        sqlx::query(AssertSqlSafe(format!("create database {database}")))
+            .execute(&mut admin)
+            .await
+            .unwrap();
+
+        let (base, _) = admin_url.rsplit_once('/').unwrap();
+        let accounts = Arc::new(
+            PgAccounts::connect(&format!("{base}/{database}"), 4)
+                .await
+                .unwrap(),
+        );
+        accounts.migrate().await.unwrap();
+        let store = Arc::new(PgRegistry::new(accounts.pool().clone()));
+        let tokens = Arc::new(RandomTokens);
+        let gate = Arc::new(Gate::new(
+            accounts.clone(),
+            ["alice@example.com".to_owned()],
+        ));
+        let attributions = Arc::new(AttributionService::new(
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            gate.clone(),
+        ));
+        let identity = Arc::new(IdentityService::new(
+            store.clone(),
+            store.clone(),
+            gate.clone(),
+        ));
+
+        Some(Self {
+            auth: AuthService::new(
+                accounts.clone(),
+                accounts.clone(),
+                Arc::new(Argon2Hasher),
+                tokens.clone(),
+                time::Duration::days(1),
+                true,
+            ),
+            teams: TeamService::new(accounts.clone(), accounts.clone()),
+            entities: EntityService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                gate.clone(),
+            ),
+            clusters: ClusterService::new(store.clone(), gate.clone()),
+            claims: ClaimService::new(
+                store.clone(),
+                attributions.clone(),
+                identity.clone(),
+                gate,
+                HashMap::from([(SourceKind::Provider, 0.9)]),
+            ),
+            keys: ApiKeyService::new(store, tokens, 3),
+            attributions,
+            identity,
+            admin_url,
+            database,
+        })
+    }
+
+    async fn stop(self) {
+        drop(self.auth);
+        drop(self.teams);
+        drop(self.entities);
+        drop(self.clusters);
+        drop(self.attributions);
+        drop(self.identity);
+        drop(self.claims);
+        drop(self.keys);
+        let mut admin = PgConnection::connect(&self.admin_url).await.unwrap();
+        sqlx::query(AssertSqlSafe(format!(
+            "drop database if exists {} with (force)",
+            self.database
+        )))
+        .execute(&mut admin)
+        .await
+        .unwrap();
+    }
+
+    async fn actor(&self, email: &str, name: &str) -> Actor {
+        Actor::session(
+            self.auth
+                .register(email, name, "long enough password")
+                .await
+                .unwrap()
+                .user,
+        )
+    }
+}
+
+fn address(byte: u8) -> EthAddress {
+    EthAddress::from([byte; 20])
+}
+
+fn provenance(method: Method, confidence: f32) -> ProvenanceInput {
+    ProvenanceInput {
+        method,
+        source_name: None,
+        confidence,
+        evidence: "https://example.com/proof".to_owned(),
+    }
+}
+
+fn entity(scope: ScopeInput, kind: EntityKind, name: &str, categories: &[&str]) -> NewEntity {
+    NewEntity {
+        scope,
+        kind,
+        name: name.to_owned(),
+        aliases: Vec::new(),
+        parent: None,
+        categories: categories.iter().map(|c| (*c).to_owned()).collect(),
+        jurisdiction: None,
+        website: None,
+        description: String::new(),
+        risk_override: None,
+    }
+}
+
+fn on_address(byte: u8, entity: domain::registry::EntityId, conflict: bool) -> NewAttribution {
+    NewAttribution {
+        target: TargetInput::Address {
+            chain_id: 1,
+            address: address(byte).to_string(),
+        },
+        entity_id: entity,
+        role: Some(AddressRole::Deposit),
+        provenance: provenance(Method::DirectTestTx, 0.98),
+        valid_from: None,
+        valid_to: None,
+        accept_conflict: conflict,
+    }
+}
+
+#[tokio::test]
+async fn the_registry_resolves_clusters_entities_and_reverts() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let alice = h.actor("alice@example.com", "Alice").await;
+    let bob = h.actor("bob@example.com", "Bob").await;
+    let carol = h.actor("carol@example.com", "Carol").await;
+    let dave = h.actor("dave@example.com", "Dave").await;
+
+    let team = h.teams.create(&bob.user, "Investigations").await.unwrap();
+    let team_id = team.team.id;
+    h.teams
+        .add_member(&bob.user, team_id, "carol@example.com", TeamRole::Viewer)
+        .await
+        .unwrap();
+    let team_scope = ScopeInput::Team { team_id };
+
+    let binance = h
+        .entities
+        .create(
+            &alice,
+            entity(
+                ScopeInput::Global,
+                EntityKind::Organization,
+                "Binance",
+                &["exchange"],
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        h.entities
+            .create(
+                &bob,
+                entity(ScopeInput::Global, EntityKind::Organization, "Nope", &[])
+            )
+            .await,
+        Err(AccountError::Forbidden(_))
+    ));
+    let garantex = h
+        .entities
+        .create(
+            &alice,
+            entity(
+                ScopeInput::Global,
+                EntityKind::Organization,
+                "Garantex",
+                &["sanctioned_entity", "p2p_exchange"],
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(garantex.risk(), Some(domain::registry::Risk::Severe));
+
+    let found = h
+        .entities
+        .list(
+            &dave,
+            EntityFilter {
+                search: Some("binan".to_owned()),
+                ..EntityFilter::default()
+            },
+            Page::new(None, None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(found.items.len(), 1);
+    let illicit = h
+        .entities
+        .list(
+            &dave,
+            EntityFilter {
+                category: Some(domain::registry::CategorySlug::parse("p2p_exchange").unwrap()),
+                ..EntityFilter::default()
+            },
+            Page::new(None, None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(illicit.items[0].name, "Garantex");
+
+    let (main, _) = h
+        .clusters
+        .create(
+            &alice,
+            NewCluster {
+                scope: ScopeInput::Global,
+                chain_id: 1,
+                addresses: vec![address(1), address(2), address(3)],
+                heuristic: Heuristic::DepositPattern,
+                reason: "deposit sweeps into one hot wallet".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(main.size, 3);
+
+    let direct = h
+        .attributions
+        .create(
+            &alice,
+            &ScopeInput::Global,
+            on_address(1, binance.id, false),
+        )
+        .await
+        .unwrap();
+    assert!(!direct.conflict);
+
+    let resolved = h
+        .attributions
+        .resolve(
+            &dave,
+            &[(1, address(2)), (1, address(9)), (56, address(1))],
+            None,
+        )
+        .await
+        .unwrap();
+    let spread = resolved[0].best().unwrap();
+    assert_eq!(spread.path, Path::Propagation);
+    assert_eq!(spread.derived_from, Some(direct.attribution.id));
+    assert_eq!(resolved[0].entity.as_ref().unwrap().name, "Binance");
+    assert_eq!(resolved[0].cluster.as_ref().unwrap().id, main.id);
+    assert!(resolved[1].cluster.is_none() && resolved[1].best().is_none());
+    assert!(resolved[2].best().is_none());
+
+    let rival = NewAttribution {
+        target: TargetInput::Cluster {
+            cluster_id: main.id,
+        },
+        entity_id: garantex.id,
+        role: None,
+        provenance: provenance(Method::Osint, 0.4),
+        valid_from: None,
+        valid_to: None,
+        accept_conflict: false,
+    };
+    assert!(matches!(
+        h.attributions
+            .create(&alice, &ScopeInput::Global, rival.clone())
+            .await,
+        Err(AccountError::Conflict(_))
+    ));
+    let kept = h
+        .attributions
+        .create(
+            &alice,
+            &ScopeInput::Global,
+            NewAttribution {
+                accept_conflict: true,
+                ..rival
+            },
+        )
+        .await
+        .unwrap();
+    assert!(kept.conflict);
+    let resolved = h
+        .attributions
+        .resolve(&dave, &[(1, address(2))], None)
+        .await
+        .unwrap();
+    assert!(resolved[0].conflict);
+    assert_eq!(resolved[0].attributions.len(), 2);
+
+    h.attributions
+        .retire(&alice, kept.attribution.id, "osint was wrong")
+        .await
+        .unwrap();
+    let resolved = h
+        .attributions
+        .resolve(&dave, &[(1, address(2))], None)
+        .await
+        .unwrap();
+    assert!(!resolved[0].conflict);
+
+    let (split, split_op) = h
+        .clusters
+        .split(&alice, main.id, vec![address(3)], "a stray address")
+        .await
+        .unwrap();
+    assert_eq!(split.size, 1);
+    assert_eq!(h.clusters.get(&alice, main.id).await.unwrap().size, 2);
+    let resolved = h
+        .attributions
+        .resolve(&dave, &[(1, address(3))], None)
+        .await
+        .unwrap();
+    assert_eq!(resolved[0].cluster.as_ref().unwrap().id, split.id);
+    assert!(resolved[0].best().is_none());
+
+    let revert = h
+        .clusters
+        .revert(&alice, split_op.id, "the split was a mistake")
+        .await
+        .unwrap();
+    assert_eq!(h.clusters.get(&alice, main.id).await.unwrap().size, 3);
+    assert!(
+        h.clusters
+            .get(&alice, split.id)
+            .await
+            .unwrap()
+            .retired_at
+            .is_some()
+    );
+    let resolved = h
+        .attributions
+        .resolve(&dave, &[(1, address(3))], None)
+        .await
+        .unwrap();
+    assert_eq!(resolved[0].entity.as_ref().unwrap().name, "Binance");
+    assert!(matches!(
+        h.clusters.revert(&alice, split_op.id, "again").await,
+        Err(AccountError::Conflict(_))
+    ));
+    assert!(matches!(
+        h.clusters.revert(&alice, revert.id, "undo the undo").await,
+        Err(AccountError::Conflict(_))
+    ));
+
+    let (other, _) = h
+        .clusters
+        .create(
+            &alice,
+            NewCluster {
+                scope: ScopeInput::Global,
+                chain_id: 1,
+                addresses: vec![address(4)],
+                heuristic: Heuristic::CommonFunder,
+                reason: "one funder".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        h.clusters
+            .create(
+                &alice,
+                NewCluster {
+                    scope: ScopeInput::Global,
+                    chain_id: 1,
+                    addresses: vec![address(4)],
+                    heuristic: Heuristic::Manual,
+                    reason: "twice".to_owned(),
+                },
+            )
+            .await,
+        Err(AccountError::Conflict(_))
+    ));
+    let (merged, merge_op) = h
+        .clusters
+        .merge(&alice, vec![main.id, other.id], None, "same owner")
+        .await
+        .unwrap();
+    assert_eq!(merged.id, main.id);
+    assert_eq!(merged.size, 4);
+    let resolved = h
+        .attributions
+        .resolve(&dave, &[(1, address(4))], None)
+        .await
+        .unwrap();
+    assert_eq!(resolved[0].entity.as_ref().unwrap().name, "Binance");
+    h.clusters
+        .revert(&alice, merge_op.id, "different owners after all")
+        .await
+        .unwrap();
+    assert_eq!(h.clusters.get(&alice, main.id).await.unwrap().size, 3);
+    let restored = h.clusters.get(&alice, other.id).await.unwrap();
+    assert!(restored.retired_at.is_none() && restored.merged_into.is_none());
+    assert_eq!(restored.size, 1);
+
+    let history = h
+        .clusters
+        .history(&dave, main.id, Page::new(None, None))
+        .await
+        .unwrap();
+    let kinds: Vec<&str> = history.items.iter().map(|op| op.kind.as_str()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "revert",
+            "cluster_merge",
+            "revert",
+            "cluster_split",
+            "attribution_retire",
+            "attribution_create",
+            "attribution_create",
+            "cluster_create"
+        ]
+    );
+    let first = h
+        .clusters
+        .history(&dave, main.id, Page::new(Some(3), None))
+        .await
+        .unwrap();
+    let rest = h
+        .clusters
+        .history(&dave, main.id, Page::new(Some(10), first.next))
+        .await
+        .unwrap();
+    assert_eq!(first.items.len() + rest.items.len(), 8);
+    assert!(rest.next.is_none());
+
+    let suspect = h
+        .entities
+        .create(
+            &bob,
+            entity(team_scope.clone(), EntityKind::Person, "Suspect", &["scam"]),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        h.attributions
+            .create(&bob, &team_scope, on_address(1, suspect.id, false))
+            .await,
+        Err(AccountError::Conflict(_))
+    ));
+    h.attributions
+        .create(&bob, &team_scope, on_address(1, suspect.id, true))
+        .await
+        .unwrap();
+    let seen_by_carol = h
+        .attributions
+        .resolve(&carol, &[(1, address(1))], None)
+        .await
+        .unwrap();
+    assert_eq!(seen_by_carol[0].attributions.len(), 2);
+    assert!(seen_by_carol[0].conflict);
+    let seen_by_dave = h
+        .attributions
+        .resolve(&dave, &[(1, address(1))], None)
+        .await
+        .unwrap();
+    assert_eq!(seen_by_dave[0].attributions.len(), 1);
+    assert!(matches!(
+        h.entities.get(&dave, suspect.id).await,
+        Err(AccountError::NotFound(_))
+    ));
+    assert!(matches!(
+        h.entities
+            .update(&carol, suspect.id, EntityPatch::default())
+            .await,
+        Err(AccountError::Forbidden(_))
+    ));
+
+    let fact = |field: &str, value: &str| NewFact {
+        entity_id: suspect.id,
+        field: field.to_owned(),
+        value: value.to_owned(),
+        provenance: provenance(Method::Osint, 0.7),
+        observed_at: None,
+    };
+    h.identity
+        .add_fact(&bob, &team_scope, fact("twitter", "@suspect_1"))
+        .await
+        .unwrap();
+    h.identity
+        .add_fact(&bob, &team_scope, fact("email", "Suspect@Mail.io"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        h.identity
+            .add_fact(&bob, &team_scope, fact("twitter", "suspect_1"))
+            .await,
+        Err(AccountError::Conflict(_))
+    ));
+    assert!(matches!(
+        h.identity
+            .add_fact(&bob, &team_scope, fact("legal_name", "Suspect LLC"))
+            .await,
+        Err(AccountError::Invalid(_))
+    ));
+    let as_bob = h.entities.get(&bob, suspect.id).await.unwrap();
+    let email = as_bob
+        .facts
+        .iter()
+        .find(|f| f.field_key == "email")
+        .unwrap();
+    assert_eq!(email.value.as_deref(), Some("suspect@mail.io"));
+    let as_carol = h.entities.get(&carol, suspect.id).await.unwrap();
+    let email = as_carol
+        .facts
+        .iter()
+        .find(|f| f.field_key == "email")
+        .unwrap();
+    assert!(email.value.is_none());
+    let twitter = as_carol
+        .facts
+        .iter()
+        .find(|f| f.field_key == "twitter")
+        .unwrap();
+    assert_eq!(twitter.value.as_deref(), Some("suspect_1"));
+
+    let fields = h.identity.fields(&bob).await.unwrap();
+    let twitter_field = fields.iter().find(|f| f.key.as_str() == "twitter").unwrap();
+    assert!(matches!(
+        h.identity
+            .update_field(
+                &alice,
+                twitter_field.id,
+                FieldPatch {
+                    key: Some("x".to_owned()),
+                    ..FieldPatch::default()
+                },
+            )
+            .await,
+        Err(AccountError::Unprocessable(_))
+    ));
+
+    let minted = h
+        .keys
+        .create(
+            &alice.user,
+            "ofac importer",
+            KeyScope::Write,
+            SourceKind::Provider,
+        )
+        .await
+        .unwrap();
+    let importer = h.keys.authenticate(&minted.token).await.unwrap().unwrap();
+    assert_eq!(importer.source_kind(), SourceKind::Provider);
+    let reader = h
+        .keys
+        .create(&dave.user, "dashboard", KeyScope::Read, SourceKind::User)
+        .await
+        .unwrap();
+    let reader = h.keys.authenticate(&reader.token).await.unwrap().unwrap();
+    assert!(matches!(
+        h.entities
+            .create(
+                &reader,
+                entity(ScopeInput::User, EntityKind::Person, "x", &[])
+            )
+            .await,
+        Err(AccountError::Forbidden(_))
+    ));
+    assert!(h.keys.authenticate("lsk_nonsense").await.unwrap().is_none());
+
+    let sure = h
+        .claims
+        .submit(
+            &importer,
+            &ScopeInput::Global,
+            ClaimPayload::Fact(NewFact {
+                entity_id: garantex.id,
+                field: "registration_number".to_owned(),
+                value: "1197746314436".to_owned(),
+                provenance: provenance(Method::SanctionsList, 0.95),
+                observed_at: None,
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sure.status, ClaimStatus::Accepted);
+    assert!(sure.result_id.is_some());
+    let unsure = h
+        .claims
+        .submit(
+            &importer,
+            &ScopeInput::Global,
+            ClaimPayload::Attribution(NewAttribution {
+                provenance: provenance(Method::SanctionsList, 0.5),
+                ..on_address(7, garantex.id, false)
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unsure.status, ClaimStatus::Pending);
+    let accepted = h
+        .claims
+        .accept(&alice, unsure.id, "checked against the sdn list", false)
+        .await
+        .unwrap();
+    assert_eq!(accepted.status, ClaimStatus::Accepted);
+    let resolved = h
+        .attributions
+        .resolve(&dave, &[(1, address(7))], None)
+        .await
+        .unwrap();
+    let best = resolved[0].best().unwrap();
+    assert_eq!(
+        best.attribution.provenance.source_kind,
+        SourceKind::Provider
+    );
+    assert_eq!(best.attribution.provenance.source_name, "ofac importer");
+    assert!(matches!(
+        h.claims.reject(&alice, unsure.id, "late").await,
+        Err(AccountError::Conflict(_))
+    ));
+
+    h.stop().await;
+}

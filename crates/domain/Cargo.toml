@@ -12,3 +12,4 @@ hex.workspace = true
 bs58.workspace = true
 alloy-primitives.workspace = true
 uuid.workspace = true
+serde.workspace = true

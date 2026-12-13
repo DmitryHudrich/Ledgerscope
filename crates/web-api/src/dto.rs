@@ -1,6 +1,7 @@
 pub mod account;
 pub mod info;
 pub mod monitor;
+pub mod registry;
 pub mod taint;
 pub mod tls;
 

@@ -86,3 +86,10 @@ accounts:
     token: ${OBSERVER_TOKEN:-}
     window_secs: 60
     skew_secs: 5
+  registry:
+    curators: ${REGISTRY_CURATORS:-}
+    max_api_keys: 10
+    auto_accept:
+      provider: null
+      agent: null
+      user: null

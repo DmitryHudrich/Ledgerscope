@@ -172,11 +172,25 @@ pub async fn graph_labels(
     let (Some(accounts), Some(user)) = (state.accounts(), user) else {
         return HashMap::new();
     };
-    match accounts.labels.for_graph(user, chain_id, &addresses).await {
+    let mut found = match accounts.labels.for_graph(user, chain_id, &addresses).await {
         Ok(labels) => labels,
         Err(error) => {
             tracing::warn!("the graph goes out without your labels: {error}");
             HashMap::new()
         }
+    };
+    match accounts
+        .registry
+        .attributions
+        .for_graph(user, chain_id, &addresses)
+        .await
+    {
+        Ok(registry) => {
+            for (address, labels) in registry {
+                found.entry(address).or_default().extend(labels);
+            }
+        }
+        Err(error) => tracing::warn!("the graph goes out without registry entities: {error}"),
     }
+    found
 }

@@ -66,18 +66,18 @@ impl PgAccounts {
     }
 }
 
-fn failed(error: sqlx::Error) -> io::Error {
+pub(crate) fn failed(error: sqlx::Error) -> io::Error {
     io::Error::other(format!("postgres: {error}"))
 }
 
-fn corrupt(what: impl std::fmt::Display) -> io::Error {
+pub(crate) fn corrupt(what: impl std::fmt::Display) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
         format!("postgres holds a broken {what}"),
     )
 }
 
-fn stored(error: sqlx::Error, conflict: &str) -> StoreError {
+pub(crate) fn stored(error: sqlx::Error, conflict: &str) -> StoreError {
     match &error {
         sqlx::Error::Database(database) if database.is_unique_violation() => {
             StoreError::Conflict(conflict.to_owned())
@@ -86,17 +86,17 @@ fn stored(error: sqlx::Error, conflict: &str) -> StoreError {
     }
 }
 
-fn chain_param(chain_id: u64) -> Result<i64, io::Error> {
+pub(crate) fn chain_param(chain_id: u64) -> Result<i64, io::Error> {
     i64::try_from(chain_id)
         .map_err(|_| io::Error::other(format!("chain {chain_id} does not fit postgres")))
 }
 
-fn chain_of(row: &PgRow, column: &str) -> Result<u64, io::Error> {
+pub(crate) fn chain_of(row: &PgRow, column: &str) -> Result<u64, io::Error> {
     let raw: i64 = row.try_get(column).map_err(failed)?;
     u64::try_from(raw).map_err(|_| corrupt("chain id"))
 }
 
-fn address_bytes(address: &EthAddress) -> Vec<u8> {
+pub(crate) fn address_bytes(address: &EthAddress) -> Vec<u8> {
     address.address().as_slice().to_vec()
 }
 
@@ -117,7 +117,7 @@ fn owner_of(row: &PgRow) -> Result<Owner, io::Error> {
     }
 }
 
-fn user_of(row: &PgRow, prefix: &str) -> Result<User, io::Error> {
+pub(crate) fn user_of(row: &PgRow, prefix: &str) -> Result<User, io::Error> {
     let column = |name: &str| format!("{prefix}{name}");
     let email: String = row.try_get(column("email").as_str()).map_err(failed)?;
     let name: String = row.try_get(column("name").as_str()).map_err(failed)?;

@@ -11,5 +11,6 @@ pub use ids::{
 };
 pub use values::{
     CanvasTitle, DisplayName, Email, LabelNote, LabelValue, Password, TeamName, ValueError,
+    bounded as bounded_text,
 };
 pub use versions::{CanvasOpening, VersionKind};

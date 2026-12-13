@@ -37,6 +37,7 @@ const DEFAULT_MAX_CANVAS_BYTES: usize = 8 * 1024 * 1024;
 const DEFAULT_PERSONAL_RPC_MAX_NODES: usize = 8;
 const DEFAULT_OBSERVER_WINDOW_SECS: u64 = 60;
 const DEFAULT_OBSERVER_SKEW_SECS: u64 = 5;
+const DEFAULT_MAX_API_KEYS: usize = 10;
 const DEFAULT_EVM_DEVNET_RPC: &str = "http://127.0.0.1:8545";
 const DEFAULT_TRON_DEVNET_RPC: &str = "http://127.0.0.1:9090";
 
@@ -86,6 +87,43 @@ pub struct AccountsConfig {
     pub max_canvas_bytes: usize,
     pub personal_rpc: PersonalRpcConfig,
     pub observer: ObserverConfig,
+    pub registry: RegistryConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RegistryConfig {
+    pub curators: String,
+    pub max_api_keys: usize,
+    pub auto_accept: AutoAcceptConfig,
+}
+
+impl Default for RegistryConfig {
+    fn default() -> Self {
+        Self {
+            curators: String::new(),
+            max_api_keys: DEFAULT_MAX_API_KEYS,
+            auto_accept: AutoAcceptConfig::default(),
+        }
+    }
+}
+
+impl RegistryConfig {
+    pub fn curators(&self) -> Vec<String> {
+        self.curators
+            .split(',')
+            .map(|email| email.trim().to_lowercase())
+            .filter(|email| !email.is_empty())
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AutoAcceptConfig {
+    pub provider: Option<f32>,
+    pub agent: Option<f32>,
+    pub user: Option<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -138,6 +176,7 @@ impl Default for AccountsConfig {
             max_canvas_bytes: DEFAULT_MAX_CANVAS_BYTES,
             personal_rpc: PersonalRpcConfig::default(),
             observer: ObserverConfig::default(),
+            registry: RegistryConfig::default(),
         }
     }
 }
@@ -594,6 +633,9 @@ impl Config {
         if let Ok(url) = std::env::var("REDIS_URL") {
             self.storage.redis.url = url;
         }
+        if let Some(curators) = env_set("REGISTRY_CURATORS") {
+            self.accounts.registry.curators = curators;
+        }
         if let Some(enabled) = env_set("ACCOUNTS_ENABLED") {
             self.accounts.enabled = parse_bool(&enabled)
                 .with_context(|| format!("ACCOUNTS_ENABLED must be a boolean, got {enabled}"))?;
@@ -723,6 +765,21 @@ impl Config {
                     || self.accounts.personal_rpc.max_nodes_per_chain > 0,
                 "accounts.personal_rpc.max_nodes_per_chain must be at least 1"
             );
+            anyhow::ensure!(
+                self.accounts.registry.max_api_keys > 0,
+                "accounts.registry.max_api_keys must be at least 1"
+            );
+            let auto = &self.accounts.registry.auto_accept;
+            for (name, threshold) in [
+                ("provider", auto.provider),
+                ("agent", auto.agent),
+                ("user", auto.user),
+            ] {
+                anyhow::ensure!(
+                    threshold.is_none_or(|t| (0.0..=1.0).contains(&t)),
+                    "accounts.registry.auto_accept.{name} must be between 0 and 1"
+                );
+            }
         }
 
         if self.storage.persist_txs {

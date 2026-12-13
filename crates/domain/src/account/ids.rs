@@ -4,12 +4,27 @@ use uuid::Uuid;
 
 macro_rules! id {
     ($name:ident) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        id!($name, new_v4);
+    };
+    ($name:ident, $make:ident) => {
+        #[derive(
+            Clone,
+            Copy,
+            Debug,
+            PartialEq,
+            Eq,
+            Hash,
+            PartialOrd,
+            Ord,
+            serde::Serialize,
+            serde::Deserialize,
+        )]
+        #[serde(transparent)]
         pub struct $name(Uuid);
 
         impl $name {
             pub fn new() -> Self {
-                Self(Uuid::new_v4())
+                Self(Uuid::$make())
             }
 
             pub fn from_uuid(uuid: Uuid) -> Self {
@@ -42,6 +57,8 @@ macro_rules! id {
         }
     };
 }
+
+pub(crate) use id;
 
 id!(UserId);
 id!(TeamId);
