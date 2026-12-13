@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 
 import type { Me } from '../../api/account';
 import type { ChainInfo } from '../../api/types';
@@ -16,6 +16,7 @@ import {
   type Category,
   type Entity,
   type EntityDetail,
+  type Relation,
   type EntityKind,
   type EntityPatch,
   type Fact,
@@ -27,7 +28,7 @@ import {
 import { displayAddress } from '../../lib/chain';
 import { formatRelative, shortAddress } from '../../lib/format';
 import { FormError, errorText } from '../Modal';
-import { IconSearch } from '../Icons';
+import { IconChevron, IconHighlight, IconLock, IconPencil, IconSameValue, IconSearch } from '../Icons';
 import { Button, Field as FormField, FieldLabel, Input, cx, focusRing } from '../ui';
 import {
   DEFAULT_PROVENANCE,
@@ -37,21 +38,31 @@ import {
   ScopePicker,
   ScopeTag,
   Select,
+  scopeValue,
   percent,
   useDebounced,
   writableScopes,
 } from './common';
+
+export interface CanvasBridge {
+  valueAddresses: (field: string, value: string) => string[];
+  isHighlighted: (ids: string[]) => boolean;
+  onHighlight: (ids: string[]) => void;
+  onUnhighlight: (ids: string[]) => void;
+  selectedEntities: Array<{ id: string; name: string }>;
+}
 
 interface Props {
   me: Me;
   chains: ChainInfo[];
   initialEntity: string | null;
   onFocusAddress: (chainId: number, address: string) => void;
+  canvas?: CanvasBridge;
 }
 
 type View = { kind: 'list' } | { kind: 'entity'; id: string } | { kind: 'new'; name: string };
 
-export function EntityRegistryPanel({ me, chains, initialEntity, onFocusAddress,  }: Props) {
+export function EntityRegistryPanel({ me, chains, initialEntity, onFocusAddress, canvas }: Props) {
   const [view, setView] = useState<View>(initialEntity ? { kind: 'entity', id: initialEntity } : { kind: 'list' });
   const [trail, setTrail] = useState<View[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -74,7 +85,7 @@ export function EntityRegistryPanel({ me, chains, initialEntity, onFocusAddress,
   const chainName = (id: number) => chains.find((chain) => chain.chain_id === id)?.name ?? `Chain ${id}`;
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 [&_*]:leading-[1.25]">
       {view.kind !== 'list' && (
         <Button variant="ghost" className="mb-2 h-7 px-2 text-xs" onClick={back}>← Back</Button>
       )}
@@ -99,6 +110,7 @@ export function EntityRegistryPanel({ me, chains, initialEntity, onFocusAddress,
           chainName={chainName}
           onOpen={(id) => go({ kind: 'entity', id })}
           onFocusAddress={onFocusAddress}
+          canvas={canvas}
         />
       )}
     </div>
@@ -359,7 +371,7 @@ function EntityForm({ me, categories, entity, initialName, onSaved, onCancel }: 
   );
 }
 
-function EntityCard({ me, id, categories, fields, chainName, onOpen, onFocusAddress }: {
+function EntityCard({ me, id, categories, fields, chainName, onOpen, onFocusAddress, canvas }: {
   me: Me;
   id: string;
   categories: Category[];
@@ -367,6 +379,7 @@ function EntityCard({ me, id, categories, fields, chainName, onOpen, onFocusAddr
   chainName: (id: number) => string;
   onOpen: (id: string) => void;
   onFocusAddress: (chainId: number, address: string) => void;
+  canvas?: CanvasBridge;
 }) {
   const [detail, setDetail] = useState<EntityDetail | null>(null);
   const [attributions, setAttributions] = useState<Attribution[]>([]);
@@ -403,76 +416,188 @@ function EntityCard({ me, id, categories, fields, chainName, onOpen, onFocusAddr
   }
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+    <div className="-mx-3 -mt-1 grid grid-cols-[minmax(0,1fr)] divide-y divide-hairline [&>p]:px-3 [&>section]:px-3 [&>section]:py-2.5 [&>section:first-child]:pt-1 [&>section:last-of-type]:pb-0">
       <section className="grid grid-cols-[minmax(0,1fr)] gap-1">
         <div className="flex items-center gap-2">
           <h3 className="m-0 min-w-0 flex-1 truncate text-lg font-semibold">{entity.name}</h3>
           <RiskBadge risk={entity.risk} />
-          {detail.access === 'write' && <Button className="h-7 text-xs" onClick={() => setEditing(true)}>Edit</Button>}
+          {detail.access === 'write' && <Button variant="ghost" className="h-6 px-2 text-[11px] text-text-muted hover:text-text-primary" onClick={() => setEditing(true)}>Edit</Button>}
         </div>
-        <div className="flex flex-wrap gap-x-2 text-xs text-text-muted">
-          <span>{KIND_TITLE[entity.kind]}</span>
-          <ScopeTag scope={entity.scope} me={me} />
+        <dl className="m-0 mt-1 grid grid-cols-[96px_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1.5 text-xs [&_dd]:m-0 [&_dd]:min-w-0 [&_dd]:[overflow-wrap:anywhere] [&_dt]:text-text-muted [&_dt]:[overflow-wrap:anywhere]">
+          <dt>Kind</dt>
+          <dd>{KIND_TITLE[entity.kind]}</dd>
+          <dt>Visible to</dt>
+          <dd><ScopeTag scope={entity.scope} me={me} /></dd>
           {entity.parent && (
-            <button type="button" className={cx('cursor-pointer hover:text-accent', focusRing)} onClick={() => onOpen(entity.parent!.id)}>
-              part of {entity.parent.name}
-            </button>
+            <>
+              <dt>Part of</dt>
+              <dd>
+                <button type="button" className={cx('cursor-pointer text-left text-text-primary hover:text-accent', focusRing)} onClick={() => onOpen(entity.parent!.id)}>
+                  {entity.parent.name}
+                </button>
+              </dd>
+            </>
           )}
-          {entity.jurisdiction && <span>{entity.jurisdiction}</span>}
-          {entity.website && <a className="text-accent hover:underline" href={entity.website} target="_blank" rel="noreferrer noopener">{entity.website}</a>}
-        </div>
-        {entity.aliases.length > 0 && <div className="text-xs text-text-secondary">aka {entity.aliases.join(', ')}</div>}
-        {entity.categories.length > 0 && (
-          <div className="flex flex-wrap gap-1">
-            {entity.categories.map((category) => (
-              <span key={category.id} className="rounded-full border border-hairline px-2 py-px text-[11px] text-text-secondary">{category.name}</span>
-            ))}
-          </div>
-        )}
-        {entity.description && <p className="m-0 whitespace-pre-wrap text-xs text-text-secondary">{entity.description}</p>}
-        {detail.children.length > 0 && (
-          <div className="flex flex-wrap gap-x-2 text-xs text-text-muted">
-            Includes
-            {detail.children.map((child) => (
-              <button key={child.id} type="button" className={cx('cursor-pointer text-text-secondary hover:text-accent', focusRing)} onClick={() => onOpen(child.id)}>
-                {child.name}
-              </button>
-            ))}
-          </div>
-        )}
+          {entity.aliases.length > 0 && (<><dt>Aliases</dt><dd>{entity.aliases.join(', ')}</dd></>)}
+          {entity.jurisdiction && (<><dt>Jurisdiction</dt><dd>{entity.jurisdiction}</dd></>)}
+          {entity.website && (
+            <>
+              <dt>Website</dt>
+              <dd><a className="text-accent hover:underline" href={entity.website} target="_blank" rel="noreferrer noopener">{entity.website}</a></dd>
+            </>
+          )}
+          {(entity.risk_override ?? entity.risk) && (
+            <>
+              <dt>Risk</dt>
+              <dd>
+                {humanize((entity.risk_override ?? entity.risk)!)}{' '}
+                <span className="text-text-muted">({entity.risk_override ? 'set by hand' : 'from categories'})</span>
+              </dd>
+            </>
+          )}
+          {entity.categories.length > 0 && (
+            <>
+              <dt>Categories</dt>
+              <dd className="flex flex-wrap gap-1">
+                {entity.categories.map((category) => (
+                  <span key={category.id} className="rounded-full border border-hairline px-2 py-px text-[11px] text-text-secondary">{category.name}</span>
+                ))}
+              </dd>
+            </>
+          )}
+          {entity.description && (<><dt>Description</dt><dd className="whitespace-pre-wrap text-text-secondary">{entity.description}</dd></>)}
+          {detail.children.length > 0 && (
+            <>
+              <dt>Includes</dt>
+              <dd className="flex flex-wrap gap-x-2">
+                {detail.children.map((child) => (
+                  <button key={child.id} type="button" className={cx('cursor-pointer text-text-secondary hover:text-accent', focusRing)} onClick={() => onOpen(child.id)}>
+                    {child.name}
+                  </button>
+                ))}
+              </dd>
+            </>
+          )}
+        </dl>
       </section>
 
-      <IdentitySection me={me} entity={entity} facts={detail.facts} fields={fields} onChanged={() => void reload()} />
-      <RelationsSection me={me} detail={detail} onOpen={onOpen} onChanged={() => void reload()} />
+      <IdentitySection me={me} entity={entity} facts={detail.facts} fields={fields} canvas={canvas} onChanged={() => void reload()} />
+      <RelationsSection me={me} detail={detail} canvas={canvas} onOpen={onOpen} onChanged={() => void reload()} />
 
-      <section className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-        <h4 className="m-0 text-[11px] uppercase tracking-[0.07em] text-text-muted">Addresses</h4>
+      <section className="@container grid grid-cols-[minmax(0,1fr)] gap-1">
+        <h4 className="m-0 text-[11px] uppercase tracking-[0.07em] text-text-muted">Addresses{attributions.length > 0 && <span className="ml-1.5 tabular-nums">{attributions.length}</span>}</h4>
         {attributions.length === 0 && (
           <p className="m-0 text-xs text-text-muted">No addresses yet. Attribute one from the graph.</p>
         )}
-        {attributions.filter((item) => item.target.type === 'address').map((item) => (
-          <div key={item.id} className="flex items-center gap-2 px-2 text-xs">
-            <button
-              type="button"
-              className={cx('cursor-pointer font-mono-ui text-[11px] hover:text-accent', focusRing)}
-              title={item.target.address ?? ''}
-              onClick={() => onFocusAddress(item.chain_id, item.target.address ?? '')}
-            >
-              {shortAddress(displayAddress(item.target.address ?? ''), 8, 6)}
-            </button>
-            <span className="text-text-muted">{item.role !== 'unknown' ? humanize(item.role) : ''}</span>
-            <span className="flex-1" />
-            <span className="text-text-muted">{humanize(item.provenance.method)} · {percent(item.provenance.confidence)} · {chainName(item.chain_id)}</span>
-          </div>
-        ))}
+        <div className="grid grid-cols-1 gap-x-5 @[26rem]:grid-cols-[repeat(auto-fill,minmax(24rem,1fr))]">
+          {attributions.filter((item) => item.target.type === 'address').map((item) => (
+            <div key={item.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 border-t border-hairline py-0.5 text-xs @[26rem]:grid-cols-[auto_minmax(0,1fr)_auto]">
+              <button
+                type="button"
+                className={cx('cursor-pointer justify-self-start font-mono-ui text-[11px] hover:text-accent', focusRing)}
+                title={item.target.address ?? ''}
+                onClick={() => onFocusAddress(item.chain_id, item.target.address ?? '')}
+              >
+                {shortAddress(displayAddress(item.target.address ?? ''), 8, 6)}
+              </button>
+              <span className="min-w-0 truncate text-text-muted">{item.role !== 'unknown' ? humanize(item.role) : ''}</span>
+              <span className="col-span-2 text-[10px] text-text-muted @[26rem]:col-span-1 @[26rem]:whitespace-nowrap @[26rem]:text-xs">
+                {humanize(item.provenance.method)} · {percent(item.provenance.confidence)} · {chainName(item.chain_id)}
+              </span>
+            </div>
+          ))}
+        </div>
       </section>
       <FormError message={error} />
     </div>
   );
 }
 
-function IdentitySection({ me, entity, facts, fields, onChanged }: {
+function FieldMenu({ fields, onPick }: { fields: Field[]; onPick: (key: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+
+  const toggle = () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const box = button.current?.getBoundingClientRect();
+    if (!box) return;
+    const width = 176;
+    const left = Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8));
+    const below = window.innerHeight - box.bottom;
+    setPos(below < 240 && box.top > below ? { left, bottom: window.innerHeight - box.top + 4 } : { left, top: box.bottom + 4 });
+    setOpen(true);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event) => {
+      const node = event.target as Node;
+      if (list.current?.contains(node) || button.current?.contains(node)) return;
+      setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    const dismiss = () => setOpen(false);
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', escape);
+    window.addEventListener('resize', dismiss);
+    window.addEventListener('scroll', dismiss, true);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', escape);
+      window.removeEventListener('resize', dismiss);
+      window.removeEventListener('scroll', dismiss, true);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className={cx('inline-flex h-5 cursor-pointer items-center gap-1 rounded-ui-sm border border-transparent bg-transparent px-1.5 text-[11px] text-text-muted hover:border-hairline hover:text-text-primary aria-expanded:border-hairline aria-expanded:text-text-primary', focusRing)}
+        onClick={toggle}
+      >
+        <span aria-hidden="true">+</span> Add field
+        <IconChevron size={9} />
+      </button>
+      {open && pos && (
+        <div
+          ref={list}
+          role="listbox"
+          className="fixed z-50 max-h-60 w-44 overflow-y-auto rounded-ui-sm border border-hairline-strong bg-surface-1 p-0.5 shadow-pop"
+          style={pos}
+        >
+          {fields.map((field) => (
+            <button
+              key={field.id}
+              type="button"
+              role="option"
+              aria-selected={false}
+              className={cx('flex w-full cursor-pointer items-center justify-between gap-2 rounded-[3px] border-0 bg-transparent px-2 py-1 text-left text-xs text-text-secondary hover:bg-[color-mix(in_srgb,var(--text-primary)_8%,transparent)] hover:text-text-primary', focusRing)}
+              onClick={() => { setOpen(false); onPick(field.key); }}
+            >
+              <span className="min-w-0 flex-1 truncate">{field.label}</span>
+              {field.sensitive && <IconLock size={9} />}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function IdentitySection({ me, entity, facts, fields, canvas, onChanged }: {
   me: Me;
+  canvas?: CanvasBridge;
   entity: Entity;
   facts: Fact[];
   fields: Field[];
@@ -495,37 +620,37 @@ function IdentitySection({ me, entity, facts, fields, onChanged }: {
 
   const filled = applicable.filter((field) => byField(field.key).length > 0);
   const empty = applicable.filter((field) => byField(field.key).length === 0);
+  const addable = applicable.filter((field) => field.multiple || byField(field.key).length === 0);
 
   return (
-    <section className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-      <h4 className="m-0 text-[11px] uppercase tracking-[0.07em] text-text-muted">Identity</h4>
+    <section className="@container grid grid-cols-[minmax(0,1fr)] gap-1 !py-1.5">
+      <div className="flex flex-wrap items-center gap-x-2">
+        <h4 className="m-0 flex-1 text-[11px] uppercase tracking-[0.07em] text-text-muted">Identity</h4>
+        {addable.length > 0 && (
+          <FieldMenu fields={addable} onPick={(key) => setAdding(key)} />
+        )}
+      </div>
       {filled.length === 0 && orphan.length === 0 && <p className="m-0 text-xs text-text-muted">Nothing known yet.</p>}
+      <div className="grid gap-x-4 gap-y-0.5 @[28rem]:grid-cols-2 @[54rem]:grid-cols-3">
       {[...filled.map((field) => ({ key: field.key, label: field.label, field })), ...orphan.map((fact) => ({ key: fact.field, label: humanize(fact.field), field: undefined }))]
         .filter((row, index, rows) => rows.findIndex((other) => other.key === row.key) === index)
         .map((row) => (
-          <div key={row.key} className="grid grid-cols-[140px_1fr] gap-2 text-xs">
-            <span className="pt-1 text-text-muted">{row.label}{row.field?.sensitive && <span className="ml-1 text-[10px] uppercase">private</span>}</span>
-            <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
-              {byField(row.key).map((fact) => <FactRow key={fact.id} me={me} fact={fact} onRetire={() => void retire(fact)} />)}
-              {row.field && (row.field.multiple || byField(row.key).length === 0) && adding !== row.key && (
-                <Button variant="ghost" className="h-6 justify-start px-1 text-[11px]" onClick={() => setAdding(row.key)}>+ add</Button>
+          <div key={row.key} className="group/row grid grid-cols-1 gap-0 border-t border-hairline pt-0.5 text-xs @[17rem]:grid-cols-[84px_minmax(0,1fr)] @[17rem]:gap-x-2">
+            <div className="flex items-start justify-between gap-1">
+              <span className="text-[11px] leading-4 text-text-muted [overflow-wrap:anywhere]">{row.label}{row.field?.sensitive && <span className="ml-1 inline-flex align-middle text-text-muted" title="Private: only people with write access can see these values" aria-label="Private"><IconLock size={9} /></span>}</span>
+              {row.field && row.field.multiple && adding !== row.key && (
+                <Button variant="ghost" icon className="size-4 shrink-0 text-[13px] leading-none text-text-muted opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100" aria-label={`Add ${row.label}`} title={`Add another ${row.label}`} onClick={() => setAdding(row.key)}>+</Button>
               )}
+            </div>
+            <div className="grid grid-cols-[minmax(0,1fr)] divide-y divide-hairline [&>*]:py-0.5 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
+              {byField(row.key).map((fact) => <FactRow key={fact.id} me={me} fact={fact} canvas={canvas} onRetire={() => void retire(fact)} />)}
               {row.field && adding === row.key && (
                 <FactForm me={me} entity={entity} field={row.field} onDone={() => { setAdding(null); onChanged(); }} onCancel={() => setAdding(null)} />
               )}
             </div>
           </div>
         ))}
-      {empty.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1 pt-1">
-          <span className="text-[11px] text-text-muted">Add</span>
-          {empty.map((field) => (
-            <Button key={field.id} variant="ghost" aria-pressed={adding === field.key} className="h-6 px-1.5 text-[11px]" onClick={() => setAdding(field.key)}>
-              {field.label}
-            </Button>
-          ))}
-        </div>
-      )}
+      </div>
       {adding && empty.some((field) => field.key === adding) && (
         <FactForm
           me={me}
@@ -540,20 +665,38 @@ function IdentitySection({ me, entity, facts, fields, onChanged }: {
   );
 }
 
-function FactRow({ me, fact, onRetire }: { me: Me; fact: Fact; onRetire: () => void }) {
+function FactRow({ me, fact, canvas, onRetire }: { me: Me; fact: Fact; canvas?: CanvasBridge; onRetire: () => void }) {
+  const ids = canvas && fact.value && !fact.redacted ? canvas.valueAddresses(fact.field, fact.value) : [];
+  const active = !!canvas && ids.length > 0 && canvas.isHighlighted(ids);
   const isLink = fact.value !== null && /^https?:\/\//i.test(fact.value);
   return (
-    <div className="group flex items-center gap-2">
-      <span className="min-w-0 flex-1 truncate">
+    <div className="group grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-1.5">
+      <span className="min-w-0 leading-4 text-text-primary [overflow-wrap:anywhere]">
         {fact.redacted ? <span className="italic text-text-muted">hidden, needs write access</span>
           : isLink ? <a className="text-accent hover:underline" href={fact.value!} target="_blank" rel="noreferrer noopener">{fact.value}</a>
             : fact.value}
       </span>
-      <span className="text-[10px] text-text-muted" title={fact.provenance.evidence || undefined}>
+      <span className="flex items-center gap-0.5">
+        {canvas && (
+          <Button
+            variant="ghost"
+            icon
+            className="size-4"
+            aria-pressed={active}
+            disabled={ids.length === 0}
+            aria-label={`Select every address with the same ${humanize(fact.field)}`}
+            title={ids.length === 0 ? 'No address with this value on the canvas' : active ? 'Clear the selection of addresses with this value' : `Select every address with this value (${ids.length})`}
+            onClick={() => (active ? canvas.onUnhighlight(ids) : canvas.onHighlight(ids))}
+          >
+            <IconSameValue size={11} />
+          </Button>
+        )}
+        <ScopeTag scope={fact.scope} me={me} />
+        <Button variant="ghost" icon className="size-4 text-[12px] leading-none text-critical opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label="Remove" onClick={onRetire}>×</Button>
+      </span>
+      <span className="col-span-2 text-[10px] leading-4 text-text-muted [overflow-wrap:anywhere]" title={fact.provenance.evidence || undefined}>
         {humanize(fact.provenance.method)} · {percent(fact.provenance.confidence)} · {fact.provenance.source_name}
       </span>
-      <ScopeTag scope={fact.scope} me={me} />
-      <Button variant="ghost" className="h-5 px-1 text-[10px] text-critical opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" onClick={onRetire}>×</Button>
     </div>
   );
 }
@@ -588,16 +731,16 @@ function FactForm({ me, entity, field, onDone, onCancel }: {
   const inputType = { date: 'date', url: 'url', email: 'email', phone: 'tel' }[field.kind as string] ?? 'text';
 
   return (
-    <form className="grid grid-cols-[minmax(0,1fr)] gap-1.5 rounded-ui-sm border border-hairline p-2" onSubmit={(event) => void submit(event)}>
+    <form className="grid grid-cols-[minmax(0,1fr)] gap-1.5 rounded-ui-sm bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] p-1.5" onSubmit={(event) => void submit(event)}>
       <div className="flex gap-1.5">
         {field.kind === 'enum' ? (
-          <Select className="min-w-0 flex-1" value={value} onChange={(event) => setValue(event.target.value)}>
+          <Select className="h-7 min-w-0 flex-1 text-xs" value={value} onChange={(event) => setValue(event.target.value)}>
             <option value="">{field.label}…</option>
             {field.options.map((option) => <option key={option} value={option}>{humanize(option)}</option>)}
           </Select>
         ) : (
           <Input
-            className="h-8 min-w-0 flex-1 text-xs"
+            className="h-7 min-w-0 flex-1 text-xs"
             type={inputType}
             placeholder={field.kind === 'handle' ? '@handle' : field.kind === 'country' ? 'ISO code, e.g. RU' : field.label}
             maxLength={500}
@@ -611,15 +754,90 @@ function FactForm({ me, entity, field, onDone, onCancel }: {
       <ProvenanceFields value={provenance} onChange={setProvenance} />
       {error && <p className="m-0 text-[11px] text-critical" role="alert">{error}</p>}
       <div className="flex gap-1.5">
-        <Button type="submit" variant="primary" className="h-7 text-xs" disabled={busy || !value.trim()}>Add {field.label}</Button>
-        <Button className="h-7 text-xs" onClick={onCancel}>Cancel</Button>
+        <Button type="submit" variant="primary" className="h-6 px-2 text-[11px]" disabled={busy || !value.trim()}>Add</Button>
+        <Button variant="ghost" className="h-6 px-2 text-[11px]" onClick={onCancel}>Cancel</Button>
       </div>
     </form>
   );
 }
 
-function RelationsSection({ me, detail, onOpen, onChanged }: {
+const MAX_SELECTION_ENTITIES = 10;
+const MAX_SELECTION_PAIRS = (MAX_SELECTION_ENTITIES * (MAX_SELECTION_ENTITIES - 1)) / 2;
+
+function RelationEditor({ me, relation, onDone, onCancel }: {
   me: Me;
+  relation: Relation;
+  onDone: () => void;
+  onCancel: () => void;
+}) {
+  const [kind, setKind] = useState<RelationKind>(relation.kind);
+  const [swapped, setSwapped] = useState(false);
+  const [scope, setScope] = useState(scopeValue(relation.scope));
+  const [provenance, setProvenance] = useState<ProvenanceRequest>({
+    ...DEFAULT_PROVENANCE,
+    method: relation.provenance.method,
+    confidence: relation.provenance.confidence,
+    evidence: relation.provenance.evidence,
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const from = swapped ? relation.to : relation.from;
+  const to = swapped ? relation.from : relation.to;
+  const changed = kind !== relation.kind
+    || swapped
+    || scope !== scopeValue(relation.scope)
+    || provenance.method !== relation.provenance.method
+    || provenance.confidence !== relation.provenance.confidence
+    || provenance.evidence !== relation.provenance.evidence;
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await registryApi.addRelation(from.id, { scope: scopeRequest(scope), to_entity_id: to.id, kind, ...provenance });
+    } catch (cause) {
+      setError(errorText(cause));
+      setBusy(false);
+      return;
+    }
+    try {
+      await registryApi.retireRelation(relation.from.id, relation.id);
+    } catch (cause) {
+      setError(`Saved, but the old relation was not retired: ${errorText(cause)}`);
+      setBusy(false);
+      onDone();
+      return;
+    }
+    setBusy(false);
+    onDone();
+  };
+
+  return (
+    <form className="grid grid-cols-[minmax(0,1fr)] gap-1.5 rounded-ui-sm bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)] p-1.5 text-xs" onSubmit={(event) => void submit(event)}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="min-w-0 truncate font-medium">{from.name}</span>
+        <Select className="h-7 text-xs" aria-label="Relation" value={kind} onChange={(event) => setKind(event.target.value as RelationKind)}>
+          {RELATION_KINDS.map((item) => <option key={item} value={item}>{RELATION_TITLE[item]}</option>)}
+        </Select>
+        <span className="min-w-0 truncate font-medium">{to.name}</span>
+        <Button variant="ghost" className="h-6 px-1.5 text-[11px]" title="Swap the direction" onClick={() => setSwapped((value) => !value)}>⇄ Swap</Button>
+        <span className="flex-1" />
+        <ScopePicker me={me} value={scope} onChange={setScope} />
+      </div>
+      <ProvenanceFields value={provenance} onChange={setProvenance} />
+      {error && <p className="m-0 text-[11px] text-critical" role="alert">{error}</p>}
+      <div className="flex gap-1.5">
+        <Button type="submit" variant="primary" className="h-6 px-2 text-[11px]" disabled={busy || !changed}>Save</Button>
+        <Button variant="ghost" className="h-6 px-2 text-[11px]" onClick={onCancel}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
+function RelationsSection({ me, detail, canvas, onOpen, onChanged }: {
+  me: Me;
+  canvas?: CanvasBridge;
   detail: EntityDetail;
   onOpen: (id: string) => void;
   onChanged: () => void;
@@ -630,10 +848,44 @@ function RelationsSection({ me, detail, onOpen, onChanged }: {
   const [scope, setScope] = useState('user');
   const [provenance, setProvenance] = useState<ProvenanceRequest>(DEFAULT_PROVENANCE);
   const [error, setError] = useState<string | null>(null);
+  const [fromSelection, setFromSelection] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
   const { entity } = detail;
+  const selected = canvas?.selectedEntities ?? [];
+  const pairs = useMemo(() => {
+    const out: Array<[string, string]> = [];
+    for (let i = 0; i < selected.length; i += 1) {
+      for (let j = i + 1; j < selected.length; j += 1) out.push([selected[i].id, selected[j].id]);
+    }
+    return out;
+  }, [selected]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (fromSelection) {
+      if (pairs.length === 0) return;
+      if (pairs.length > MAX_SELECTION_PAIRS) {
+        setError(`Too many pairs (${pairs.length}). Select at most ${MAX_SELECTION_ENTITIES} entities.`);
+        return;
+      }
+      let failed = 0;
+      for (const [from, to] of pairs) {
+        try {
+          await registryApi.addRelation(from, { scope: scopeRequest(scope), to_entity_id: to, kind, ...provenance });
+        } catch {
+          failed += 1;
+        }
+      }
+      onChanged();
+      if (failed > 0) {
+        setError(`${failed} of ${pairs.length} relations were not created (they may already exist).`);
+        return;
+      }
+      setError(null);
+      setAdding(false);
+      setFromSelection(false);
+      return;
+    }
     if (!target) return;
     try {
       await registryApi.addRelation(entity.id, { scope: scopeRequest(scope), to_entity_id: target.id, kind, ...provenance });
@@ -661,8 +913,11 @@ function RelationsSection({ me, detail, onOpen, onChanged }: {
       {detail.relations.map((relation) => {
         const other = relation.from.id === entity.id ? relation.to : relation.from;
         const outgoing = relation.from.id === entity.id;
+        if (editing === relation.id) {
+          return <RelationEditor key={relation.id} me={me} relation={relation} onDone={() => { setEditing(null); onChanged(); }} onCancel={() => setEditing(null)} />;
+        }
         return (
-          <div key={relation.id} className="group flex items-center gap-2 text-xs">
+          <div key={relation.id} className="group flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
             <span className="text-text-muted">{outgoing ? RELATION_TITLE[relation.kind] : `← ${RELATION_TITLE[relation.kind]}`}</span>
             <button type="button" className={cx('cursor-pointer font-medium hover:text-accent', focusRing)} onClick={() => onOpen(other.id)}>
               {other.name}
@@ -673,30 +928,63 @@ function RelationsSection({ me, detail, onOpen, onChanged }: {
               {humanize(relation.provenance.method)} · {percent(relation.provenance.confidence)} · {formatRelative(Date.parse(relation.created_at) / 1000)}
             </span>
             <ScopeTag scope={relation.scope} me={me} />
+            <Button variant="ghost" icon className="size-4 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label="Edit relation" title="Edit relation" onClick={() => setEditing(relation.id)}>
+              <IconPencil size={11} />
+            </Button>
             <Button variant="ghost" className="h-5 px-1 text-[10px] text-critical opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" onClick={() => void retire(relation.id)}>×</Button>
           </div>
         );
       })}
       {adding ? (
         <form className="grid grid-cols-[minmax(0,1fr)] gap-1.5 rounded-ui-sm border border-hairline p-2" onSubmit={(event) => void submit(event)}>
-          <div className="flex items-center gap-1.5 text-xs">
-            <span className="truncate font-medium">{entity.name}</span>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            {fromSelection ? (
+              <span className="min-w-0 flex-1 text-text-secondary">
+                {selected.length < 2
+                  ? 'Select at least two entities on the canvas'
+                  : `Every pair of ${selected.length} selected entities (${pairs.length} ${pairs.length === 1 ? 'relation' : 'relations'}):`}
+              </span>
+            ) : (
+              <span className="truncate font-medium">{entity.name}</span>
+            )}
             <Select aria-label="Relation" value={kind} onChange={(event) => setKind(event.target.value as RelationKind)}>
               {RELATION_KINDS.map((item) => <option key={item} value={item}>{RELATION_TITLE[item]}</option>)}
             </Select>
-            {target && (
+            {!fromSelection && target && (
               <>
                 <span className="min-w-0 flex-1 truncate font-medium">{target.name}</span>
                 <Button variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => setTarget(null)}>Change</Button>
               </>
             )}
           </div>
-          {!target && <EntityPicker exclude={entity.id} onPick={setTarget} />}
+          {fromSelection && selected.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {selected.map((item) => <span key={item.id} className="rounded-full border border-hairline px-2 py-px text-[11px] text-text-secondary">{item.name}</span>)}
+            </div>
+          )}
+          {!fromSelection && !target && (
+            <div className="flex items-center gap-1.5">
+              <div className="min-w-0 flex-1"><EntityPicker exclude={entity.id} onPick={setTarget} /></div>
+              {canvas && (
+                <Button
+                  variant="ghost"
+                  icon
+                  className="size-6"
+                  title="Build relations between the entities of the selected nodes"
+                  aria-label="Use the selected nodes"
+                  onClick={() => { setFromSelection(true); setError(null); }}
+                >
+                  <IconHighlight size={13} />
+                </Button>
+              )}
+            </div>
+          )}
           <div className="flex justify-end"><ScopePicker me={me} value={scope} onChange={setScope} /></div>
           <ProvenanceFields value={provenance} onChange={setProvenance} />
           <div className="flex gap-1.5">
-            <Button type="submit" variant="primary" className="h-7 text-xs" disabled={!target}>Add relation</Button>
-            <Button className="h-7 text-xs" onClick={() => setAdding(false)}>Cancel</Button>
+            <Button type="submit" variant="primary" className="h-7 text-xs" disabled={fromSelection ? pairs.length === 0 : !target}>{fromSelection ? `Add ${pairs.length || ""}`.trim() : "Add relation"}</Button>
+            {fromSelection && <Button variant="ghost" className="h-7 text-xs" onClick={() => setFromSelection(false)}>Pick one</Button>}
+            <Button className="h-7 text-xs" onClick={() => { setAdding(false); setFromSelection(false); }}>Cancel</Button>
           </div>
         </form>
       ) : (

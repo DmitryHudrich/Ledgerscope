@@ -179,7 +179,7 @@ export function DockArea({ store, windows, open, className, children }: Props) {
   const [size, setSize] = useState<Size>({ w: 0, h: 0 });
   const [drag, setDrag] = useState<DragView | null>(null);
   const suppressClick = useRef(false);
-  const seen = useRef<Set<string>>(new Set());
+  const seen = useRef<Set<string>>(new Set(open));
 
   const openKey = open.join('|');
   const openSet = useMemo(() => new Set(openKey ? openKey.split('|') : []), [openKey]);
@@ -685,7 +685,7 @@ export function DockArea({ store, windows, open, className, children }: Props) {
           </div>
         </header>
         {!entry.collapsed && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+          <div className="quiet-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
             {contents.get(active.id)}
           </div>
         )}

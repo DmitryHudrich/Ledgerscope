@@ -348,6 +348,7 @@ function hull(points: Array<[number, number]>): Array<[number, number]> {
 
 function drawGroups(ctx: CanvasRenderingContext2D, groups: SceneGroup[], scene: Scene): void {
   const { transform: t } = scene;
+  const labels: Array<{ name: string; color: string; x: number; y: number }> = [];
 
   for (const group of groups) {
     ctx.strokeStyle = withAlpha(group.color, 0.32);
@@ -390,12 +391,26 @@ function drawGroups(ctx: CanvasRenderingContext2D, groups: SceneGroup[], scene: 
     ctx.setLineDash([]);
 
     const top = outline.reduce((best, point) => (point[1] < best[1] ? point : best), outline[0]);
-    const size = 11 / t.k;
-    ctx.font = `600 ${size}px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    ctx.fillStyle = withAlpha(group.color, 0.95);
-    ctx.fillText(group.name, top[0], top[1] - 4 / t.k);
+    labels.push({ name: group.name, color: group.color, x: top[0], y: top[1] - 4 / t.k });
+  }
+
+  const size = 11 / t.k;
+  const gap = 2 / t.k;
+  ctx.font = `600 ${size}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+  for (const label of labels) {
+    const half = ctx.measureText(label.name).width / 2;
+    let y = label.y;
+    for (let attempt = 0; attempt < labels.length; attempt += 1) {
+      const hit = placed.find((box) => label.x - half < box.right && label.x + half > box.left && y - size < box.bottom && y > box.top);
+      if (!hit) break;
+      y = hit.top - gap;
+    }
+    placed.push({ left: label.x - half, right: label.x + half, top: y - size, bottom: y });
+    ctx.fillStyle = withAlpha(label.color, 0.95);
+    ctx.fillText(label.name, label.x, y);
   }
 }
 

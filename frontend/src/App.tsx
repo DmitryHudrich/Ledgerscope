@@ -66,7 +66,7 @@ import { NodeRegistry } from './components/registry/NodeRegistry';
 import { EntityRegistryPanel } from './components/registry/EntityRegistryPanel';
 import { ClaimsPanel } from './components/registry/ClaimsPanel';
 import { RegistrySettingsDialog } from './components/registry/RegistrySettingsDialog';
-import { registryApi, type AddressInfo } from './api/registry';
+import { registryApi, type AddressInfo, type GraphEntity } from './api/registry';
 import { errorText } from './components/Modal';
 import { MonitorPanel } from './components/monitor/MonitorPanel';
 import { BuildProgress } from './components/monitor/BuildProgress';
@@ -105,7 +105,7 @@ import { addToGroup, hiddenSets, nextGroupColor, withoutTxs, type GraphGroup } f
 import { registryChanged } from './lib/registryEvents';
 import { runBulk } from './lib/bulk';
 import { downloadJson, graphExport } from './lib/exportGraph';
-import { focusSets, readFocus, writeFocus, type FocusSettings } from './lib/focus';
+import { focusSets, readFocus, selectionFocus, writeFocus, type FocusSettings } from './lib/focus';
 import { GroupPicker } from './components/GroupPicker';
 import { GroupsPanel } from './components/GroupsPanel';
 import { IconEyeOff, IconFocus } from './components/Icons';
@@ -150,6 +150,41 @@ const DOCK_DEFAULTS: DockLayout = {
 };
 
 const dockStore = createDockStore(DOCK_DEFAULTS, 'ledgerscope:dock:v2');
+const OUTLINES_KEY = 'ledgerscope:entity-outlines:v1';
+
+function readOutlines(): { all: boolean; ids: Set<string> } {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(OUTLINES_KEY) ?? 'null');
+    if (typeof raw !== 'object' || raw === null) return { all: false, ids: new Set() };
+    const record = raw as { all?: unknown; ids?: unknown };
+    const ids = Array.isArray(record.ids) ? record.ids.filter((id): id is string => typeof id === 'string' && id.length <= 64).slice(0, 5000) : [];
+    return { all: record.all === true, ids: new Set(ids) };
+  } catch {
+    return { all: false, ids: new Set() };
+  }
+}
+
+const OPEN_PANELS_KEY = 'ledgerscope:open-panels:v1';
+const MONITOR_OPEN_KEY = 'ledgerscope:monitor-open:v1';
+
+function readOpenPanels(): WorkspacePanel[] {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(OPEN_PANELS_KEY) ?? '[]');
+    if (!Array.isArray(raw)) return [];
+    const known = new Set<string>(WORKSPACE_PANELS);
+    return [...new Set(raw.filter((id): id is WorkspacePanel => typeof id === 'string' && known.has(id)))];
+  } catch {
+    return [];
+  }
+}
+
+function readMonitorOpen(): boolean {
+  try {
+    return localStorage.getItem(MONITOR_OPEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 const selectPinned = (layout: DockLayout) => layout.pinned;
 type Dialog = 'auth' | 'profile' | 'teams' | 'canvases' | 'labels' | 'rpc' | 'tls' | 'info' | 'save' | 'snapshot' | 'share' | 'registry';
 
@@ -304,15 +339,31 @@ export default function App() {
   const [showFlow, setShowFlow] = useState(true);
   const [showTransfers, setShowTransfers] = useState(true);
   const [showEntityLinks, setShowEntityLinks] = useState(true);
-  const [showEntityOutlines, setShowEntityOutlines] = useState(false);
-  const [outlinedEntityIds, setOutlinedEntityIds] = useState<Set<string>>(() => new Set());
+  const [initialOutlines] = useState(readOutlines);
+  const [showEntityOutlines, setShowEntityOutlines] = useState(initialOutlines.all);
+  const [outlinedEntityIds, setOutlinedEntityIds] = useState<Set<string>>(initialOutlines.ids);
+  useEffect(() => {
+    try {
+      localStorage.setItem(OUTLINES_KEY, JSON.stringify({ all: showEntityOutlines, ids: [...outlinedEntityIds] }));
+    } catch {
+      return;
+    }
+  }, [showEntityOutlines, outlinedEntityIds]);
   const [hiddenEntityIds, setHiddenEntityIds] = useState<Set<string>>(() => new Set());
   const [displayMode, setDisplayMode] = useState<DisplayMode>('addresses');
   const [frozen, setFrozen] = useState(false);
-  const [openPanels, setOpenPanels] = useState<WorkspacePanel[]>([]);
+  const [openPanels, setOpenPanels] = useState<WorkspacePanel[]>(readOpenPanels);
   const openPanelsRef = useRef(openPanels);
   openPanelsRef.current = openPanels;
-  const [monitorOpen, setMonitorOpen] = useState(false);
+  const [monitorOpen, setMonitorOpen] = useState(readMonitorOpen);
+  useEffect(() => {
+    try {
+      localStorage.setItem(OPEN_PANELS_KEY, JSON.stringify(openPanels));
+      localStorage.setItem(MONITOR_OPEN_KEY, monitorOpen ? '1' : '0');
+    } catch {
+      return;
+    }
+  }, [openPanels, monitorOpen]);
   const pinned = useDockStore(dockStore, selectPinned);
   const pinnedRef = useRef(pinned);
   pinnedRef.current = pinned;
@@ -479,6 +530,17 @@ export default function App() {
     }
     return map;
   }, [addressModel, graphEntities.data]);
+  const nodeEntities = useMemo(() => {
+    const map = new Map<string, GraphEntity[]>();
+    for (const graph of graphEntities.data?.entities ?? []) {
+      if (displayMode === 'entities') {
+        map.set(entityNodeId(graph.entity.id), [graph]);
+        continue;
+      }
+      for (const id of entityMembers.get(graph.entity.id) ?? []) map.set(id, [...(map.get(id) ?? []), graph]);
+    }
+    return map;
+  }, [displayMode, entityMembers, graphEntities.data]);
   const entityHiddenNodes = useMemo(() => {
     const ids = new Set<string>();
     for (const entityId of hiddenEntityIds) for (const id of entityMembers.get(entityId) ?? []) ids.add(id);
@@ -563,17 +625,18 @@ export default function App() {
     };
     const bundles = new Map<string, CanvasEntityLink>();
     for (const link of graphEntities.data.links) {
+      if (link.kind !== 'relation') continue;
       const from = anchor(link.from);
       const to = anchor(link.to);
       if (!from || !to || from === to) continue;
       const key = from < to ? `${from}|${to}` : `${to}|${from}`;
-      const line = link.kind === 'field' ? `${link.label}: ${link.value ?? ''}` : link.label;
+      const line = link.label;
       const known = bundles.get(key);
       if (known) {
         if (!known.lines.includes(line)) known.lines.push(line);
-        known.relation = known.relation && link.kind === 'relation';
+        known.relation = true;
       } else {
-        bundles.set(key, { id: key, from, to, lines: [line], relation: link.kind === 'relation' });
+        bundles.set(key, { id: key, from, to, lines: [line], relation: true });
       }
     }
     return [...bundles.values()];
@@ -606,10 +669,11 @@ export default function App() {
     searchMatches,
     dimmed,
   }), [dimmed, focus, groups, model, roots, searchMatches, selectedIds]);
-  const fade = useMemo(
-    () => (focusResult ? { nodes: focusResult.nodes, links: focusResult.links, opacity: focus.opacity, blur: focus.blur } : null),
-    [focus.blur, focus.opacity, focusResult],
-  );
+  const selectionResult = useMemo(() => (focusResult ? null : selectionFocus(model, selectedIds)), [focusResult, model, selectedIds]);
+  const fade = useMemo(() => {
+    const result = focusResult ?? selectionResult;
+    return result ? { nodes: result.nodes, links: result.links, opacity: focus.opacity, blur: focus.blur } : null;
+  }, [focus.blur, focus.opacity, focusResult, selectionResult]);
 
   const changeFocus = useCallback((next: FocusSettings) => {
     setFocus(next);
@@ -999,6 +1063,26 @@ export default function App() {
       return next;
     });
   }, [highlightTargets]);
+
+  const valueAddresses = useCallback((field: string, value: string) => {
+    const needle = value.trim().toLowerCase();
+    if (!needle) return [];
+    const out = new Set<string>();
+    for (const graph of graphEntities.data?.entities ?? []) {
+      if (!graph.facts.some((fact) => !fact.redacted && fact.field === field && (fact.value ?? '').trim().toLowerCase() === needle)) continue;
+      for (const member of graph.members) out.add(parseAddressInput(member.address) ?? member.address.toLowerCase());
+    }
+    return [...out];
+  }, [graphEntities.data]);
+  const selectedEntities = useMemo(() => {
+    const seen = new Map<string, { id: string; name: string }>();
+    for (const id of selectedIds) {
+      const entityId = entityIdOf(id);
+      const owner = entityId ? graphEntities.byId.get(entityId)?.entity : graphEntities.owner.get(id);
+      if (owner && !seen.has(owner.id)) seen.set(owner.id, { id: owner.id, name: owner.name });
+    }
+    return [...seen.values()];
+  }, [graphEntities.byId, graphEntities.owner, selectedIds]);
 
   const select = useCallback((id: string | null, mode: SelectMode = 'replace') => {
     if (id === null) {
@@ -1983,6 +2067,7 @@ export default function App() {
           onHighlight={highlightAddresses}
           onUnhighlight={unhighlightAddresses}
           isHighlighted={isHighlighted}
+          valueAddresses={valueAddresses}
           onOpen={openEntity}
           onCenter={(id) => {
             const target = displayMode === 'entities' ? graphEntities.owner.get(id) : null;
@@ -2006,6 +2091,7 @@ export default function App() {
           chains={chains}
           initialEntity={entityTarget}
           onFocusAddress={focusRegistryAddress}
+          canvas={{ valueAddresses, isHighlighted, onHighlight: highlightAddresses, onUnhighlight: unhighlightAddresses, selectedEntities }}
         />
       )}
       claimsPanel={panel === 'claims' && account.me && <ClaimsPanel me={account.me} onOpenEntity={openEntity} />}
@@ -2355,6 +2441,7 @@ export default function App() {
           searchMatches={searchMatches}
           deanon={tlsLinks.score}
           ipLinks={tlsLinks.byAddress}
+          entityInfo={nodeEntities}
           labelMode={labelMode}
           showGrid
           showFlow={showFlow}

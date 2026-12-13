@@ -127,3 +127,10 @@ export function writeFocus(settings: FocusSettings) {
     return;
   }
 }
+
+export function selectionFocus(model: GraphModel, selected: Set<string>): FocusResult | null {
+  const bright = new Set<string>();
+  for (const id of selected) if (model.byId.has(id)) bright.add(id);
+  if (bright.size === 0) return null;
+  return { nodes: bright, links: brightLinks(model, bright, 'either') };
+}

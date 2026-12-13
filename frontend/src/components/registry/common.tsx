@@ -83,23 +83,23 @@ export function ProvenanceFields({ value, onChange }: {
   onChange: (value: ProvenanceRequest) => void;
 }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-      <div className="flex gap-1.5">
+    <div className="flex flex-wrap gap-1.5">
+      <div className="flex min-w-0 flex-1 basis-[11rem] gap-1.5">
         <Select
-          className="min-w-0 flex-1"
+          className="h-7 min-w-0 flex-1 text-xs"
           aria-label="Method"
           value={value.method}
           onChange={(event) => onChange({ ...value, method: event.target.value as ProvenanceRequest['method'] })}
         >
           {METHODS.map((method) => <option key={method} value={method}>{humanize(method)}</option>)}
         </Select>
-        <label className="flex h-8 items-center gap-1.5 rounded-ui-sm border border-hairline bg-plane px-2 text-xs text-text-secondary" title="Confidence">
+        <label className="flex h-7 items-center gap-1.5 rounded-ui-sm border border-hairline bg-plane px-2 text-xs text-text-secondary" title="Confidence">
           <input
             type="range"
             min={0}
             max={1}
             step={0.05}
-            className="w-20 accent-accent"
+            className="w-14 accent-accent"
             value={value.confidence}
             onChange={(event) => onChange({ ...value, confidence: Number(event.target.value) })}
           />
@@ -107,7 +107,7 @@ export function ProvenanceFields({ value, onChange }: {
         </label>
       </div>
       <Input
-        className="h-8 text-xs"
+        className="h-7 min-w-0 flex-1 basis-[11rem] text-xs"
         placeholder="Evidence: link, tx hash or a note"
         maxLength={2000}
         value={value.evidence}

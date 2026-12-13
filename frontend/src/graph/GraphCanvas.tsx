@@ -34,6 +34,7 @@ import { nativeSymbol } from '../lib/chain';
 import { edgeSwap, swapSummary } from '../api/edges';
 import { useAddressForm } from '../lib/useAddressForm';
 import type { IpWalletLink } from '../api/tls';
+import { humanize, type GraphEntity } from '../api/registry';
 
 export interface GraphHandle {
   fit(): void;
@@ -60,6 +61,7 @@ interface Props {
   searchMatches: Set<string>;
   deanon?: Map<string, number>;
   ipLinks?: Map<string, IpWalletLink[]>;
+  entityInfo?: Map<string, GraphEntity[]>;
   labelMode: LabelMode;
   showGrid: boolean;
   showFlow: boolean;
@@ -215,6 +217,7 @@ export function GraphCanvas({
   searchMatches,
   deanon,
   ipLinks,
+  entityInfo,
   labelMode,
   showGrid,
   showFlow,
@@ -1078,7 +1081,7 @@ export function GraphCanvas({
         aria-hidden={hover === null}
         data-visible={hover !== null}
       >
-        {hover?.type === 'node' && <NodeTip node={hover.node} ips={ipLinks?.get(hover.node.id)} />}
+        {hover?.type === 'node' && <NodeTip node={hover.node} ips={ipLinks?.get(hover.node.id)} entities={entityInfo?.get(hover.node.id)} />}
         {hover?.type === 'link' && <LinkTip link={hover.link} />}
       </div>
     </div>
@@ -1107,7 +1110,45 @@ function toneLabel(tone: GraphLink['tone']): string {
 
 const TIP_ASSETS = 4;
 
-function NodeTip({ node, ips }: { node: GraphNode; ips?: IpWalletLink[] }) {
+const TIP_FACTS = 8;
+
+function EntityTip({ graph }: { graph: GraphEntity }) {
+  const { entity } = graph;
+  const risk = entity.risk_override ?? entity.risk;
+  const facts = graph.facts.filter((fact) => !fact.redacted && (fact.value ?? '').trim() !== '');
+  const rows: Array<[string, string]> = [];
+  if (entity.parent) rows.push(['Part of', entity.parent.name]);
+  if (entity.aliases.length > 0) rows.push(['Aliases', entity.aliases.join(', ')]);
+  if (entity.jurisdiction) rows.push(['Jurisdiction', entity.jurisdiction]);
+  if (entity.website) rows.push(['Website', entity.website]);
+  if (entity.categories.length > 0) rows.push(['Categories', entity.categories.map((category) => category.name).join(', ')]);
+  for (const fact of facts.slice(0, TIP_FACTS)) rows.push([humanize(fact.field), fact.value ?? '']);
+  const more = facts.length - TIP_FACTS;
+  return (
+    <div className="mt-[7px] border-t border-hairline pt-[7px]">
+      <div className="flex items-baseline gap-2">
+        <span className="min-w-0 flex-1 break-words text-xs font-semibold text-text-primary">{entity.name}</span>
+        <span className="shrink-0 text-[10px] uppercase tracking-[0.07em] text-text-muted">
+          {entity.kind.replace(/_/g, ' ')}{risk && risk !== 'none' ? ` · ${risk}` : ''}
+        </span>
+      </div>
+      {rows.length > 0 && (
+        <dl className="m-0 mt-[3px] grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-[2px] text-[11px] [&_dd]:m-0 [&_dd]:[overflow-wrap:anywhere] [&_dt]:text-text-muted">
+          {rows.map(([label, value], index) => (
+            <div key={`${label}-${index}`} className="contents">
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {more > 0 && <div className="mt-[2px] text-[10px] text-text-muted">+{more} more</div>}
+      {entity.description && <p className="m-0 mt-[3px] line-clamp-3 text-[11px] text-text-secondary">{entity.description}</p>}
+    </div>
+  );
+}
+
+function NodeTip({ node, ips, entities }: { node: GraphNode; ips?: IpWalletLink[]; entities?: GraphEntity[] }) {
   const tokens = netFlow(node).filter((flow) => !flow.native && flow.amount !== 0n);
   const systemLabel = getPrimarySystemLabel(node.systemLabels);
 
@@ -1145,6 +1186,7 @@ function NodeTip({ node, ips }: { node: GraphNode; ips?: IpWalletLink[] }) {
           <dd>{formatCount(node.degree)}</dd>
         </div>
       </dl>
+      {entities?.map((graph) => <EntityTip key={graph.entity.id} graph={graph} />)}
       {ips && ips.length > 0 && (
         <div className="mt-[7px] border-t border-hairline pt-[7px]">
           <div className="mb-[3px] text-[10px] uppercase tracking-[0.07em] text-series-focus">IP (TLS)</div>

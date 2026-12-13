@@ -384,3 +384,18 @@ export const IconOutline = (p: IconProps) => (
     <circle cx="10.2" cy="9.8" r="1.2" />
   </Icon>
 );
+
+export const IconLock = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3" y="7" width="10" height="7" rx="1.6" />
+    <path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" />
+  </Icon>
+);
+
+export const IconSameValue = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="5" cy="8" r="3.2" />
+    <circle cx="11" cy="8" r="3.2" />
+    <path d="M7.4 6.2h1.2M7.4 9.8h1.2" />
+  </Icon>
+);

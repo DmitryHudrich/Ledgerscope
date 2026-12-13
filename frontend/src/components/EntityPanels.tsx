@@ -15,7 +15,7 @@ import {
 } from '../api/registry';
 import type { GraphEdge } from '../api/types';
 import { groupStats } from '../lib/groups';
-import { IconEye, IconEyeOff, IconHighlight, IconOutline } from './Icons';
+import { IconArrow, IconEye, IconEyeOff, IconHighlight, IconOutline, IconSameValue } from './Icons';
 import { parseAddressInput } from '../lib/chain';
 import { formatCount, formatTimestamp, formatUnits, shortAddress } from '../lib/format';
 import type { GraphEntitiesState } from '../lib/useGraphEntities';
@@ -72,11 +72,12 @@ interface EntitiesProps {
   onHighlight: (ids: string[]) => void;
   onUnhighlight: (ids: string[]) => void;
   isHighlighted: (ids: string[]) => boolean;
+  valueAddresses: (field: string, value: string) => string[];
   onOpen: (entityId: string) => void;
   onCenter: (id: string) => void;
 }
 
-export function EntitiesPanel({ state, edges, outlines, onToggleOutlines, outlinedEntities, onToggleEntityOutline, hiddenEntities, onToggleHidden, onCanvas, signedIn, onHighlight, onUnhighlight, isHighlighted, onOpen, onCenter }: EntitiesProps) {
+export function EntitiesPanel({ state, edges, outlines, onToggleOutlines, outlinedEntities, onToggleEntityOutline, hiddenEntities, onToggleHidden, onCanvas, signedIn, onHighlight, onUnhighlight, isHighlighted, valueAddresses, onOpen, onCenter }: EntitiesProps) {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const entities = state.data?.entities ?? [];
@@ -131,6 +132,8 @@ export function EntitiesPanel({ state, edges, outlines, onToggleOutlines, outlin
             hidden={hiddenEntities.has(graph.entity.id)}
             highlighted={isHighlighted(graph.members.map((member) => addressId(member.address)))}
             onUnhighlight={onUnhighlight}
+            isHighlighted={isHighlighted}
+            valueAddresses={valueAddresses}
             outlined={outlines || outlinedEntities.has(graph.entity.id)}
             onToggleOutline={() => onToggleEntityOutline(graph.entity.id)}
             onToggleHidden={() => onToggleHidden(graph.entity.id)}
@@ -240,6 +243,8 @@ interface FieldRow {
   label: string;
   value: string;
   provenance?: Provenance;
+  field?: string;
+  raw?: string | null;
 }
 
 function rowsOf(entity: GraphEntity['entity'], facts: GraphEntity['facts']): FieldRow[] {
@@ -249,7 +254,7 @@ function rowsOf(entity: GraphEntity['entity'], facts: GraphEntity['facts']): Fie
   if (entity.jurisdiction) rows.push({ key: 'jurisdiction', label: 'Jurisdiction', value: entity.jurisdiction });
   if (entity.website) rows.push({ key: 'website', label: 'Website', value: entity.website });
   for (const fact of facts) {
-    rows.push({ key: fact.id, label: fact.field, value: fact.redacted ? 'hidden' : fact.value ?? '—', provenance: fact.provenance });
+    rows.push({ key: fact.id, label: fact.field, value: fact.redacted ? 'hidden' : fact.value ?? '—', provenance: fact.provenance, field: fact.field, raw: fact.redacted ? null : fact.value });
   }
   return rows;
 }
@@ -262,6 +267,8 @@ interface CardProps {
   hidden: boolean;
   highlighted: boolean;
   onUnhighlight: (ids: string[]) => void;
+  isHighlighted: (ids: string[]) => boolean;
+  valueAddresses: (field: string, value: string) => string[];
   outlined: boolean;
   onToggleOutline: () => void;
   onToggleHidden: () => void;
@@ -271,7 +278,7 @@ interface CardProps {
   onCenter: (id: string) => void;
 }
 
-function EntityCard({ graph, open, onCanvas, edges, hidden, highlighted, onUnhighlight, outlined, onToggleOutline, onToggleHidden, onToggle, onHighlight, onOpen, onCenter }: CardProps) {
+function EntityCard({ graph, open, onCanvas, edges, hidden, highlighted, onUnhighlight, isHighlighted, valueAddresses, outlined, onToggleOutline, onToggleHidden, onToggle, onHighlight, onOpen, onCenter }: CardProps) {
   const { entity } = graph;
   const risk = entity.risk_override ?? entity.risk;
   const members = graph.members.map((member) => ({ ...member, id: addressId(member.address) }));
@@ -302,6 +309,16 @@ function EntityCard({ graph, open, onCanvas, edges, hidden, highlighted, onUnhig
           </div>
         </button>
         <div className="flex shrink-0 items-center gap-1">
+          <Button
+            variant="ghost"
+            icon
+            className="size-5"
+            aria-label="Open in registry"
+            title="Open in registry"
+            onClick={() => onOpen(entity.id)}
+          >
+            <IconArrow size={12} />
+          </Button>
           <Button
             variant="ghost"
             icon
@@ -351,7 +368,27 @@ function EntityCard({ graph, open, onCanvas, edges, hidden, highlighted, onUnhig
                   <div key={row.key} className="grid grid-cols-[76px_minmax(0,1fr)] items-start gap-x-3">
                     <dt className="m-0 truncate text-text-muted" title={row.label}>{row.label}</dt>
                     <dd className="m-0 grid min-w-0 gap-px break-words">
-                      <span className="text-text-primary">{row.value}</span>
+                      <span className="flex items-start gap-1">
+                        <span className="min-w-0 flex-1 text-text-primary">{row.value}</span>
+                        {row.field && row.raw && (() => {
+                          const ids = valueAddresses(row.field, row.raw);
+                          const active = isHighlighted(ids);
+                          return (
+                            <Button
+                              variant="ghost"
+                              icon
+                              className="size-4 shrink-0"
+                              aria-pressed={active}
+                              disabled={ids.length === 0}
+                              aria-label={`Select every address with the same ${row.label}`}
+                              title={active ? `Clear the selection of addresses with the same ${row.label}` : `Select every address with the same ${row.label} (${ids.length})`}
+                              onClick={() => (active ? onUnhighlight(ids) : onHighlight(ids))}
+                            >
+                              <IconSameValue size={11} />
+                            </Button>
+                          );
+                        })()}
+                      </span>
                       {row.provenance && <ProvenanceLine provenance={row.provenance} />}
                     </dd>
                   </div>
@@ -410,9 +447,6 @@ function EntityCard({ graph, open, onCanvas, edges, hidden, highlighted, onUnhig
               ))}
             </ul>
           </PanelSection>
-          <div className="px-3 pb-2">
-            <Button className="w-full" onClick={() => onOpen(entity.id)}>Open in registry</Button>
-          </div>
         </div>
       )}
     </div>
