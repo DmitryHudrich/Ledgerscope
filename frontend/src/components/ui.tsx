@@ -234,7 +234,7 @@ export function Badge({ className, ...props }: HTMLAttributes<HTMLSpanElement>) 
 
 export function Kbd({ children }: { children: ReactNode }) {
   return (
-    <span className="rounded-[4px] border border-b-2 border-hairline-strong px-[5px] py-px font-mono-ui text-[11px] text-text-secondary">
+    <span className="whitespace-nowrap font-mono-ui text-[10px] tracking-tight text-text-muted opacity-80">
       {children}
     </span>
   );

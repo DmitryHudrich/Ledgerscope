@@ -27,6 +27,7 @@ import { AnnotatePanel } from './components/AnnotatePanel';
 import { FocusControl } from './components/FocusControl';
 import { TxSheet } from './components/TxSheet';
 import { useAddressForm } from './lib/useAddressForm';
+import { findHotkey, hotkeyLabel, type HotkeyId } from './lib/hotkeys';
 import { WORKSPACE_PANELS, WORKSPACE_TITLES, WorkspacePanelBody, type WorkspacePanel } from './components/SidePanel';
 import { BlockRangePanel } from './components/BlockRangePanel';
 import { Timeline, type BlockBounds } from './components/Timeline';
@@ -126,10 +127,10 @@ const WORKSPACE_ICONS: Record<WorkspacePanel, React.ReactNode> = {
 
 const DOCK_DEFAULTS: DockLayout = {
   groups: [
-    { id: 'workspace', tabs: [...WORKSPACE_PANELS], active: 'addresses', mode: 'floating', edge: 'left', width: 300, height: 240, rect: { x: 8, y: 6, w: 300, h: 640 }, z: 1 },
-    { id: 'inspector', tabs: ['inspector'], active: 'inspector', mode: 'docked', edge: 'right', width: 264, height: 280, rect: { x: 100_000, y: 8, w: 300, h: 600 }, z: 2 },
-    { id: 'monitor', tabs: ['monitor'], active: 'monitor', mode: 'docked', edge: 'right', width: 520, height: 280, rect: { x: 100_000, y: 8, w: 520, h: 640 }, z: 3 },
-    { id: 'transactions', tabs: ['transactions'], active: 'transactions', mode: 'docked', edge: 'bottom', width: 420, height: 220, rect: { x: 100_000, y: 100_000, w: 820, h: 320 }, z: 4 },
+    { id: 'workspace', tabs: [...WORKSPACE_PANELS], active: 'addresses', mode: 'floating', edge: 'left', width: 300, height: 240, share: 1, rect: { x: 8, y: 6, w: 300, h: 640 }, z: 1 },
+    { id: 'inspector', tabs: ['inspector'], active: 'inspector', mode: 'docked', edge: 'right', width: 264, height: 280, share: 1, rect: { x: 100_000, y: 8, w: 300, h: 600 }, z: 2 },
+    { id: 'monitor', tabs: ['monitor'], active: 'monitor', mode: 'docked', edge: 'bottom', width: 420, height: 220, share: 1, rect: { x: 100_000, y: 8, w: 520, h: 640 }, z: 3 },
+    { id: 'transactions', tabs: ['transactions'], active: 'transactions', mode: 'docked', edge: 'bottom', width: 420, height: 220, share: 1, rect: { x: 100_000, y: 100_000, w: 820, h: 320 }, z: 4 },
   ],
   pinned: ['transactions'],
   collapsed: [],
@@ -283,6 +284,22 @@ export default function App() {
   const pinned = useDockStore(dockStore, selectPinned);
   const pinnedRef = useRef(pinned);
   pinnedRef.current = pinned;
+  const hotkeyActions = useRef<Partial<Record<HotkeyId, () => void>>>({});
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable;
+      if (typing || event.defaultPrevented || event.repeat) return;
+      const actions = hotkeyActions.current;
+      const id = findHotkey(event, Object.keys(actions) as HotkeyId[]);
+      const run = id ? actions[id] : undefined;
+      if (!run) return;
+      event.preventDefault();
+      run();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const isPinned = useCallback((id: string) => pinnedRef.current.includes(id), []);
   const openPanel = useCallback((id: WorkspacePanel) => {
     setOpenPanels((current) => (current.includes(id) ? current : [...current, id]));
@@ -832,7 +849,8 @@ export default function App() {
         return;
       }
       const annotationShortcut: Record<string, AnnotationTool> = { v: 'select', t: 'text', a: 'arrow', r: 'rectangle', o: 'ellipse', p: 'pencil' };
-      const tool = annotationShortcut[event.key.toLowerCase()];
+      const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+      const tool = plain ? annotationShortcut[event.key.toLowerCase()] : undefined;
       if (tool) {
         setAnnotationTool(tool);
         return;
@@ -841,9 +859,9 @@ export default function App() {
         event.preventDefault();
         openPanel('filters');
         window.requestAnimationFrame(() => document.getElementById('f-search')?.focus());
-      } else if (event.key === 'f') {
+      } else if (event.key === 'f' && plain) {
         graph.current?.fit();
-      } else if (event.key === ' ') {
+      } else if (event.key === ' ' && plain) {
         event.preventDefault();
         setFrozen((value) => !value);
       }
@@ -1220,7 +1238,15 @@ export default function App() {
     } else if (account.config?.enabled) {
       list.push({ id: 'signin', group: 'Account', title: 'Sign in', run: () => setDialog('auth') });
     }
-    return list;
+    const paletteHotkeys: Record<string, HotkeyId> = {
+      theme: 'theme', monitor: 'monitor', 'zoom-in': 'zoom-in', 'zoom-out': 'zoom-out', flow: 'flow', unpin: 'unpin',
+      'export-png': 'export-png', 'export-json': 'export-json', canvases: 'canvases', save: 'save', teams: 'teams',
+      labels: 'labels-mine', entities: 'entities', claims: 'claims', registry: 'registry', rpc: 'rpc', tls: 'tls-deanon',
+    };
+    return list.map((command) => {
+      const hotkey = paletteHotkeys[command.id];
+      return hotkey && !command.keys ? { ...command, keys: hotkeyLabel(hotkey) } : command;
+    });
   }, [account.me, account.config?.enabled, accountAction, exportJson, frozen, monitorOpen, openPanel, setTheme, showFlow, theme]);
 
   const openEntity = useCallback((id: string) => {
@@ -1273,7 +1299,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 's') {
         event.preventDefault();
         void save();
       }
@@ -1358,6 +1384,7 @@ export default function App() {
     label,
     icon,
     active: openPanels.includes(id),
+    keys: hotkeyLabel(`panel-${id}` as HotkeyId) || undefined,
     onClick: () => toggleWindow(id, openPanels.includes(id), () => openPanel(id), () => closePanel(id)),
     ...extra,
   });
@@ -1397,11 +1424,12 @@ export default function App() {
         panelItem('filters', 'Filters', <IconFilter />, { badge: filterActivity.activeFilterCount }),
         panelItem('groups', 'Groups & hidden', <IconGroups />, { badge: groups.length + (removedNodeIds.size > 0 || hiddenTxs.size > 0 ? 1 : 0) }),
         'separator',
-        { id: 'find', label: 'Find wallet', icon: <IconSearch />, keys: 'Ctrl+F', disabled: !hasGraph, onClick: () => setCanvasSearchOpen(true) },
+        { id: 'find', label: 'Find wallet', icon: <IconSearch />, keys: hotkeyLabel('find'), disabled: !hasGraph, onClick: () => setCanvasSearchOpen(true) },
         {
           id: 'transactions',
           label: 'Transactions',
           icon: <IconRows />,
+          keys: hotkeyLabel('transactions'),
           active: sheetOpen,
           disabled: !hasGraph,
           onClick: () => toggleWindow('transactions', sheetOpen, () => {
@@ -1418,15 +1446,15 @@ export default function App() {
       icon: <IconEye />,
       active: openPanels.includes('focus') || openPanels.includes('legend') || openPanels.includes('stats') || openPanels.includes('tls'),
       items: [
-        { id: 'zoom-in', label: 'Zoom in', icon: <IconZoomIn />, disabled: !hasGraph, onClick: () => graph.current?.zoomBy(1.35) },
-        { id: 'zoom-out', label: 'Zoom out', icon: <IconZoomOut />, disabled: !hasGraph, onClick: () => graph.current?.zoomBy(1 / 1.35) },
+        { id: 'zoom-in', label: 'Zoom in', icon: <IconZoomIn />, keys: hotkeyLabel('zoom-in'), disabled: !hasGraph, onClick: () => graph.current?.zoomBy(1.35) },
+        { id: 'zoom-out', label: 'Zoom out', icon: <IconZoomOut />, keys: hotkeyLabel('zoom-out'), disabled: !hasGraph, onClick: () => graph.current?.zoomBy(1 / 1.35) },
         { id: 'fit', label: 'Fit to view', icon: <IconFit />, keys: 'F', disabled: !hasGraph, onClick: () => graph.current?.fit() },
         'separator',
         { id: 'freeze', label: frozen ? 'Resume layout' : 'Freeze layout', icon: <IconFreeze />, keys: 'Space', active: frozen, disabled: !hasGraph, onClick: () => setFrozen(!frozen) },
-        { id: 'unpin', label: 'Unpin dragged nodes', icon: <IconUnpin />, disabled: !hasGraph, onClick: () => graph.current?.unpinAll() },
+        { id: 'unpin', label: 'Unpin dragged nodes', icon: <IconUnpin />, keys: hotkeyLabel('unpin'), disabled: !hasGraph, onClick: () => graph.current?.unpinAll() },
         'separator',
-        { id: 'flow', label: showFlow ? 'Hide flow animation' : 'Show flow animation', icon: <IconFlow />, active: showFlow, disabled: !hasGraph, onClick: () => setShowFlow(!showFlow) },
-        { id: 'labels', label: labelTitle[labelMode], icon: <IconLabels />, active: labelMode === 'all', disabled: !hasGraph, onClick: () => setLabelMode(labelCycle[labelMode]) },
+        { id: 'flow', label: showFlow ? 'Hide flow animation' : 'Show flow animation', icon: <IconFlow />, keys: hotkeyLabel('flow'), active: showFlow, disabled: !hasGraph, onClick: () => setShowFlow(!showFlow) },
+        { id: 'labels', label: labelTitle[labelMode], icon: <IconLabels />, keys: hotkeyLabel('labels'), active: labelMode === 'all', disabled: !hasGraph, onClick: () => setLabelMode(labelCycle[labelMode]) },
         ...(chainFamily() === 'tron'
           ? [{ id: 'address-form', label: addressForm === 'hex' ? 'Addresses: hex, switch to base58' : 'Addresses: base58, switch to hex', icon: <span className="font-mono-ui text-[11px] font-semibold">{addressForm === 'hex' ? '0x' : 'T'}</span>, active: addressForm === 'hex', onClick: () => setAddressForm(addressForm === 'hex' ? 'auto' : 'hex') } as RailEntry]
           : []),
@@ -1461,8 +1489,8 @@ export default function App() {
       label: 'Export',
       icon: <IconDownload />,
       items: [
-        { id: 'png', label: 'Export PNG', icon: <IconDownload />, disabled: !hasGraph, onClick: () => graph.current?.exportPng('ledgerscope.png') },
-        { id: 'json', label: 'Export JSON', icon: <IconJson />, disabled: !hasGraph, onClick: exportJson },
+        { id: 'png', label: 'Export PNG', icon: <IconDownload />, keys: hotkeyLabel('export-png'), disabled: !hasGraph, onClick: () => graph.current?.exportPng('ledgerscope.png') },
+        { id: 'json', label: 'Export JSON', icon: <IconJson />, keys: hotkeyLabel('export-json'), disabled: !hasGraph, onClick: exportJson },
       ],
     },
     ...(accountOn && (account.me || publicView)
@@ -1480,10 +1508,10 @@ export default function App() {
             ? []
             : [
                 { id: 'save', label: canvas ? 'Save' : 'Save…', icon: <IconSave />, keys: 'Ctrl+S', disabled: !editable || saveState === 'saving' || (canvas !== null && saveState === 'clean'), onClick: () => void save() },
-                { id: 'snapshot', label: 'Snapshot…', icon: <IconSnapshot />, disabled: !editable || !canvas || saveState === 'saving', onClick: () => setDialog('snapshot') },
+                { id: 'snapshot', label: 'Snapshot…', icon: <IconSnapshot />, keys: hotkeyLabel('snapshot'), disabled: !editable || !canvas || saveState === 'saving', onClick: () => setDialog('snapshot') },
                 { id: 'share', label: 'Share…', icon: <IconShare />, disabled: canvas?.access !== 'manage', onClick: () => { setShareTarget(canvas); setDialog('share'); } },
                 'separator',
-                { id: 'browse', label: 'Canvases…', icon: <IconFolder />, onClick: () => setDialog('canvases') },
+                { id: 'browse', label: 'Canvases…', icon: <IconFolder />, keys: hotkeyLabel('canvases'), onClick: () => setDialog('canvases') },
               ],
         } as RailGroup]
       : []),
@@ -1494,14 +1522,14 @@ export default function App() {
       dot: HEALTH_DOT[monitor.health],
       active: monitorOpen,
       items: [
-        { id: 'monitor', label: 'RPC monitor', icon: <IconPulse />, active: monitorOpen, hint: HEALTH_TITLE[monitor.health], onClick: () => toggleWindow('monitor', monitorOpen, () => setMonitorOpen(true), () => setMonitorOpen(false)) },
+        { id: 'monitor', label: 'RPC monitor', icon: <IconPulse />, keys: hotkeyLabel('monitor'), active: monitorOpen, hint: HEALTH_TITLE[monitor.health], onClick: () => toggleWindow('monitor', monitorOpen, () => setMonitorOpen(true), () => setMonitorOpen(false)) },
         ...(monitor.scans.some((job) => job.running)
           ? [{ id: 'progress', label: 'Show fetch progress', icon: <IconDownload />, onClick: () => setScanHidden(false) } as RailEntry]
           : []),
         ...(accountOn && account.me
           ? [
-              ...(account.config?.personal_rpc ? [{ id: 'rpc', label: 'My RPC nodes', icon: <IconServer />, onClick: () => accountAction('rpc') } as RailEntry] : []),
-              { id: 'tls-deanon', label: 'TLS deanon', icon: <IconTarget />, onClick: () => accountAction('tls') } as RailEntry,
+              ...(account.config?.personal_rpc ? [{ id: 'rpc', label: 'My RPC nodes', icon: <IconServer />, keys: hotkeyLabel('rpc'), onClick: () => accountAction('rpc') } as RailEntry] : []),
+              { id: 'tls-deanon', label: 'TLS deanon', icon: <IconTarget />, keys: hotkeyLabel('tls-deanon'), onClick: () => accountAction('tls') } as RailEntry,
             ]
           : []),
       ],
@@ -1512,12 +1540,12 @@ export default function App() {
           label: 'Registry & team',
           icon: <IconBuilding />,
           items: [
-            { id: 'entities', label: 'Entities', icon: <IconBuilding />, onClick: () => accountAction('entities') },
-            { id: 'claims', label: 'Review queue', icon: <IconInbox />, onClick: () => accountAction('claims') },
-            { id: 'registry-settings', label: 'Registry settings', icon: <IconSettings />, onClick: () => accountAction('registry') },
+            { id: 'entities', label: 'Entities', icon: <IconBuilding />, keys: hotkeyLabel('entities'), onClick: () => accountAction('entities') },
+            { id: 'claims', label: 'Review queue', icon: <IconInbox />, keys: hotkeyLabel('claims'), onClick: () => accountAction('claims') },
+            { id: 'registry-settings', label: 'Registry settings', icon: <IconSettings />, keys: hotkeyLabel('registry'), onClick: () => accountAction('registry') },
             'separator',
-            { id: 'my-labels', label: 'My labels', icon: <IconTag />, onClick: () => accountAction('labels') },
-            { id: 'teams', label: 'Teams', icon: <IconUsers />, onClick: () => accountAction('teams') },
+            { id: 'my-labels', label: 'My labels', icon: <IconTag />, keys: hotkeyLabel('labels-mine'), onClick: () => accountAction('labels') },
+            { id: 'teams', label: 'Teams', icon: <IconUsers />, keys: hotkeyLabel('teams'), onClick: () => accountAction('teams') },
           ],
         } as RailGroup]
       : []),
@@ -1812,6 +1840,47 @@ export default function App() {
       onClose: () => setSheetOpen(false),
     },
   ];
+
+  const togglePanelHotkey = (id: WorkspacePanel) => () => toggleWindow(id, openPanels.includes(id), () => openPanel(id), () => closePanel(id));
+  const cycleLabels = () => setLabelMode(labelCycle[labelMode]);
+  const accountHotkey = (action: AccountAction, enabled = true) => (accountOn && account.me && enabled ? () => accountAction(action) : undefined);
+  const candidates: Array<[HotkeyId, (() => void) | undefined]> = [
+    ['zoom-in', hasGraph ? () => graph.current?.zoomBy(1.35) : undefined],
+    ['zoom-out', hasGraph ? () => graph.current?.zoomBy(1 / 1.35) : undefined],
+    ['unpin', hasGraph ? () => graph.current?.unpinAll() : undefined],
+    ['flow', hasGraph ? () => setShowFlow(!showFlow) : undefined],
+    ['labels', hasGraph ? cycleLabels : undefined],
+    ['theme', () => setTheme(theme === 'dark' ? 'light' : 'dark')],
+    ['panels-toggle', () => dockStore.dispatch({ type: 'toggleAll', ids: openWindows })],
+    ['panel-addresses', togglePanelHotkey('addresses')],
+    ['panel-advanced', togglePanelHotkey('advanced')],
+    ['panel-timeline', togglePanelHotkey('timeline')],
+    ['panel-filters', togglePanelHotkey('filters')],
+    ['panel-groups', togglePanelHotkey('groups')],
+    ['panel-focus', togglePanelHotkey('focus')],
+    ['panel-legend', togglePanelHotkey('legend')],
+    ['panel-stats', togglePanelHotkey('stats')],
+    ['panel-tls', togglePanelHotkey('tls')],
+    ['panel-draw', togglePanelHotkey('draw')],
+    ['monitor', () => toggleWindow('monitor', monitorOpen, () => setMonitorOpen(true), () => setMonitorOpen(false))],
+    ['transactions', hasGraph ? () => {
+      setSheetScope(null);
+      setSheetLinkScope(null);
+      setSheetOpen(!sheetOpen);
+    } : undefined],
+    ['export-png', hasGraph ? () => graph.current?.exportPng('ledgerscope.png') : undefined],
+    ['export-json', hasGraph ? exportJson : undefined],
+    ['snapshot', editable && canvas && saveState !== 'saving' && accountOn ? () => setDialog('snapshot') : undefined],
+    ['canvases', accountOn && account.me ? () => setDialog('canvases') : undefined],
+    ['entities', accountHotkey('entities')],
+    ['claims', accountHotkey('claims')],
+    ['registry', accountHotkey('registry')],
+    ['labels-mine', accountHotkey('labels')],
+    ['teams', accountHotkey('teams')],
+    ['rpc', accountHotkey('rpc', !!account.config?.personal_rpc)],
+    ['tls-deanon', accountHotkey('tls')],
+  ];
+  hotkeyActions.current = Object.fromEntries(candidates.filter((entry): entry is [HotkeyId, () => void] => entry[1] !== undefined));
 
   return (
     <div className="flex h-full flex-col overflow-hidden">

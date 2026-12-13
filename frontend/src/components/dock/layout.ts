@@ -18,6 +18,7 @@ export interface DockGroup {
   edge: DockEdge;
   width: number;
   height: number;
+  share: number;
   rect: DockRect;
   z: number;
 }
@@ -31,7 +32,7 @@ export interface DockLayout {
 export type DockSource = { group: string } | { window: string };
 
 export type DockTarget =
-  | { kind: 'edge'; edge: DockEdge }
+  | { kind: 'edge'; edge: DockEdge; before?: string | null }
   | { kind: 'group'; group: string; before: string | null }
   | { kind: 'float'; rect: DockRect };
 
@@ -41,8 +42,10 @@ export type DockAction =
   | { type: 'pin'; id: string }
   | { type: 'collapse'; ids: string[] }
   | { type: 'toggleCollapse'; group: string }
+  | { type: 'toggleAll'; ids: string[] }
   | { type: 'rect'; group: string; rect: DockRect }
   | { type: 'size'; group: string; size: number }
+  | { type: 'split'; a: string; b: string; share: number }
   | { type: 'drop'; source: DockSource; target: DockTarget }
   | { type: 'reset' };
 
@@ -59,6 +62,8 @@ export const DOCK_LIMITS = {
 export const EDGES: readonly DockEdge[] = ['left', 'right', 'bottom'];
 
 const VERSION = 1;
+const SHARE_MIN = 0.15;
+const SHARE_MAX = 10;
 const MAX_GROUPS = 64;
 const MAX_STORED = 200_000;
 const COORD = 100_000;
@@ -135,6 +140,7 @@ export function normalizeLayout(raw: unknown, defaults: DockLayout): DockLayout 
       edge: isEdge(item.edge) ? item.edge : fallback.edge,
       width: bounded(item.width, fallback.width, DOCK_LIMITS.minWidth, DOCK_LIMITS.maxWidth),
       height: bounded(item.height, fallback.height, DOCK_LIMITS.minHeight, DOCK_LIMITS.maxHeight),
+      share: typeof item.share === 'number' && Number.isFinite(item.share) ? Math.min(SHARE_MAX, Math.max(SHARE_MIN, item.share)) : 1,
       rect: readRect(item.rect, fallback.rect),
       z: bounded(item.z, 1, 1, COORD),
     });
@@ -216,13 +222,22 @@ function drop(layout: DockLayout, source: DockSource, target: DockTarget): DockL
     return { ...layout, groups };
   }
 
+  const neighbour = target.kind === 'edge'
+    ? layout.groups.find((group) => group.mode === 'docked' && group.edge === target.edge && group.id !== from.id)
+    : undefined;
   const place: Partial<DockGroup> = target.kind === 'edge'
-    ? { mode: 'docked', edge: target.edge }
+    ? { mode: 'docked', edge: target.edge, share: 1, ...(neighbour ? { width: neighbour.width, height: neighbour.height } : {}) }
     : { mode: 'floating', rect: target.rect, z };
+  const before = target.kind === 'edge' ? target.before ?? null : null;
+
+  const arrange = (groups: DockGroup[], added: DockGroup): DockGroup[] => {
+    const at = before === null ? -1 : groups.findIndex((group) => group.id === before);
+    return at < 0 ? [...groups, added] : [...groups.slice(0, at), added, ...groups.slice(at)];
+  };
 
   if (whole) {
     const updated: DockGroup = { ...from, ...place, active: lead };
-    return { ...layout, groups: [...layout.groups.filter((group) => group.id !== from.id), updated] };
+    return { ...layout, groups: arrange(layout.groups.filter((group) => group.id !== from.id), updated) };
   }
 
   const created: DockGroup = { ...from, ...place, id: newGroupId(), tabs: [lead], active: lead };
@@ -231,7 +246,7 @@ function drop(layout: DockLayout, source: DockSource, target: DockTarget): DockL
     const rest = withoutTabs(group, [lead]);
     return rest ? [rest] : [];
   });
-  return { ...layout, groups: [...groups, created] };
+  return { ...layout, groups: arrange(groups, created) };
 }
 
 function sameRect(a: DockRect, b: DockRect): boolean {
@@ -264,6 +279,15 @@ export function reduceLayout(layout: DockLayout, action: DockAction): DockLayout
         .map((group) => group.id);
       return targets.length === 0 ? layout : { ...layout, collapsed: [...layout.collapsed, ...targets] };
     }
+    case 'toggleAll': {
+      const targets = layout.groups.filter((group) => group.tabs.some((id) => action.ids.includes(id))).map((group) => group.id);
+      if (targets.length === 0) return layout;
+      const anyCollapsed = targets.some((id) => layout.collapsed.includes(id));
+      const collapsed = anyCollapsed
+        ? layout.collapsed.filter((id) => !targets.includes(id))
+        : [...layout.collapsed, ...targets];
+      return { ...layout, collapsed };
+    }
     case 'toggleCollapse': {
       if (!layout.groups.some((group) => group.id === action.group)) return layout;
       const collapsed = layout.collapsed.includes(action.group)
@@ -279,15 +303,35 @@ export function reduceLayout(layout: DockLayout, action: DockAction): DockLayout
     }
     case 'rect':
       return patch(layout, action.group, (group) => (sameRect(group.rect, action.rect) ? group : { ...group, rect: action.rect }));
-    case 'size':
-      return patch(layout, action.group, (group) => {
-        if (group.edge === 'bottom') {
-          const height = bounded(action.size, group.height, DOCK_LIMITS.minHeight, DOCK_LIMITS.maxHeight);
-          return height === group.height ? group : { ...group, height };
-        }
-        const width = bounded(action.size, group.width, DOCK_LIMITS.minWidth, DOCK_LIMITS.maxWidth);
-        return width === group.width ? group : { ...group, width };
-      });
+    case 'size': {
+      const target = layout.groups.find((group) => group.id === action.group);
+      if (!target) return layout;
+      const edge = target.edge;
+      const horizontal = edge === 'bottom';
+      const value = horizontal
+        ? bounded(action.size, target.height, DOCK_LIMITS.minHeight, DOCK_LIMITS.maxHeight)
+        : bounded(action.size, target.width, DOCK_LIMITS.minWidth, DOCK_LIMITS.maxWidth);
+      if (value === (horizontal ? target.height : target.width)) return layout;
+      return {
+        ...layout,
+        groups: layout.groups.map((group) => {
+          if (group.mode !== 'docked' || group.edge !== edge) return group;
+          return horizontal ? { ...group, height: value } : { ...group, width: value };
+        }),
+      };
+    }
+    case 'split': {
+      const a = layout.groups.find((group) => group.id === action.a);
+      const b = layout.groups.find((group) => group.id === action.b);
+      if (!a || !b) return layout;
+      const sum = a.share + b.share;
+      const first = Math.min(sum - SHARE_MIN, Math.max(SHARE_MIN, action.share));
+      if (first === a.share) return layout;
+      return {
+        ...layout,
+        groups: layout.groups.map((group) => (group.id === a.id ? { ...group, share: first } : group.id === b.id ? { ...group, share: sum - first } : group)),
+      };
+    }
     case 'drop':
       return drop(layout, action.source, action.target);
     case 'reset':
