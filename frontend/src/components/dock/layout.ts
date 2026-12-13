@@ -16,6 +16,7 @@ export interface DockGroup {
   active: string;
   mode: DockMode;
   edge: DockEdge;
+  col: number;
   width: number;
   height: number;
   share: number;
@@ -32,7 +33,7 @@ export interface DockLayout {
 export type DockSource = { group: string } | { window: string };
 
 export type DockTarget =
-  | { kind: 'edge'; edge: DockEdge; before?: string | null }
+  | { kind: 'edge'; edge: DockEdge; before?: string | null; col?: number }
   | { kind: 'group'; group: string; before: string | null }
   | { kind: 'float'; rect: DockRect };
 
@@ -65,6 +66,7 @@ const VERSION = 1;
 const SHARE_MIN = 0.15;
 const SHARE_MAX = 10;
 const MAX_GROUPS = 64;
+const MAX_COLS = 4;
 const MAX_STORED = 200_000;
 const COORD = 100_000;
 const ID_PATTERN = /^[\w-]{1,48}$/;
@@ -138,6 +140,7 @@ export function normalizeLayout(raw: unknown, defaults: DockLayout): DockLayout 
       active: typeof item.active === 'string' && tabs.includes(item.active) ? item.active : first,
       mode: item.mode === 'floating' || item.mode === 'docked' ? item.mode : fallback.mode,
       edge: isEdge(item.edge) ? item.edge : fallback.edge,
+      col: bounded(item.col, fallback.col, 0, MAX_COLS - 1),
       width: bounded(item.width, fallback.width, DOCK_LIMITS.minWidth, DOCK_LIMITS.maxWidth),
       height: bounded(item.height, fallback.height, DOCK_LIMITS.minHeight, DOCK_LIMITS.maxHeight),
       share: typeof item.share === 'number' && Number.isFinite(item.share) ? Math.min(SHARE_MAX, Math.max(SHARE_MIN, item.share)) : 1,
@@ -222,11 +225,15 @@ function drop(layout: DockLayout, source: DockSource, target: DockTarget): DockL
     return { ...layout, groups };
   }
 
-  const neighbour = target.kind === 'edge'
-    ? layout.groups.find((group) => group.mode === 'docked' && group.edge === target.edge && group.id !== from.id)
-    : undefined;
+  const others = target.kind === 'edge'
+    ? layout.groups.filter((group) => group.mode === 'docked' && group.edge === target.edge && group.id !== from.id)
+    : [];
+  const column = target.kind !== 'edge' || target.edge === 'bottom'
+    ? 0
+    : Math.min(MAX_COLS - 1, target.col ?? (others.length === 0 ? 0 : Math.max(...others.map((group) => group.col)) + 1));
+  const neighbour = others.find((group) => group.col === column);
   const place: Partial<DockGroup> = target.kind === 'edge'
-    ? { mode: 'docked', edge: target.edge, share: 1, ...(neighbour ? { width: neighbour.width, height: neighbour.height } : {}) }
+    ? { mode: 'docked', edge: target.edge, col: column, share: 1, ...(neighbour ? { width: neighbour.width, height: neighbour.height } : {}) }
     : { mode: 'floating', rect: target.rect, z };
   const before = target.kind === 'edge' ? target.before ?? null : null;
 
@@ -247,6 +254,23 @@ function drop(layout: DockLayout, source: DockSource, target: DockTarget): DockL
     return rest ? [rest] : [];
   });
   return { ...layout, groups: arrange(groups, created) };
+}
+
+function compactColumns(layout: DockLayout): DockLayout {
+  let changed = false;
+  const groups = layout.groups.map((group) => ({ ...group }));
+  for (const edge of EDGES) {
+    const docked = groups.filter((group) => group.mode === 'docked' && group.edge === edge);
+    const order = [...new Set(docked.map((group) => group.col))].sort((a, b) => a - b);
+    for (const group of docked) {
+      const col = order.indexOf(group.col);
+      if (col !== group.col) {
+        group.col = col;
+        changed = true;
+      }
+    }
+  }
+  return changed ? { ...layout, groups } : layout;
 }
 
 function sameRect(a: DockRect, b: DockRect): boolean {
@@ -315,7 +339,7 @@ export function reduceLayout(layout: DockLayout, action: DockAction): DockLayout
       return {
         ...layout,
         groups: layout.groups.map((group) => {
-          if (group.mode !== 'docked' || group.edge !== edge) return group;
+          if (group.mode !== 'docked' || group.edge !== edge || group.col !== target.col) return group;
           return horizontal ? { ...group, height: value } : { ...group, width: value };
         }),
       };
@@ -333,7 +357,7 @@ export function reduceLayout(layout: DockLayout, action: DockAction): DockLayout
       };
     }
     case 'drop':
-      return drop(layout, action.source, action.target);
+      return compactColumns(drop(layout, action.source, action.target));
     case 'reset':
       return layout;
   }

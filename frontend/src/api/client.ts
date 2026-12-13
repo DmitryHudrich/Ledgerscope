@@ -1,4 +1,5 @@
 import type {
+  ActivityResponse,
   ChainsResponse,
   CoverageResponse,
   GraphQuery,
@@ -7,6 +8,7 @@ import type {
   HistogramQuery,
   HistogramResponse,
   RpcConfirmation,
+  TraceQuery,
 } from './types';
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api';
@@ -56,30 +58,7 @@ export async function failure(response: Response): Promise<ApiError> {
   );
 }
 
-export async function fetchGraph(
-  query: GraphQuery,
-  signal?: AbortSignal,
-): Promise<GraphResponse> {
-  const taint = query.scope === 'taint';
-  const response = await call(
-    taint ? '/graph/taint' : '/graph',
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        chain: query.chain,
-        scope: taint ? 'roots' : (query.scope ?? 'roots'),
-        roots: query.scope === 'blocks' ? [] : query.roots,
-        from_block: query.from_block,
-        to_block: query.to_block,
-        ranges: query.ranges ?? [],
-        confirm_rpc: query.confirm_rpc ?? false,
-        ...(taint && query.min_share_bps !== undefined ? { min_share_bps: query.min_share_bps } : {}),
-      }),
-    },
-    signal,
-  );
-
+async function graphPayload(response: Response): Promise<GraphResponse> {
   if (response.status === 409) {
     const confirmation = (await response.json()) as RpcConfirmation;
     throw new RpcConfirmationRequired(confirmation);
@@ -92,6 +71,59 @@ export async function fetchGraph(
     throw new ApiError('Malformed response: expected { nodes, edges }.');
   }
   return payload;
+}
+
+export async function fetchGraph(
+  query: GraphQuery,
+  signal?: AbortSignal,
+): Promise<GraphResponse> {
+  const sweep = query.scope === 'blocks';
+  const response = await call(
+    '/graph',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        chain: query.chain,
+        scope: sweep ? 'blocks' : 'roots',
+        roots: sweep ? [] : query.roots,
+        from_block: query.from_block,
+        to_block: query.to_block,
+        ranges: query.ranges ?? [],
+        confirm_rpc: query.confirm_rpc ?? false,
+      }),
+    },
+    signal,
+  );
+  return graphPayload(response);
+}
+
+export async function fetchTaint(
+  query: TraceQuery,
+  signal?: AbortSignal,
+): Promise<GraphResponse> {
+  const response = await call(
+    '/graph/taint',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        chain: query.chain,
+        scope: 'roots',
+        roots: query.seeds.map((address) => ({ address, depth: query.hops })),
+        from_block: query.from_block,
+        to_block: query.to_block,
+        ranges: query.ranges ?? [],
+        confirm_rpc: query.confirm_rpc ?? false,
+        direction: query.direction,
+        min_share_bps: Math.round(Math.min(Math.max(query.minSharePercent, 0), 100) * 100),
+        max_origins: query.maxOrigins,
+        stops: query.stops,
+      }),
+    },
+    signal,
+  );
+  return graphPayload(response);
 }
 
 export async function fetchChains(signal?: AbortSignal): Promise<ChainsResponse> {
@@ -136,4 +168,22 @@ export async function fetchHistogram(
   if (!response.ok) throw await failure(response);
 
   return (await response.json()) as HistogramResponse;
+}
+
+export async function fetchActivity(
+  query: { chain?: number; address: string; untilMs?: number },
+  signal?: AbortSignal,
+): Promise<ActivityResponse> {
+  const params = new URLSearchParams({ address: query.address });
+  if (query.chain !== undefined) params.set('chain', String(query.chain));
+  if (query.untilMs !== undefined) params.set('until_ms', String(query.untilMs));
+
+  const response = await call(`/screener/activity?${params}`, { method: 'GET' }, signal);
+  if (!response.ok) throw await failure(response);
+
+  const payload = (await response.json()) as ActivityResponse;
+  if (!payload || !Array.isArray(payload.events)) {
+    throw new ApiError('Malformed response: expected { events }.');
+  }
+  return payload;
 }

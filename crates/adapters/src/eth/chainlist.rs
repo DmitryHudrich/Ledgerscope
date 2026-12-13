@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     io,
+    path::PathBuf,
     sync::{Arc, RwLock},
     time::Duration,
 };
@@ -13,6 +14,8 @@ pub const DEFAULT_CHAINLIST_URL: &str = "https://chainlist.org/rpcs.json";
 pub const ETHEREUM: u64 = 1;
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+const LOAD_ATTEMPTS: u32 = 3;
+const LOAD_PAUSE: Duration = Duration::from_secs(2);
 const DEPRECATED: &str = "deprecated";
 
 const UNMARKED_ETHEREUM_L2S: &[u64] = &[
@@ -84,23 +87,47 @@ enum RawRpc {
 pub struct Chainlist {
     http: Client,
     source: Url,
+    cache: Option<PathBuf>,
     chains: RwLock<Arc<HashMap<u64, ChainInfo>>>,
 }
 
 impl Chainlist {
-    pub async fn load(http: Client, source: Url) -> io::Result<Arc<Self>> {
+    pub async fn load(http: Client, source: Url, cache: Option<PathBuf>) -> io::Result<Arc<Self>> {
         let chainlist = Arc::new(Self {
             http,
             source,
+            cache,
             chains: RwLock::new(Arc::new(HashMap::new())),
         });
 
-        chainlist.refresh().await?;
-        Ok(chainlist)
+        let mut last = None;
+        for attempt in 1..=LOAD_ATTEMPTS {
+            match chainlist.refresh().await {
+                Ok(()) => return Ok(chainlist),
+                Err(error) => {
+                    tracing::warn!("chainlist try {attempt} of {LOAD_ATTEMPTS} failed: {error}");
+                    last = Some(error);
+                }
+            }
+            if attempt < LOAD_ATTEMPTS {
+                tokio::time::sleep(LOAD_PAUSE * attempt).await;
+            }
+        }
+
+        match chainlist.restore().await {
+            Ok(true) => Ok(chainlist),
+            Ok(false) => {
+                Err(last.unwrap_or_else(|| io::Error::other("chainlist is not reachable")))
+            }
+            Err(error) => {
+                tracing::warn!("the saved chainlist is unusable: {error}");
+                Err(last.unwrap_or(error))
+            }
+        }
     }
 
     pub async fn refresh(&self) -> io::Result<()> {
-        let raw: Vec<Value> = self
+        let body = self
             .http
             .get(self.source.clone())
             .timeout(FETCH_TIMEOUT)
@@ -108,15 +135,64 @@ impl Chainlist {
             .await
             .and_then(|response| response.error_for_status())
             .map_err(|error| io::Error::other(format!("chainlist is not reachable: {error}")))?
-            .json()
+            .bytes()
             .await
+            .map_err(|error| io::Error::other(format!("chainlist broke off: {error}")))?;
+        let raw: Vec<Value> = serde_json::from_slice(&body)
             .map_err(|error| io::Error::other(format!("chainlist sent something odd: {error}")))?;
 
         let chains = parse(raw);
         tracing::info!("chainlist knows {} chains", chains.len());
+        if !chains.is_empty() {
+            self.save(&body).await;
+        }
 
         *self.chains.write().expect("the lock is never poisoned") = Arc::new(chains);
         Ok(())
+    }
+
+    async fn save(&self, body: &[u8]) {
+        let Some(path) = &self.cache else {
+            return;
+        };
+        let draft = path.with_extension("json.part");
+        let written = async {
+            if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+                tokio::fs::create_dir_all(dir).await?;
+            }
+            tokio::fs::write(&draft, body).await?;
+            tokio::fs::rename(&draft, path).await
+        };
+        if let Err(error) = written.await {
+            tracing::warn!(
+                "could not keep a copy of chainlist at {}: {error}",
+                path.display()
+            );
+        }
+    }
+
+    async fn restore(&self) -> io::Result<bool> {
+        let Some(path) = &self.cache else {
+            return Ok(false);
+        };
+        let body = match tokio::fs::read(path).await {
+            Ok(body) => body,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let raw: Vec<Value> = serde_json::from_slice(&body)
+            .map_err(|error| io::Error::other(format!("the saved chainlist is broken: {error}")))?;
+        let chains = parse(raw);
+        if chains.is_empty() {
+            return Ok(false);
+        }
+        tracing::warn!(
+            "chainlist is not reachable, going on with the copy saved at {} ({} chains)",
+            path.display(),
+            chains.len()
+        );
+        *self.chains.write().expect("the lock is never poisoned") = Arc::new(chains);
+        Ok(true)
     }
 
     pub fn chain(&self, chain_id: u64) -> Option<ChainInfo> {
@@ -262,6 +338,7 @@ mod tests {
         let chainlist = Chainlist {
             http: Client::new(),
             source: Url::parse(DEFAULT_CHAINLIST_URL).unwrap(),
+            cache: None,
             chains: RwLock::new(Arc::new(chains)),
         };
 

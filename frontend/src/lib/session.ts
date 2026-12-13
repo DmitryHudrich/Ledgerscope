@@ -43,3 +43,11 @@ export function writeSession(document: CanvasDocument): void {
     return;
   }
 }
+
+export function clearSession(): void {
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    return;
+  }
+}

@@ -217,7 +217,7 @@ pub(crate) async fn accept_claim(
     let claim = accounts(&state)?
         .registry
         .claims
-        .accept(&current.actor, id, &request.note, request.accept_conflict)
+        .accept(&current.actor, id, &request.note)
         .await?;
     Ok(Json((&claim).into()))
 }

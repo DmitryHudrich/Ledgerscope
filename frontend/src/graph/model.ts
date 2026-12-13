@@ -7,14 +7,14 @@ import {
   type EdgeTransfer,
 } from '../api/edges';
 import type { AddressLabel, GraphEdge, GraphResponse, GraphTag, TaintAsset } from '../api/types';
-import { weiToEth } from '../lib/format';
+import { shortAddress, weiToEth } from '../lib/format';
 import { nativeSymbol } from '../lib/chain';
 
 export type NodeKind = 'contract' | 'eoa';
 
 export type LinkTone = 'eth' | 'token' | 'mixed' | 'swap' | 'call';
 
-export type TaintRole = 'seed' | 'holder' | 'sink' | 'transit' | 'touched';
+export type TaintRole = 'seed' | 'origin' | 'holder' | 'sink' | 'transit' | 'touched';
 
 export interface AssetFlow {
   key: string;
@@ -43,9 +43,10 @@ export interface GraphNode {
 
   turnover: number;
   taint: TaintRole | null;
-  taintStep: number;
+  taintStep: number | null;
   taintIn: Map<string, bigint>;
   taintHeld: Map<string, bigint>;
+  taintFunded: Map<string, bigint>;
 
   degree: number;
   firstBlock: number;
@@ -248,9 +249,10 @@ function blank(id: string, kind: NodeKind, root: boolean): GraphNode {
     assetsOut: new Map(),
     turnover: 0,
     taint: null,
-    taintStep: -1,
+    taintStep: null,
     taintIn: new Map(),
     taintHeld: new Map(),
+    taintFunded: new Map(),
     degree: 0,
     firstBlock: Number.POSITIVE_INFINITY,
     lastBlock: 0,
@@ -377,9 +379,10 @@ export function buildGraph(
     if (!node) {
       node = blank(id, kindOf(id), isRoot(id));
       node.taint = taint?.roles.get(id) ?? null;
-      node.taintStep = taint?.steps.get(id) ?? -1;
+      node.taintStep = taint?.steps.get(id) ?? null;
       node.taintIn = taint?.received.get(id) ?? new Map();
       node.taintHeld = taint?.held.get(id) ?? new Map();
+      node.taintFunded = taint?.funded.get(id) ?? new Map();
       const seed = previous?.get(id);
       if (seed) {
         node.x = seed.x;
@@ -688,6 +691,7 @@ interface TaintIndex {
   shares: Map<string, number>;
   received: Map<string, Map<string, bigint>>;
   held: Map<string, Map<string, bigint>>;
+  funded: Map<string, Map<string, bigint>>;
 }
 
 export function taintAssetKey(asset: TaintAsset): string {
@@ -722,19 +726,31 @@ function taintIndex(response: GraphResponse): TaintIndex | null {
   const shares = new Map<string, number>();
   const received = new Map<string, Map<string, bigint>>();
   const held = new Map<string, Map<string, bigint>>();
+  const funded = new Map<string, Map<string, bigint>>();
   const flows = [...info.flows].sort(
     (left, right) => left.block_number - right.block_number || left.slot - right.slot,
   );
 
-  for (const flow of flows) roles.set(flow.to.toLowerCase(), 'touched');
+  for (const flow of flows) {
+    roles.set((flow.direction === 'backward' ? flow.from : flow.to).toLowerCase(), 'touched');
+  }
   for (const holding of info.holdings) {
     const amount = parseAmount(holding.tainted);
     if (amount <= 0n) continue;
     roles.set(holding.address.toLowerCase(), 'holder');
     addTo(held, holding.address.toLowerCase(), taintAssetKey(holding.asset), amount);
   }
+  for (const origin of info.origins ?? []) {
+    const amount = parseAmount(origin.amount);
+    if (amount <= 0n) continue;
+    roles.set(origin.address.toLowerCase(), 'origin');
+    addTo(funded, origin.address.toLowerCase(), taintAssetKey(origin.asset), amount);
+  }
   for (const address of info.transit) roles.set(address.toLowerCase(), 'transit');
-  for (const address of info.sinks) roles.set(address.toLowerCase(), 'sink');
+  for (const address of info.sinks) {
+    const id = address.toLowerCase();
+    if (roles.get(id) !== 'origin') roles.set(id, 'sink');
+  }
   for (const address of info.seeds) {
     roles.set(address.toLowerCase(), 'seed');
     steps.set(address.toLowerCase(), 0);
@@ -745,16 +761,29 @@ function taintIndex(response: GraphResponse): TaintIndex | null {
     const to = flow.to.toLowerCase();
     const key = `${flow.tx_hash.toLowerCase()}|${from}>${to}`;
     shares.set(key, Math.max(shares.get(key) ?? 0, flow.share_bps / 10_000));
-    addTo(received, to, taintAssetKey(flow.asset), parseAmount(flow.tainted));
-
-    const before = steps.get(from);
-    if (before === undefined) continue;
-    const next = before + 1;
-    const known = steps.get(to);
-    if (known === undefined || known > next) steps.set(to, next);
+    if (flow.direction !== 'backward') addTo(received, to, taintAssetKey(flow.asset), parseAmount(flow.tainted));
   }
 
-  return { roles, steps, shares, received, held };
+  const forward = flows.filter((flow) => flow.direction !== 'backward');
+  const backward = flows.filter((flow) => flow.direction === 'backward').reverse();
+  for (let pass = 0; pass < 4; pass += 1) {
+    for (const flow of forward) {
+      const before = steps.get(flow.from.toLowerCase());
+      if (before === undefined || before < 0) continue;
+      const to = flow.to.toLowerCase();
+      const known = steps.get(to);
+      if (known === undefined || (known >= 0 && known > before + 1)) steps.set(to, before + 1);
+    }
+    for (const flow of backward) {
+      const before = steps.get(flow.to.toLowerCase());
+      if (before === undefined || before > 0) continue;
+      const from = flow.from.toLowerCase();
+      const known = steps.get(from);
+      if (known === undefined || (known <= 0 && known < before - 1)) steps.set(from, before - 1);
+    }
+  }
+
+  return { roles, steps, shares, received, held, funded };
 }
 
 /** Hides nodes only in the current canvas; API data and investigation roots stay untouched. */
@@ -803,7 +832,8 @@ export function netFlow(node: GraphNode): AssetFlow[] {
 }
 
 export function assetLabel(flow: AssetFlow): string {
-  return flow.native ? nativeSymbol() : flow.symbol;
+  if (flow.native) return nativeSymbol();
+  return flow.symbol.length > 16 ? shortAddress(flow.symbol, 6, 4) : flow.symbol;
 }
 
 function assignCurves(links: GraphLink[]): void {

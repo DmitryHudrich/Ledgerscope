@@ -160,6 +160,22 @@ export interface TaintFlow {
   tainted: string;
   share_bps: number;
   source: { kind: TagSourceKind; name: string; version: number } | null;
+  direction?: TraceDirectionFlow;
+}
+
+export type TraceDirectionFlow = 'forward' | 'backward';
+export type TraceDirection = TraceDirectionFlow | 'both';
+
+export interface TaintOrigin {
+  address: string;
+  asset: TaintAsset;
+  amount: string;
+  upstream: boolean;
+}
+
+export interface TaintReceived {
+  asset: TaintAsset;
+  amount: string;
 }
 
 export interface TaintHolding {
@@ -171,12 +187,33 @@ export interface TaintHolding {
 
 export interface TaintInfo {
   policy: string;
+  direction?: TraceDirection;
   min_share_bps: number;
   seeds: string[];
   sinks: string[];
   transit: string[];
   flows: TaintFlow[];
   holdings: TaintHolding[];
+  origins?: TaintOrigin[];
+  received?: TaintReceived[];
+  origins_considered?: number;
+}
+
+export interface TraceSettings {
+  direction: TraceDirection;
+  hops: number;
+  minSharePercent: number;
+  maxOrigins: number;
+  stops: string[];
+}
+
+export interface TraceQuery extends TraceSettings {
+  chain?: number;
+  seeds: string[];
+  from_block: number;
+  to_block: number;
+  ranges?: GraphQuery['ranges'];
+  confirm_rpc?: boolean;
 }
 
 export interface GraphRoot {
@@ -197,6 +234,36 @@ export interface ChainInfo {
   native_decimals: number;
   l2_of: number | null;
   rpc_nodes: number;
+  screener?: string | null;
+}
+
+export type ActivityDirection = 'in' | 'out' | 'self';
+
+export interface ActivityToken {
+  address: string | null;
+  symbol: string;
+  decimals: number;
+}
+
+export interface ActivityEvent {
+  tx_hash: string;
+  block: number;
+  exact: boolean;
+  timestamp: number;
+  direction: ActivityDirection;
+  counterparty: string | null;
+  amount: string;
+  token: ActivityToken | null;
+  action: string;
+}
+
+export interface ActivityResponse {
+  chain_id: number;
+  address: string;
+  source: string;
+  block_time_ms: number;
+  cutoff_ms: number | null;
+  events: ActivityEvent[];
 }
 
 export interface ChainsResponse {

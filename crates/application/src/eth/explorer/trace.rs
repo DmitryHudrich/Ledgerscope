@@ -13,20 +13,67 @@ use super::{
 };
 use crate::eth::{
     build::{BuildRun, BuildStage},
-    taint::{self, SYNTHETIC_SLOT, TaintPolicy, TaintScope, TaintTrace, TaintedMove, TxFlow},
+    taint::{
+        self, Backtrace, SYNTHETIC_SLOT, TaintPolicy, TaintScope, TaintTrace, TaintedMove, TxFlow,
+    },
 };
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TraceDirection {
+    #[default]
+    Forward,
+    Backward,
+    Both,
+}
+
+impl TraceDirection {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TraceDirection::Forward => "forward",
+            TraceDirection::Backward => "backward",
+            TraceDirection::Both => "both",
+        }
+    }
+
+    fn forward(self) -> bool {
+        matches!(self, TraceDirection::Forward | TraceDirection::Both)
+    }
+
+    fn backward(self) -> bool {
+        matches!(self, TraceDirection::Backward | TraceDirection::Both)
+    }
+}
+
+pub const DEFAULT_MAX_ORIGINS: usize = 48;
+pub const MAX_ORIGINS: usize = 256;
+
+#[derive(Clone, Debug)]
 pub struct TraceRequest {
     pub policy: TaintPolicy,
     pub stops: Vec<EthAddress>,
     pub wrapped_native: Option<EthAddress>,
+    pub direction: TraceDirection,
+    pub max_origins: usize,
+}
+
+impl Default for TraceRequest {
+    fn default() -> Self {
+        Self {
+            policy: TaintPolicy::default(),
+            stops: Vec::new(),
+            wrapped_native: None,
+            direction: TraceDirection::Forward,
+            max_origins: DEFAULT_MAX_ORIGINS,
+        }
+    }
 }
 
 #[derive(Debug)]
 pub struct TaintGraph {
     graph: AddressGraph,
-    trace: TaintTrace,
+    direction: TraceDirection,
+    forward: Option<TaintTrace>,
+    backward: Option<Backtrace>,
     seeds: Vec<EthAddress>,
     sinks: Vec<EthAddress>,
 }
@@ -36,8 +83,16 @@ impl TaintGraph {
         &self.graph
     }
 
-    pub fn trace(&self) -> &TaintTrace {
-        &self.trace
+    pub fn direction(&self) -> TraceDirection {
+        self.direction
+    }
+
+    pub fn forward(&self) -> Option<&TaintTrace> {
+        self.forward.as_ref()
+    }
+
+    pub fn backward(&self) -> Option<&Backtrace> {
+        self.backward.as_ref()
     }
 
     pub fn seeds(&self) -> &[EthAddress] {
@@ -53,6 +108,35 @@ struct Known {
     mined: MinedTx,
     interactions: Vec<Interaction>,
     flow: Option<TxFlow>,
+}
+
+#[derive(Default)]
+struct Gathered {
+    fetched: HashSet<EthAddress>,
+    known: HashMap<TxHash, Known>,
+    depth: HashMap<EthAddress, u32>,
+    sinks: HashSet<EthAddress>,
+    truncated: bool,
+}
+
+impl Gathered {
+    fn flows(&self) -> Vec<TxFlow> {
+        let mut flows: Vec<TxFlow> = self
+            .known
+            .values()
+            .filter_map(|known| known.flow.clone())
+            .collect();
+        taint::order(&mut flows);
+        flows
+    }
+}
+
+struct Walk<'a> {
+    request: &'a ExploreRequest,
+    taint: &'a TraceRequest,
+    run: &'a BuildRun<'a>,
+    seeds: &'a HashSet<EthAddress>,
+    hops: u32,
 }
 
 impl EthExplorer {
@@ -90,98 +174,45 @@ impl EthExplorer {
             .unwrap_or_default();
         let seeds: HashSet<EthAddress> =
             request.roots().iter().map(|root| *root.address()).collect();
-        let mut scope = TaintScope {
-            seeds: seeds.clone(),
-            tracked: seeds.clone(),
-            sinks: taint.stops.iter().copied().collect(),
+        let walk = Walk {
+            request,
+            taint,
+            run,
+            seeds: &seeds,
+            hops,
         };
-        let mut depth: HashMap<EthAddress, u32> =
-            seeds.iter().map(|address| (*address, 0)).collect();
-        let mut fetched: HashSet<EthAddress> = HashSet::new();
-        let mut known: HashMap<TxHash, Known> = HashMap::new();
-        let mut truncated = false;
-        let mut traced = TaintTrace::default();
+        let mut gathered = Gathered {
+            depth: seeds.iter().map(|address| (*address, 0)).collect(),
+            sinks: taint.stops.iter().copied().collect(),
+            ..Gathered::default()
+        };
         run.stage(BuildStage::Walk, 0);
 
-        for hop in 0..=hops {
-            let mut asking: Vec<EthAddress> = scope
-                .tracked
-                .iter()
-                .filter(|address| !fetched.contains(*address) && !scope.sinks.contains(*address))
-                .copied()
-                .collect();
-            asking.sort_by_key(EthAddress::hex);
-            fetched.extend(asking.iter().copied());
-            run.grow(asking.len() as u64);
+        let forward = if taint.direction.forward() {
+            Some(self.spread_forward(&walk, &mut gathered).await?)
+        } else {
+            None
+        };
+        let backward = if taint.direction.backward() {
+            Some(self.spread_backward(&walk, &mut gathered).await?)
+        } else {
+            None
+        };
 
-            for chunk in asking.chunks(ASKING_CHUNK) {
-                let room = self.limits.max_edges.saturating_sub(known.len());
-                let (touched, cut) = self
-                    .touching(chunk, request.spans(), self.limits.max_edges)
-                    .await
-                    .map_err(ExploreError::Io)?;
-                truncated |= cut;
-
-                let mut fresh: HashMap<TxHash, MinedTx> = HashMap::new();
-                for mined in touched {
-                    let hash = *mined.tx().tx_hash();
-                    if !known.contains_key(&hash) {
-                        fresh.insert(hash, mined);
-                    }
-                }
-
-                if fresh.len() > room {
-                    truncated = true;
-                    let mut kept: Vec<TxHash> = fresh.keys().copied().collect();
-                    kept.sort();
-                    for hash in kept.into_iter().skip(room) {
-                        fresh.remove(&hash);
-                    }
-                }
-                run.advance(chunk.len() as u64, fresh.len() as u64);
-                self.read_flows(fresh, taint, &mut known).await;
-            }
-
-            let mut flows: Vec<TxFlow> = known
-                .values()
-                .filter_map(|known| known.flow.clone())
-                .collect();
-            taint::order(&mut flows);
-            traced = taint::trace(&flows, &scope, taint.policy);
-
-            if hop == hops {
-                break;
-            }
-            let reached: Vec<EthAddress> = traced.reached(&scope).collect();
-            if reached.is_empty() {
-                break;
-            }
-
-            let labels = self
-                .label_provider
-                .fetch_labels_for(&reached)
-                .await
-                .map_err(ExploreError::Io)?;
-            for address in reached {
-                if labels
-                    .get(&address)
-                    .is_some_and(|labels| !labels.is_empty())
-                {
-                    scope.sinks.insert(address);
-                    continue;
-                }
-                if scope.tracked.len() >= self.limits.max_nodes {
-                    truncated = true;
-                    break;
-                }
-                scope.tracked.insert(address);
-                depth.entry(address).or_insert(hop + 1);
-            }
-        }
-
-        let (edges, nodes, cut) = self.draw(&traced, &known, &depth, hops);
+        let traces: Vec<&TaintTrace> = forward
+            .iter()
+            .chain(backward.iter().map(Backtrace::trace))
+            .collect();
+        let (edges, nodes, cut) = self.draw(&traces, &gathered.known, &gathered.depth, hops);
         let mut graph = self
-            .assemble(edges, nodes, &seeds, &fetched, truncated || cut, run)
+            .assemble(
+                edges,
+                nodes,
+                &seeds,
+                &gathered.fetched,
+                gathered.truncated || cut,
+                run,
+            )
             .await
             .map_err(ExploreError::Io)?;
         graph.filled = missing;
@@ -191,15 +222,181 @@ impl EthExplorer {
 
         let mut seeds: Vec<EthAddress> = seeds.into_iter().collect();
         seeds.sort_by_key(EthAddress::hex);
-        let mut sinks: Vec<EthAddress> = scope.sinks.into_iter().collect();
+        let mut sinks: Vec<EthAddress> = gathered.sinks.into_iter().collect();
         sinks.sort_by_key(EthAddress::hex);
 
         Ok(Exploration::Graph(Box::new(TaintGraph {
             graph,
-            trace: traced,
+            direction: taint.direction,
+            forward,
+            backward,
             seeds,
             sinks,
         })))
+    }
+
+    async fn spread_forward(
+        &self,
+        walk: &Walk<'_>,
+        gathered: &mut Gathered,
+    ) -> Result<TaintTrace, ExploreError> {
+        let mut scope = TaintScope {
+            seeds: walk.seeds.clone(),
+            tracked: walk.seeds.clone(),
+            sinks: gathered.sinks.clone(),
+            ..TaintScope::default()
+        };
+        let mut traced = TaintTrace::default();
+
+        for hop in 0..=walk.hops {
+            let asking: Vec<EthAddress> = scope
+                .tracked
+                .iter()
+                .filter(|address| !scope.sinks.contains(*address))
+                .copied()
+                .collect();
+            self.gather(walk, asking, gathered).await?;
+            traced = taint::trace(&gathered.flows(), &scope, walk.taint.policy);
+
+            if hop == walk.hops {
+                break;
+            }
+            let reached: Vec<EthAddress> = traced.reached(&scope).collect();
+            if reached.is_empty() {
+                break;
+            }
+            if self
+                .admit_reached(reached, hop, &mut scope.tracked, &mut scope.sinks, gathered)
+                .await?
+            {
+                break;
+            }
+        }
+
+        gathered.sinks.extend(scope.sinks);
+        Ok(traced)
+    }
+
+    async fn spread_backward(
+        &self,
+        walk: &Walk<'_>,
+        gathered: &mut Gathered,
+    ) -> Result<Backtrace, ExploreError> {
+        let targets = walk.seeds;
+        let mut tracked: HashSet<EthAddress> = HashSet::new();
+        let mut sinks = gathered.sinks.clone();
+
+        for hop in 0..=walk.hops {
+            let asking: Vec<EthAddress> = targets
+                .iter()
+                .chain(tracked.iter())
+                .filter(|address| !sinks.contains(*address))
+                .copied()
+                .collect();
+            self.gather(walk, asking, gathered).await?;
+
+            if hop == walk.hops {
+                break;
+            }
+            let reached: Vec<EthAddress> = taint::upstream(&gathered.flows(), targets, &tracked)
+                .into_iter()
+                .filter(|address| !sinks.contains(address) && *address != EthAddress::ZERO)
+                .collect();
+            if reached.is_empty() {
+                break;
+            }
+            if self
+                .admit_reached(reached, hop, &mut tracked, &mut sinks, gathered)
+                .await?
+            {
+                break;
+            }
+        }
+
+        let back = taint::trace_back(
+            &gathered.flows(),
+            targets,
+            &tracked,
+            &sinks,
+            walk.taint.policy,
+            walk.taint.max_origins,
+        );
+        gathered.sinks.extend(sinks);
+        Ok(back)
+    }
+
+    async fn admit_reached(
+        &self,
+        reached: Vec<EthAddress>,
+        hop: u32,
+        tracked: &mut HashSet<EthAddress>,
+        sinks: &mut HashSet<EthAddress>,
+        gathered: &mut Gathered,
+    ) -> Result<bool, ExploreError> {
+        let labels = self
+            .label_provider
+            .fetch_labels_for(&reached)
+            .await
+            .map_err(ExploreError::Io)?;
+        for address in reached {
+            if labels
+                .get(&address)
+                .is_some_and(|labels| !labels.is_empty())
+            {
+                sinks.insert(address);
+                continue;
+            }
+            if tracked.len() >= self.limits.max_nodes {
+                gathered.truncated = true;
+                return Ok(true);
+            }
+            tracked.insert(address);
+            gathered.depth.entry(address).or_insert(hop + 1);
+        }
+        Ok(false)
+    }
+
+    async fn gather(
+        &self,
+        walk: &Walk<'_>,
+        mut asking: Vec<EthAddress>,
+        gathered: &mut Gathered,
+    ) -> Result<(), ExploreError> {
+        asking.retain(|address| !gathered.fetched.contains(address));
+        asking.sort_by_key(EthAddress::hex);
+        asking.dedup();
+        gathered.fetched.extend(asking.iter().copied());
+        walk.run.grow(asking.len() as u64);
+
+        for chunk in asking.chunks(ASKING_CHUNK) {
+            let room = self.limits.max_edges.saturating_sub(gathered.known.len());
+            let (touched, cut) = self
+                .touching(chunk, walk.request.spans(), self.limits.max_edges)
+                .await
+                .map_err(ExploreError::Io)?;
+            gathered.truncated |= cut;
+
+            let mut fresh: HashMap<TxHash, MinedTx> = HashMap::new();
+            for mined in touched {
+                let hash = *mined.tx().tx_hash();
+                if !gathered.known.contains_key(&hash) {
+                    fresh.insert(hash, mined);
+                }
+            }
+
+            if fresh.len() > room {
+                gathered.truncated = true;
+                let mut kept: Vec<TxHash> = fresh.keys().copied().collect();
+                kept.sort();
+                for hash in kept.into_iter().skip(room) {
+                    fresh.remove(&hash);
+                }
+            }
+            walk.run.advance(chunk.len() as u64, fresh.len() as u64);
+            self.read_flows(fresh, walk.taint, &mut gathered.known)
+                .await;
+        }
+        Ok(())
     }
 
     async fn read_flows(
@@ -238,7 +435,7 @@ impl EthExplorer {
 
     fn draw(
         &self,
-        traced: &TaintTrace,
+        traces: &[&TaintTrace],
         known: &HashMap<TxHash, Known>,
         depth: &HashMap<EthAddress, u32>,
         hops: u32,
@@ -280,7 +477,7 @@ impl EthExplorer {
             }
         };
 
-        for moved in traced.moves() {
+        for moved in traces.iter().flat_map(|traced| traced.moves()) {
             if !moved.kind().shown() {
                 continue;
             }
@@ -296,7 +493,7 @@ impl EthExplorer {
             place(edge, [(from, from_depth), (to, depth_of(&to, &from))]);
         }
 
-        for swap in traced.swaps() {
+        for swap in traces.iter().flat_map(|traced| traced.swaps()) {
             let Some(known) = known.get(swap.meta.tx_hash()) else {
                 continue;
             };

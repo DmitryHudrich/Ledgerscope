@@ -7,9 +7,9 @@ use domain::{
     eth::{EthAddress, SourceKind},
     registry::{
         AddressRole, ApiKeyId, AttributionId, CategoryId, CategoryName, CategorySlug, ClaimId,
-        ClaimStatus, ClusterId, Confidence, EntityId, EntityKind, FactId, FieldId, FieldKey,
-        FieldKind, Heuristic, KeyScope, MemberId, Method, OperationId, OperationKind, RelationId,
-        RelationKind, Risk, Scope, entity_risk,
+        ClaimStatus, ClusterId, Confidence, DismissalId, EntityId, EntityKind, FactId, FieldId,
+        FieldKey, FieldKind, Heuristic, KeyScope, MemberId, Method, OperationId, OperationKind,
+        RelationId, RelationKind, Risk, Scope, entity_risk,
     },
 };
 
@@ -305,6 +305,18 @@ pub struct Fact {
 }
 
 #[derive(Clone, Debug)]
+pub struct Dismissal {
+    pub id: DismissalId,
+    pub user: UserId,
+    pub low: EntityId,
+    pub high: EntityId,
+    pub basis: String,
+    pub label: String,
+    pub value: String,
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug)]
 pub struct Relation {
     pub id: RelationId,
     pub scope: Scope,
@@ -354,8 +366,6 @@ pub struct NewAttribution {
     pub valid_from: Option<OffsetDateTime>,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub valid_to: Option<OffsetDateTime>,
-    #[serde(default)]
-    pub accept_conflict: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

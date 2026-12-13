@@ -56,6 +56,12 @@ graph:
   max_nodes: ${GRAPH_MAX_NODES:-5000}
   max_edges: ${GRAPH_MAX_EDGES:-20000}
 
+screener:
+  enabled: ${SCREENER_ENABLED:-true}
+  trongrid_api_key: ${TRONGRID_API_KEY:-}
+  etherscan_api_key: ${ETHERSCAN_API_KEY:-}
+  max_events: ${SCREENER_MAX_EVENTS:-2000}
+
 indexer:
   window_blocks: ${INDEXER_WINDOW_BLOCKS:-96}
   parallel_windows: ${INDEXER_PARALLEL_WINDOWS:-0}

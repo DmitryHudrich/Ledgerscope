@@ -1,6 +1,7 @@
 import { shortAddress } from '../lib/format';
 import { withAlpha, type VizPalette } from '../lib/theme';
 import type { GraphLink, GraphModel, GraphNode } from './model';
+import type { TimeScale } from './timeScale';
 
 export interface Transform {
   x: number;
@@ -38,6 +39,17 @@ export interface Scene {
   transparentBackground?: boolean;
   groups?: SceneGroup[];
   fade?: SceneFade | null;
+  showTransfers?: boolean;
+  entityLinks?: SceneEntityLink[];
+  timeAxis?: TimeScale | null;
+}
+
+export interface SceneEntityLink {
+  id: string;
+  source: GraphNode;
+  target: GraphNode;
+  lines: string[];
+  relation: boolean;
 }
 
 export interface SceneFade {
@@ -195,12 +207,17 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
   }
 
   const contextAlpha = 1 - DIM * scene.focusMix;
-  drawLinks(ctx, dimmed, scene, contextAlpha, false);
-  drawLinks(ctx, lit, scene, 1, true);
+  const transfers = scene.showTransfers !== false;
+  if (transfers) {
+    drawLinks(ctx, dimmed, scene, contextAlpha, false);
+    drawLinks(ctx, lit, scene, 1, true);
+  }
 
-  if (scene.showFlow && lit.length > 0 && lit.length <= 400) {
+  if (transfers && scene.showFlow && lit.length > 0 && lit.length <= 400) {
     for (const link of lit) drawFlow(ctx, link, scene);
   }
+
+  if (scene.entityLinks && scene.entityLinks.length > 0) drawEntityLinks(ctx, scene.entityLinks, scene);
 
   const highlightNodes = scene.highlightNodes;
   if (highlightNodes) {
@@ -211,6 +228,97 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
   }
 
   drawLabels(ctx, visible, scene);
+  ctx.restore();
+
+  if (scene.timeAxis) drawTimeAxis(ctx, scene.timeAxis, scene);
+}
+
+const ENTITY_LINK_LINES = 3;
+
+function drawEntityLinks(ctx: CanvasRenderingContext2D, links: SceneEntityLink[], scene: Scene): void {
+  const { transform: t, palette } = scene;
+  const color = palette.focus;
+  ctx.save();
+  ctx.lineWidth = 1.6 / t.k;
+  ctx.setLineDash([7 / t.k, 5 / t.k]);
+  ctx.strokeStyle = withAlpha(color, 0.85);
+  ctx.beginPath();
+  for (const link of links) {
+    if (link.source === link.target) continue;
+    ctx.moveTo(link.source.x, link.source.y);
+    ctx.lineTo(link.target.x, link.target.y);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const fontPx = 10;
+  if (t.k < 0.25) {
+    ctx.restore();
+    return;
+  }
+  ctx.font = `500 ${fontPx / t.k}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  const lineHeight = (fontPx + 3) / t.k;
+  for (const link of links) {
+    if (link.source === link.target) continue;
+    const shown = link.lines.slice(0, ENTITY_LINK_LINES);
+    if (link.lines.length > ENTITY_LINK_LINES) shown.push(`+${link.lines.length - ENTITY_LINK_LINES} more`);
+    const mx = (link.source.x + link.target.x) / 2;
+    const my = (link.source.y + link.target.y) / 2 - ((shown.length - 1) * lineHeight) / 2;
+    shown.forEach((line, index) => {
+      const y = my + index * lineHeight;
+      ctx.strokeStyle = withAlpha(palette.plane, 0.92);
+      ctx.lineWidth = 3.5 / t.k;
+      ctx.strokeText(line, mx, y);
+      ctx.fillStyle = withAlpha(color, 1);
+      ctx.fillText(line, mx, y);
+    });
+  }
+  ctx.restore();
+}
+
+function drawTimeAxis(ctx: CanvasRenderingContext2D, axis: TimeScale, scene: Scene): void {
+  const { transform: t, palette, width, height, dpr } = scene;
+  const band = 22;
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = withAlpha(palette.surface, 0.86);
+  ctx.fillRect(0, 0, width, band);
+  ctx.strokeStyle = withAlpha(palette.inkMuted, 0.35);
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, band + 0.5);
+  ctx.lineTo(width, band + 0.5);
+  ctx.stroke();
+
+  ctx.font = `500 10px ${FONT}`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  let lastRight = -Infinity;
+  for (const tick of axis.ticks) {
+    const sx = tick.x * t.k + t.x;
+    if (sx < -40 || sx > width + 40) continue;
+    ctx.strokeStyle = withAlpha(palette.grid, 0.9);
+    ctx.setLineDash([2, 4]);
+    ctx.beginPath();
+    ctx.moveTo(sx + 0.5, band);
+    ctx.lineTo(sx + 0.5, height);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const w = ctx.measureText(tick.label).width;
+    if (sx - w / 2 < lastRight + 8) continue;
+    ctx.fillStyle = palette.inkSecondary;
+    ctx.fillText(tick.label, sx, band / 2);
+    lastRight = sx + w / 2;
+  }
+  ctx.fillStyle = withAlpha(palette.inkMuted, 0.9);
+  for (const gap of axis.breaks) {
+    const sx = gap.x * t.k + t.x;
+    if (sx < 0 || sx > width) continue;
+    ctx.fillText(`⋯ ${gap.label}`, sx, band + 10);
+  }
   ctx.restore();
 }
 
@@ -467,10 +575,10 @@ function drawNode(
     ctx.stroke();
   }
 
-  if (node.taint === 'seed' || node.taint === 'holder' || node.taint === 'sink') {
+  if (node.taint === 'seed' || node.taint === 'holder' || node.taint === 'sink' || node.taint === 'origin') {
     ctx.strokeStyle = withAlpha(palette.taint, alpha * 0.9);
     ctx.lineWidth = (node.taint === 'seed' ? 2.5 : 2) / t.k;
-    ctx.setLineDash(node.taint === 'sink' ? [3 / t.k, 2.5 / t.k] : []);
+    ctx.setLineDash(node.taint === 'sink' ? [3 / t.k, 2.5 / t.k] : node.taint === 'origin' ? [6 / t.k, 2 / t.k] : []);
     ctx.beginPath();
     ctx.arc(node.x, node.y, node.r + (node.root ? 7.5 : 4) / t.k, 0, Math.PI * 2);
     ctx.stroke();

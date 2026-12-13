@@ -1,7 +1,9 @@
 pub mod account;
+pub mod graph_entities;
 pub mod info;
 pub mod monitor;
 pub mod registry;
+pub mod screener;
 pub mod taint;
 pub mod tls;
 
@@ -454,6 +456,7 @@ pub struct ChainResponse {
     native_decimals: u8,
     l2_of: Option<u64>,
     rpc_nodes: usize,
+    screener: Option<String>,
 }
 
 impl ChainResponse {
@@ -470,6 +473,7 @@ impl ChainResponse {
             native_decimals: meta.native_decimals,
             l2_of: meta.l2_of,
             rpc_nodes: chain.rpc_nodes(),
+            screener: chain.screener().map(|screener| screener.name().to_owned()),
         }
     }
 }

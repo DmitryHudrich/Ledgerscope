@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
-import { ApiError } from '../../api/client';
 import type { Me } from '../../api/account';
 import {
   KIND_TITLE,
@@ -34,17 +33,16 @@ interface Props {
   address: string;
   readOnly: boolean;
   onOpenEntity: (id: string) => void;
-  onOpenCluster: (id: string) => void;
   onChanged: (address: string, info: AddressInfo) => void;
 }
 
 const PATH_TITLE = {
   direct: 'on this address',
-  cluster: 'on its cluster',
-  propagation: 'spread from the cluster',
+  cluster: 'inherited',
+  propagation: 'inherited from a related address',
 };
 
-export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onOpenCluster, onChanged }: Props) {
+export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onChanged }: Props) {
   const [info, setInfo] = useState<AddressInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,7 +53,6 @@ export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onO
   const [role, setRole] = useState<AddressRole>('unknown');
   const [scope, setScope] = useState('user');
   const [provenance, setProvenance] = useState<ProvenanceRequest>(DEFAULT_PROVENANCE);
-  const [rival, setRival] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
 
   const reload = useCallback(async () => {
@@ -71,7 +68,6 @@ export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onO
   useEffect(() => {
     setError(null);
     setAdding(false);
-    setRival(null);
     setShowAll(false);
     reload().catch((cause) => setError(errorText(cause)));
   }, [reload]);
@@ -86,11 +82,7 @@ export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onO
       const next = await reload();
       if (next) onChanged(address, next);
     } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 409 && cause.message.includes('accept_conflict')) {
-        setRival(cause.message);
-      } else {
-        setError(errorText(cause));
-      }
+      setError(errorText(cause));
     } finally {
       setBusy(false);
     }
@@ -102,10 +94,9 @@ export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onO
     setNewName(null);
     setRole('unknown');
     setProvenance(DEFAULT_PROVENANCE);
-    setRival(null);
   };
 
-  const attribute = (acceptConflict: boolean) => void attempt(async () => {
+  const attribute = () => void attempt(async () => {
     let entityId = picked?.id;
     if (!entityId && newName) {
       const created = await registryApi.createEntity({ scope: scopeRequest(scope), kind: newKind, name: newName });
@@ -120,7 +111,6 @@ export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onO
       entity_id: entityId,
       role,
       ...provenance,
-      accept_conflict: acceptConflict,
     };
     await registryApi.attribute(request);
     resetForm();
@@ -128,19 +118,8 @@ export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onO
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    attribute(false);
+    attribute();
   };
-
-  const startCluster = () => void attempt(async () => {
-    const made = await registryApi.createCluster({
-      scope: scopeRequest(scope),
-      chain: chainId,
-      addresses: [address],
-      heuristic: 'manual',
-      reason: 'started from the graph',
-    });
-    onOpenCluster(made.cluster.id);
-  });
 
   const retire = (id: string) => void attempt(async () => {
     await registryApi.retireAttribution(id, 'retired from the graph');
@@ -179,25 +158,6 @@ export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onO
             </div>
           </div>
         )}
-        {info?.conflict && (
-          <p className="m-0 rounded-ui-sm border border-critical px-2 py-1 text-[11px] text-critical" role="status">
-            Attributions disagree, see all of them below.
-          </p>
-        )}
-        {info?.cluster ? (
-          <button
-            type="button"
-            className={cx('cursor-pointer text-left text-xs text-text-secondary hover:text-accent', focusRing)}
-            onClick={() => onOpenCluster(info.cluster!.id)}
-          >
-            Cluster of {info.cluster.size} {info.cluster.size === 1 ? 'address' : 'addresses'} →
-          </button>
-        ) : info && (
-          <Button variant="ghost" className="h-7 justify-start px-1.5 text-xs" disabled={busy} onClick={startCluster}>
-            Start a cluster from this address
-          </Button>
-        )}
-
         {(info?.attributions.length ?? 0) > 0 && (
           <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
             {shown.map((item) => (
@@ -261,12 +221,6 @@ export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onO
               <ScopePicker me={me} value={scope} onChange={setScope} />
             </div>
             <ProvenanceFields value={provenance} onChange={setProvenance} />
-            {rival && (
-              <div className="grid grid-cols-[minmax(0,1fr)] gap-1 rounded-ui-sm border border-critical p-1.5 text-[11px] text-critical">
-                <span>{rival}</span>
-                <Button className="h-7 text-xs" disabled={busy} onClick={() => attribute(true)}>Keep both and flag the conflict</Button>
-              </div>
-            )}
             <div className="flex gap-1.5">
               <Button type="submit" variant="primary" className="h-8 flex-1" disabled={busy || (!picked && !newName)}>Attribute</Button>
               <Button className="h-8" onClick={resetForm}>Cancel</Button>

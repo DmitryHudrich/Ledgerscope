@@ -34,8 +34,8 @@ pub struct Resolved {
     pub cluster: Option<Cluster>,
     pub attributions: Vec<Effective>,
     pub entity: Option<Entity>,
+    pub entities: Vec<Entity>,
     pub role: AddressRole,
-    pub conflict: bool,
 }
 
 impl Resolved {
@@ -145,13 +145,24 @@ pub fn resolve(items: &[(u64, EthAddress)], known: &Known, at: OffsetDateTime) -
                     .then(b.attribution.created_at.cmp(&a.attribution.created_at))
             });
 
-            let conflict = conflicting(&found, &known.entities);
             let found = collapse(found);
             let best_entity = found
                 .first()
                 .filter(|effective| effective.current)
                 .and_then(|effective| known.entities.get(&effective.attribution.entity))
                 .cloned();
+            let mut entities: Vec<Entity> = Vec::new();
+            for effective in found.iter().filter(|effective| effective.current) {
+                if entities
+                    .iter()
+                    .any(|known_entity| known_entity.id == effective.attribution.entity)
+                {
+                    continue;
+                }
+                if let Some(entity) = known.entities.get(&effective.attribution.entity) {
+                    entities.push(entity.clone());
+                }
+            }
             let role = found
                 .iter()
                 .find(|effective| effective.current && effective.path == Path::Direct)
@@ -163,8 +174,8 @@ pub fn resolve(items: &[(u64, EthAddress)], known: &Known, at: OffsetDateTime) -
                 cluster: clusters.first().map(|cluster| (*cluster).clone()),
                 attributions: found,
                 entity: best_entity,
+                entities,
                 role,
-                conflict,
             }
         })
         .collect()
@@ -188,28 +199,6 @@ fn collapse(found: Vec<Effective>) -> Vec<Effective> {
         }
     }
     kept
-}
-
-pub fn conflicting(found: &[Effective], entities: &HashMap<EntityId, Entity>) -> bool {
-    let current: Vec<EntityId> = found
-        .iter()
-        .filter(|effective| effective.current)
-        .map(|effective| effective.attribution.entity)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    let parent = |id: &EntityId| {
-        entities
-            .get(id)
-            .and_then(|entity| entity.parent.as_ref())
-            .map(|parent| parent.id)
-    };
-
-    current.iter().enumerate().any(|(i, a)| {
-        current[i + 1..]
-            .iter()
-            .any(|b| parent(a) != Some(*b) && parent(b) != Some(*a))
-    })
 }
 
 #[cfg(test)]
@@ -334,32 +323,24 @@ mod tests {
     }
 
     #[test]
-    fn two_entities_on_one_cluster_raise_a_conflict_unless_one_owns_the_other() {
+    fn one_address_can_belong_to_several_entities() {
         let binance = entity("Binance", None);
-        let binance_us = entity("Binance US", Some(&binance));
         let garantex = entity("Garantex", None);
         let group = cluster(Scope::Global);
-
-        let mut family = known(&[&binance, &binance_us]);
-        family.clusters.insert(group.id, group.clone());
-        family.members = vec![member(&group, address(1))];
-        family.attributions = vec![
+        let mut known = known(&[&binance, &garantex]);
+        known.clusters.insert(group.id, group.clone());
+        known.members = vec![member(&group, address(1))];
+        known.attributions = vec![
             attribution(Target::Cluster(group.id), &binance, 0.9),
-            attribution(Target::Address(address(1)), &binance_us, 0.8),
+            attribution(Target::Address(address(1)), &garantex, 0.6),
         ];
-        assert!(!resolve(&[(1, address(1))], &family, OffsetDateTime::now_utc())[0].conflict);
 
-        let mut feud = known(&[&binance, &garantex]);
-        feud.clusters.insert(group.id, group.clone());
-        feud.members = vec![member(&group, address(1))];
-        feud.attributions = vec![
-            attribution(Target::Cluster(group.id), &binance, 0.9),
-            attribution(Target::Cluster(group.id), &garantex, 0.6),
-        ];
-        let resolved = resolve(&[(1, address(1))], &feud, OffsetDateTime::now_utc());
-        assert!(resolved[0].conflict);
-        assert_eq!(resolved[0].attributions.len(), 2);
-        assert_eq!(resolved[0].entity.as_ref().unwrap().name, "Binance");
+        let resolved = &resolve(&[(1, address(1))], &known, OffsetDateTime::now_utc())[0];
+
+        assert_eq!(resolved.attributions.len(), 2);
+        let names: Vec<&str> = resolved.entities.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["Garantex", "Binance"]);
+        assert_eq!(resolved.entity.as_ref().unwrap().name, "Garantex");
     }
 
     #[test]
@@ -376,12 +357,11 @@ mod tests {
         let resolved = &resolve(&[(1, address(1))], &known, now)[0];
 
         assert_eq!(resolved.entity.as_ref().unwrap().name, "New owner");
-        assert!(!resolved.conflict);
         assert_eq!(resolved.attributions.len(), 2);
         assert!(!resolved.attributions[1].current);
 
         let past = &resolve(&[(1, address(1))], &known, now - Duration::days(2))[0];
-        assert!(past.conflict);
+        assert_eq!(past.entities.len(), 2);
     }
 
     #[test]

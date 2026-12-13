@@ -5,7 +5,9 @@ pub mod claims;
 pub mod clusters;
 pub mod entities;
 pub mod gate;
+pub mod graph;
 pub mod identity;
+pub mod interplay;
 pub mod model;
 pub mod origin;
 pub mod ports;
@@ -18,10 +20,14 @@ pub use claims::ClaimService;
 pub use clusters::{ClusterService, MAX_CLUSTER_ADDRESSES, NewCluster};
 pub use entities::{EntityPatch, EntityService, NewEntity};
 pub use gate::Gate;
+pub use graph::{
+    EntityLink, GraphEntity, GraphEntityService, GraphMember, InterplayReport, LinkBasis, Overlay,
+    Suggestion,
+};
 pub use identity::{FieldPatch, IdentityService, NewField};
 pub use model::*;
 pub use ports::{
-    ApiKeyStore, AttributionStore, CategoryStore, ClaimStore, ClusterStore, EntityFilter,
-    EntityStore, IdentityStore,
+    ApiKeyStore, AttributionStore, CategoryStore, ClaimStore, ClusterStore, DismissalStore,
+    EntityFilter, EntityStore, IdentityStore,
 };
 pub use resolve::{Effective, Path, Resolved};

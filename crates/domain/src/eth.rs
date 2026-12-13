@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod actor;
 pub mod address;
 pub mod block;
@@ -30,6 +31,10 @@ pub mod label {
     }
 }
 
+pub use activity::{
+    ActivityDirection, ActivityEvent, ActivityToken, BlockAnchor, PlacedActivity, estimate_block,
+    place_activity,
+};
 pub use actor::{Actor, ActorHint, ActorKind, ContractKind};
 pub use address::{EthAddress, EthAddressParseError};
 pub use block::BlockRef;

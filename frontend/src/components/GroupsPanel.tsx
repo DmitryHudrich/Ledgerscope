@@ -10,6 +10,8 @@ import { Badge, Button, PanelSection, PanelTitle, cx, focusRing } from './ui';
 
 interface Props {
   groups: GraphGroup[];
+  canMakeEntity?: boolean;
+  onMakeEntity?: (group: GraphGroup) => void;
   edges: GraphEdge[];
   selection: string[];
   hiddenNodes: Set<string>;
@@ -26,6 +28,8 @@ const HIDDEN_PREVIEW = 8;
 
 export function GroupsPanel({
   groups,
+  canMakeEntity,
+  onMakeEntity,
   edges,
   selection,
   hiddenNodes,
@@ -201,6 +205,17 @@ export function GroupsPanel({
                     − selected
                   </Button>
                   <Button variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => setRenaming(group.id)}>Rename</Button>
+                  {canMakeEntity && onMakeEntity && (
+                    <Button
+                      variant="ghost"
+                      className="h-7 px-2 text-[11px]"
+                      disabled={group.nodes.length === 0}
+                      title="Create an entity from this group; every address is attributed to it"
+                      onClick={() => onMakeEntity(group)}
+                    >
+                      Make entity
+                    </Button>
+                  )}
                   <Button
                     variant="ghost"
                     className="ml-auto h-7 px-2 text-[11px] text-critical"

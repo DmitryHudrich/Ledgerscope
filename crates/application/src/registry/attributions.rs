@@ -16,7 +16,7 @@ use crate::{
     registry::{
         gate::{Gate, Viewer},
         model::{
-            Actor, Attribution, Entity, NewAttribution, Operation, ScopeInput, Target, TargetInput,
+            Actor, Attribution, NewAttribution, Operation, ScopeInput, Target, TargetInput,
             Visibility,
         },
         origin::{Origin, check_period},
@@ -31,7 +31,6 @@ pub const REGISTRY_SOURCE: &str = "registry";
 #[derive(Clone, Debug)]
 pub struct Created {
     pub attribution: Attribution,
-    pub conflict: bool,
     pub operation: Operation,
 }
 
@@ -149,7 +148,7 @@ impl AttributionService {
         }
 
         let now = OffsetDateTime::now_utc();
-        let (chain_id, target, clusters, existing) = match &new.target {
+        let (chain_id, target, clusters) = match &new.target {
             TargetInput::Address { chain_id, address } => {
                 let address = EthAddress::parse_any(address).map_err(|error| {
                     AccountError::invalid(format!("{address} is not an address: {error}"))
@@ -162,14 +161,7 @@ impl AttributionService {
                     .into_iter()
                     .map(|member| member.cluster)
                     .collect();
-                let existing = self
-                    .resolve_visible(&visible, &item, now)
-                    .await?
-                    .into_iter()
-                    .flat_map(|resolved| resolved.attributions)
-                    .map(|effective| effective.attribution)
-                    .collect();
-                (*chain_id, Target::Address(address), clusters, existing)
+                (*chain_id, Target::Address(address), clusters)
             }
             TargetInput::Cluster { cluster_id } => {
                 let cluster = self
@@ -190,35 +182,13 @@ impl AttributionService {
                         "a role belongs to an address, not to a cluster",
                     ));
                 }
-                let mut existing = self
-                    .attributions
-                    .attributions_on(&visible, &[], &[cluster.id])
-                    .await?;
-                existing.extend(
-                    self.attributions
-                        .attributions_within(&visible, &[cluster.id])
-                        .await?
-                        .into_iter()
-                        .map(|(_, attribution)| attribution),
-                );
                 (
                     cluster.chain_id,
                     Target::Cluster(cluster.id),
                     vec![cluster.id],
-                    existing,
                 )
             }
         };
-
-        let rivals = self
-            .rivals(&entity, &existing, new.valid_from, new.valid_to)
-            .await?;
-        if !rivals.is_empty() && !new.accept_conflict {
-            return Err(AccountError::Conflict(format!(
-                "already attributed to {}, resend with accept_conflict to keep both",
-                rivals.join(", ")
-            )));
-        }
 
         let id = AttributionId::new();
         let operation = origin.operation(
@@ -227,7 +197,7 @@ impl AttributionService {
             OperationKind::AttributionCreate,
             &format!("attributed to {}", entity.name),
             clusters,
-            json!({ "attribution": id, "entity": entity.id, "conflict": !rivals.is_empty() }),
+            json!({ "attribution": id, "entity": entity.id }),
         )?;
         let attribution = Attribution {
             id,
@@ -250,7 +220,6 @@ impl AttributionService {
 
         Ok(Created {
             attribution,
-            conflict: !rivals.is_empty(),
             operation,
         })
     }
@@ -344,38 +313,6 @@ impl AttributionService {
             entities,
         };
         Ok(resolve(items, &known, at))
-    }
-
-    async fn rivals(
-        &self,
-        entity: &Entity,
-        existing: &[Attribution],
-        from: Option<OffsetDateTime>,
-        to: Option<OffsetDateTime>,
-    ) -> Result<Vec<String>, AccountError> {
-        let other: Vec<EntityId> = existing
-            .iter()
-            .filter(|attribution| attribution.entity != entity.id && attribution.overlaps(from, to))
-            .map(|attribution| attribution.entity)
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        if other.is_empty() {
-            return Ok(Vec::new());
-        }
-        let parent = entity.parent.as_ref().map(|parent| parent.id);
-        let mut names: Vec<String> = self
-            .entities
-            .entities_by_id(&other)
-            .await?
-            .into_iter()
-            .filter(|rival| {
-                Some(rival.id) != parent && rival.parent.as_ref().map(|p| p.id) != Some(entity.id)
-            })
-            .map(|rival| format!("{} ({})", rival.name, rival.id))
-            .collect();
-        names.sort();
-        Ok(names)
     }
 
     async fn visible(

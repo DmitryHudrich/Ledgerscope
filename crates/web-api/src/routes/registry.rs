@@ -378,8 +378,7 @@ pub(crate) async fn revert(
     tag = "registry",
     request_body = CreateAttributionRequest,
     responses(
-        (status = CREATED, description = "The attribution, conflict is true when it was kept beside a rival", body = CreatedAttributionResponse),
-        (status = CONFLICT, description = "The target already belongs to another entity, resend with accept_conflict", body = ErrorResponse),
+        (status = CREATED, description = "The attribution", body = CreatedAttributionResponse),
     ),
 )]
 pub(crate) async fn create_attribution(
@@ -403,7 +402,6 @@ pub(crate) async fn create_attribution(
         provenance: request.provenance.into(),
         valid_from: parse_time(request.valid_from.as_deref(), "valid_from")?,
         valid_to: parse_time(request.valid_to.as_deref(), "valid_to")?,
-        accept_conflict: request.accept_conflict,
     };
     let created = accounts(&state)?
         .registry
@@ -414,7 +412,6 @@ pub(crate) async fn create_attribution(
         StatusCode::CREATED,
         Json(CreatedAttributionResponse {
             attribution: (&created.attribution).into(),
-            conflict: created.conflict,
             operation_id: created.operation.id.to_string(),
         }),
     ))

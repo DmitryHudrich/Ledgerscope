@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 
-import { ApiError, RpcConfirmationRequired, fetchChains, fetchCoverage, fetchGraph, fetchHead, fetchHistogram } from './api/client';
+import { ApiError, RpcConfirmationRequired, fetchChains, fetchCoverage, fetchGraph, fetchHead, fetchHistogram, fetchTaint } from './api/client';
 import { canvasApi, isUserLabelSource, labelApi, type CanvasInfo, type CanvasVersion, type Me, type OwnerRequest, type UserLabel } from './api/account';
 import type {
   ChainInfo,
@@ -10,13 +10,21 @@ import type {
   GraphScope,
   HistogramResponse,
   RpcConfirmation,
+  TraceSettings,
 } from './api/types';
+import { TraceDialog } from './components/TraceDialog';
+import { ScreenerImport } from './components/ScreenerImport';
+import { EntitiesPanel, InterplayPanel } from './components/EntityPanels';
+import { mergeGraphs, withoutTaint } from './lib/mergeGraph';
+import { readTrace, writeTrace } from './lib/traceSettings';
+import { useGraphEntities } from './lib/useGraphEntities';
+import { collapseByEntity, entityIdOf, entityNodeId, isEntityNode } from './graph/entityView';
 import { DetailsDrawer } from './components/DetailsDrawer';
 import { EdgeInspector } from './components/ContextInspector';
 import { MultiInspector } from './components/multi/MultiInspector';
 import {
-  IconArrow, IconBuilding, IconDownload, IconEllipse, IconEye, IconFilter, IconFit, IconFlow, IconFolder, IconFreeze,
-  IconGroups, IconInbox, IconJson, IconLabels, IconLegend, IconLine, IconOverview, IconPencil, IconPointer, IconPulse,
+  IconArrow, IconBuilding, IconDownload, IconEllipse, IconEye, IconFilter, IconFit, IconFlow, IconFolder, IconFreeze, IconNewCanvas,
+  IconGroups, IconImport, IconInbox, IconJson, IconLabels, IconLegend, IconLine, IconOverview, IconPencil, IconPointer, IconPulse,
   IconRectangle, IconRows, IconSave, IconSearch, IconServer, IconSettings, IconShare, IconSnapshot, IconTag, IconTarget,
   IconText, IconTimeline, IconUnpin, IconUsers, IconZoomIn, IconZoomOut,
 } from './components/Icons';
@@ -55,17 +63,16 @@ import { SnapshotDialog } from './components/account/SnapshotDialog';
 import { ShareDialog } from './components/account/ShareDialog';
 import { TeamsDialog } from './components/account/TeamsDialog';
 import { NodeRegistry } from './components/registry/NodeRegistry';
-import { EntitiesDialog } from './components/registry/EntitiesDialog';
-import { ClusterDialog } from './components/registry/ClusterDialog';
-import { ClaimsDialog } from './components/registry/ClaimsDialog';
+import { EntityRegistryPanel } from './components/registry/EntityRegistryPanel';
+import { ClaimsPanel } from './components/registry/ClaimsPanel';
 import { RegistrySettingsDialog } from './components/registry/RegistrySettingsDialog';
-import type { AddressInfo } from './api/registry';
+import { registryApi, type AddressInfo } from './api/registry';
 import { errorText } from './components/Modal';
 import { MonitorPanel } from './components/monitor/MonitorPanel';
 import { BuildProgress } from './components/monitor/BuildProgress';
 import { ScanProgress } from './components/monitor/ScanProgress';
 import { Button, Kbd, Panel } from './components/ui';
-import { GraphCanvas, type GraphHandle } from './graph/GraphCanvas';
+import { GraphCanvas, type CanvasEntityLink, type GraphHandle } from './graph/GraphCanvas';
 import { DEFAULT_ANNOTATION_STYLE, type Annotation, type AnnotationStyle, type AnnotationTool } from './graph/annotations';
 import type { LabelMode } from './graph/draw';
 import { getNodeDisplayName, truncateCanvasLabel } from './graph/labels';
@@ -79,7 +86,7 @@ import {
   type GraphModel,
   type NodePosition,
 } from './graph/model';
-import { clampRange, indexedWithin, sameRange, type BlockLimits, type BlockSpan } from './lib/blockRange';
+import { clampRange, indexedWithin, mergeSpans, sameRange, type BlockLimits, type BlockSpan } from './lib/blockRange';
 import { chainFamily, parseAddressInput, readStoredChain, setActiveChain, setAddressForm, storeChain } from './lib/chain';
 import {
   documentBytes,
@@ -90,11 +97,13 @@ import {
   type CanvasDocument,
   type CanvasState,
 } from './lib/canvasDocument';
-import { readLastCanvas, readSession, writeLastCanvas, writeSession } from './lib/session';
+import { clearSession, readLastCanvas, readSession, writeLastCanvas, writeSession } from './lib/session';
 import { applySelection, component, grow, invert, neighborsOnly, shrink, type SelectMode } from './lib/selection';
 import { useAccount } from './lib/useAccount';
 import { useTlsLinks } from './lib/useTlsLinks';
-import { addToGroup, hiddenSets, withoutTxs, type GraphGroup } from './lib/groups';
+import { addToGroup, hiddenSets, nextGroupColor, withoutTxs, type GraphGroup } from './lib/groups';
+import { registryChanged } from './lib/registryEvents';
+import { runBulk } from './lib/bulk';
 import { downloadJson, graphExport } from './lib/exportGraph';
 import { focusSets, readFocus, writeFocus, type FocusSettings } from './lib/focus';
 import { GroupPicker } from './components/GroupPicker';
@@ -123,22 +132,26 @@ const WORKSPACE_ICONS: Record<WorkspacePanel, React.ReactNode> = {
   stats: <IconOverview />,
   tls: <IconTarget />,
   draw: <IconSettings />,
+  entities: <IconBuilding />,
+  interplay: <IconUsers />,
+  registry: <IconBuilding />,
+  claims: <IconInbox />,
 };
 
 const DOCK_DEFAULTS: DockLayout = {
   groups: [
-    { id: 'workspace', tabs: [...WORKSPACE_PANELS], active: 'addresses', mode: 'floating', edge: 'left', width: 300, height: 240, share: 1, rect: { x: 8, y: 6, w: 300, h: 640 }, z: 1 },
-    { id: 'inspector', tabs: ['inspector'], active: 'inspector', mode: 'docked', edge: 'right', width: 264, height: 280, share: 1, rect: { x: 100_000, y: 8, w: 300, h: 600 }, z: 2 },
-    { id: 'monitor', tabs: ['monitor'], active: 'monitor', mode: 'docked', edge: 'bottom', width: 420, height: 220, share: 1, rect: { x: 100_000, y: 8, w: 520, h: 640 }, z: 3 },
-    { id: 'transactions', tabs: ['transactions'], active: 'transactions', mode: 'docked', edge: 'bottom', width: 420, height: 220, share: 1, rect: { x: 100_000, y: 100_000, w: 820, h: 320 }, z: 4 },
+    { id: 'workspace', tabs: [...WORKSPACE_PANELS], active: 'addresses', mode: 'floating', edge: 'left', col: 0, width: 300, height: 240, share: 1, rect: { x: 8, y: 6, w: 300, h: 640 }, z: 1 },
+    { id: 'inspector', tabs: ['inspector'], active: 'inspector', mode: 'docked', edge: 'right', col: 0, width: 264, height: 280, share: 1, rect: { x: 100_000, y: 8, w: 300, h: 600 }, z: 2 },
+    { id: 'monitor', tabs: ['monitor'], active: 'monitor', mode: 'docked', edge: 'bottom', col: 0, width: 420, height: 220, share: 1, rect: { x: 100_000, y: 8, w: 520, h: 640 }, z: 3 },
+    { id: 'transactions', tabs: ['transactions'], active: 'transactions', mode: 'docked', edge: 'bottom', col: 0, width: 420, height: 220, share: 1, rect: { x: 100_000, y: 100_000, w: 820, h: 320 }, z: 4 },
   ],
   pinned: ['transactions'],
   collapsed: [],
 };
 
-const dockStore = createDockStore(DOCK_DEFAULTS, 'ledgerscope:dock:v1');
+const dockStore = createDockStore(DOCK_DEFAULTS, 'ledgerscope:dock:v2');
 const selectPinned = (layout: DockLayout) => layout.pinned;
-type Dialog = 'auth' | 'profile' | 'teams' | 'canvases' | 'labels' | 'rpc' | 'tls' | 'info' | 'save' | 'snapshot' | 'share' | 'entities' | 'claims' | 'registry' | 'cluster';
+type Dialog = 'auth' | 'profile' | 'teams' | 'canvases' | 'labels' | 'rpc' | 'tls' | 'info' | 'save' | 'snapshot' | 'share' | 'registry';
 
 const SNAPSHOT_BUDGET = 7 * 1024 * 1024;
 const AUTOSAVE_MS = 60_000;
@@ -160,6 +173,14 @@ const HEALTH_TITLE: Record<Health, string> = {
   offline: 'The monitor is not connected to the server',
 };
 const LABEL_CHUNK = 200;
+
+type DisplayMode = 'addresses' | 'entities' | 'timeline';
+
+const DISPLAY_TITLE: Record<DisplayMode, string> = {
+  addresses: 'Addresses',
+  entities: 'Entities',
+  timeline: 'Timeline',
+};
 
 function urlParam(name: string): string | null {
   return new URLSearchParams(window.location.search).get(name);
@@ -245,6 +266,11 @@ export default function App() {
   const [chainsLoaded, setChainsLoaded] = useState(false);
 
   const [response, setResponse] = useState<GraphResponse | null>(null);
+  const [taintLayer, setTaintLayer] = useState<GraphResponse | null>(null);
+  const [traceSeeds, setTraceSeeds] = useState<string[] | null>(null);
+  const [screenerOpen, setScreenerOpen] = useState(false);
+  const [traceSettings, setTraceSettings] = useState<TraceSettings>(readTrace);
+  const [tracing, setTracing] = useState(false);
   const [coverage, setCoverage] = useState<CoverageResponse | null>(null);
   const [histogram, setHistogram] = useState<HistogramResponse | null>(null);
   const [coverageLoaded, setCoverageLoaded] = useState(false);
@@ -276,6 +302,12 @@ export default function App() {
   const [annotationStyle, setAnnotationStyle] = useState<AnnotationStyle>(DEFAULT_ANNOTATION_STYLE);
   const [labelMode, setLabelMode] = useState<LabelMode>('auto');
   const [showFlow, setShowFlow] = useState(true);
+  const [showTransfers, setShowTransfers] = useState(true);
+  const [showEntityLinks, setShowEntityLinks] = useState(true);
+  const [showEntityOutlines, setShowEntityOutlines] = useState(false);
+  const [outlinedEntityIds, setOutlinedEntityIds] = useState<Set<string>>(() => new Set());
+  const [hiddenEntityIds, setHiddenEntityIds] = useState<Set<string>>(() => new Set());
+  const [displayMode, setDisplayMode] = useState<DisplayMode>('addresses');
   const [frozen, setFrozen] = useState(false);
   const [openPanels, setOpenPanels] = useState<WorkspacePanel[]>([]);
   const openPanelsRef = useRef(openPanels);
@@ -325,7 +357,6 @@ export default function App() {
   const monitor = useMonitor(chainsLoaded && chains.length > 0);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [entityTarget, setEntityTarget] = useState<string | null>(null);
-  const [clusterTarget, setClusterTarget] = useState<string | null>(null);
   const [canvas, setCanvas] = useState<CanvasInfo | null>(null);
   const [shareTarget, setShareTarget] = useState<CanvasInfo | null>(null);
   const [savedPrint, setSavedPrint] = useState<string | null>(null);
@@ -424,7 +455,8 @@ export default function App() {
   const deferredFilters = useDeferredValue(filterState);
   const filters = useMemo<GraphFilters>(() => ({ ...deferredFilters, focus: '' }), [deferredFilters]);
   const hidden = useMemo(() => hiddenSets(removedNodeIds, hiddenTxs, groups), [groups, hiddenTxs, removedNodeIds]);
-  const visibleResponse = useMemo(() => (response ? withoutTxs(response, hidden.txs) : null), [hidden.txs, response]);
+  const shownResponse = useMemo(() => mergeGraphs(response, taintLayer), [response, taintLayer]);
+  const visibleResponse = useMemo(() => (shownResponse ? withoutTxs(shownResponse, hidden.txs) : null), [hidden.txs, shownResponse]);
   const rawModel = useMemo(() => {
     if (!visibleResponse) return EMPTY_MODEL;
     const previous = restored.current ?? (modelRef.current.nodes.length > 0 ? positionsOf(modelRef.current) : undefined);
@@ -434,7 +466,118 @@ export default function App() {
   useEffect(() => {
     if (rawModel.nodes.length > 0) restored.current = null;
   }, [rawModel]);
-  const model = useMemo(() => withoutNodes(rawModel, hidden.nodes), [rawModel, hidden.nodes]);
+  const addressModel = useMemo(() => withoutNodes(rawModel, hidden.nodes), [rawModel, hidden.nodes]);
+  const entityAddresses = useMemo(() => addressModel.nodes.map((node) => node.id), [addressModel]);
+  const graphEntities = useGraphEntities(chainId, entityAddresses, !!account.me && !publicView);
+  const entityMembers = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const graph of graphEntities.data?.entities ?? []) {
+      const ids = graph.members
+        .map((member) => parseAddressInput(member.address) ?? member.address.toLowerCase())
+        .filter((id) => addressModel.byId.has(id));
+      if (ids.length > 0) map.set(graph.entity.id, [...new Set(ids)]);
+    }
+    return map;
+  }, [addressModel, graphEntities.data]);
+  const entityHiddenNodes = useMemo(() => {
+    const ids = new Set<string>();
+    for (const entityId of hiddenEntityIds) for (const id of entityMembers.get(entityId) ?? []) ids.add(id);
+    return ids;
+  }, [entityMembers, hiddenEntityIds]);
+  const shownAddressModel = useMemo(
+    () => (entityHiddenNodes.size > 0 ? withoutNodes(addressModel, entityHiddenNodes) : addressModel),
+    [addressModel, entityHiddenNodes],
+  );
+  const model = useMemo(
+    () => (displayMode === 'entities' ? collapseByEntity(shownAddressModel, graphEntities.owner) : shownAddressModel),
+    [shownAddressModel, displayMode, graphEntities.owner],
+  );
+  const entityGroups = useMemo<GraphGroup[]>(() => {
+    if ((!showEntityOutlines && outlinedEntityIds.size === 0) || displayMode === 'entities' || publicView) return [];
+    const out: GraphGroup[] = [];
+    for (const graph of graphEntities.data?.entities ?? []) {
+      if (!showEntityOutlines && !outlinedEntityIds.has(graph.entity.id)) continue;
+      const nodes = (entityMembers.get(graph.entity.id) ?? []).filter((id) => !entityHiddenNodes.has(id));
+      if (nodes.length === 0) continue;
+      out.push({
+        id: entityNodeId(graph.entity.id),
+        name: graph.entity.name,
+        color: nextGroupColor(out),
+        nodes,
+        txs: [],
+        hidden: false,
+      });
+    }
+    return out;
+  }, [displayMode, entityHiddenNodes, entityMembers, graphEntities.data, outlinedEntityIds, publicView, showEntityOutlines]);
+  const canvasGroups = useMemo(() => (entityGroups.length > 0 ? [...groups, ...entityGroups] : groups), [entityGroups, groups]);
+  const toggleEntityOutline = useCallback((id: string) => {
+    setOutlinedEntityIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+  const toggleEntityHidden = useCallback((id: string) => {
+    setHiddenEntityIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+  const entityFromGroup = useCallback(async (group: GraphGroup) => {
+    if (chainId === null || !account.me) return;
+    const addresses = group.nodes.filter((id) => !isEntityNode(id));
+    if (addresses.length === 0) return;
+    try {
+      const created = await registryApi.createEntity({ scope: { kind: 'user' }, kind: 'unknown_actor', name: group.name });
+      const outcome = await runBulk(addresses, (address) => registryApi.attribute({
+        scope: { kind: 'user' },
+        target: { type: 'address', chain: chainId, address },
+        entity_id: created.id,
+        role: 'unknown',
+        method: 'manual',
+        confidence: 0.6,
+        evidence: `Canvas group "${group.name}"`,
+      }));
+      registryChanged();
+      setNotice(outcome.failed.length > 0
+        ? `Entity ${created.name} created, ${outcome.failed.length} of ${addresses.length} addresses failed`
+        : `Entity ${created.name} created from ${addresses.length} addresses`);
+    } catch (cause) {
+      setNotice(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [account.me, chainId]);
+  const canvasEntityLinks = useMemo<CanvasEntityLink[]>(() => {
+    if (!showEntityLinks || publicView || !graphEntities.data) return [];
+    const anchor = (entityId: string): string | null => {
+      if (displayMode === 'entities') {
+        const id = entityNodeId(entityId);
+        return model.byId.has(id) ? id : null;
+      }
+      const members = entityMembers.get(entityId);
+      if (!members || members.length === 0) return null;
+      return members.reduce((best, id) => ((model.byId.get(id)?.degree ?? 0) > (model.byId.get(best)?.degree ?? 0) ? id : best));
+    };
+    const bundles = new Map<string, CanvasEntityLink>();
+    for (const link of graphEntities.data.links) {
+      const from = anchor(link.from);
+      const to = anchor(link.to);
+      if (!from || !to || from === to) continue;
+      const key = from < to ? `${from}|${to}` : `${to}|${from}`;
+      const line = link.kind === 'field' ? `${link.label}: ${link.value ?? ''}` : link.label;
+      const known = bundles.get(key);
+      if (known) {
+        if (!known.lines.includes(line)) known.lines.push(line);
+        known.relation = known.relation && link.kind === 'relation';
+      } else {
+        bundles.set(key, { id: key, from, to, lines: [line], relation: link.kind === 'relation' });
+      }
+    }
+    return [...bundles.values()];
+  }, [displayMode, entityMembers, graphEntities.data, model, publicView, showEntityLinks]);
   const nodeLabels = useMemo(() => new Map(
     model.nodes.map((node) => [node.id, truncateCanvasLabel(getNodeDisplayName(node))] as const),
   ), [model]);
@@ -501,8 +644,10 @@ export default function App() {
   }, []);
 
   const run = useCallback(
-    async (confirmRpc = false, requestedRoots = roots): Promise<GraphResponse | null> => {
-      if (scope !== 'blocks' && requestedRoots.length === 0) return null;
+    async (confirmRpc = false, requestedRoots = roots, requestedScope: GraphScope = scope, requestedRanges = ranges): Promise<GraphResponse | null> => {
+      const sweep = requestedScope === 'blocks';
+      if (!sweep && requestedRoots.length === 0) return null;
+      if (requestedScope !== scope) setScope(requestedScope);
       const id = (requestId.current += 1);
       inFlight.current?.abort();
       const controller = new AbortController();
@@ -514,13 +659,14 @@ export default function App() {
       setLoading(true);
       loadStartedAt.current = Date.now();
 
+      const asked = requestedRanges === ranges ? selection : requestedRanges[requestedRanges.length - 1] ?? selection;
       const query = {
         chain: chainId ?? undefined,
-        scope,
+        scope: sweep ? 'blocks' as const : 'roots' as const,
         roots: requestedRoots,
-        from_block: Math.min(selection.from, selection.to),
-        to_block: Math.max(selection.from, selection.to),
-        ranges: ranges.map((range) => ({
+        from_block: Math.min(asked.from, asked.to),
+        to_block: Math.max(asked.from, asked.to),
+        ranges: requestedRanges.map((range) => ({
           from_block: Math.min(range.from, range.to),
           to_block: Math.max(range.from, range.to),
           source: range.source ?? 'auto',
@@ -643,10 +789,87 @@ export default function App() {
         .map((address) => ({ address, depth: 1 }));
       const nextRoots = additions.length > 0 ? [...roots, ...additions] : roots;
       if (nextRoots !== roots) setRoots(nextRoots);
-      void run(false, nextRoots);
+      const growing = !!response;
+      void run(false, nextRoots, 'roots').then((payload) => {
+        if (payload && growing) setIncrementalLayoutVersion((version) => version + 1);
+      });
     },
-    [roots, run],
+    [response, roots, run],
   );
+
+  const screenerChain = chain?.screener ? chain : null;
+  const importFromScreener = useCallback(
+    (address: string, spans: BlockSpan[], keepRanges: boolean) => {
+      const known = roots.some((root) => root.address === address);
+      if (!known && roots.length >= limits.maxRoots) {
+        setNotice(`At most ${limits.maxRoots} investigation roots are allowed.`);
+        return;
+      }
+      const nextRanges = mergeSpans([...(keepRanges ? ranges : []), ...spans]);
+      const nextRoots = known ? roots : [...roots, { address, depth: 1 }];
+      setRanges(nextRanges);
+      setActiveRange(Math.max(nextRanges.length - 1, 0));
+      setRoots(nextRoots);
+      setScreenerOpen(false);
+      const growing = !!response;
+      void run(false, nextRoots, 'roots', nextRanges).then((payload) => {
+        if (!payload) return;
+        if (growing) setIncrementalLayoutVersion((version) => version + 1);
+        setSelectedId(address);
+        setNotice(`Added over ${spans.length} activity window${spans.length === 1 ? '' : 's'} from the screener.`);
+      });
+    },
+    [limits.maxRoots, ranges, response, roots, run],
+  );
+
+  const sweepBlocks = useCallback(() => {
+    void run(false, roots, 'blocks');
+  }, [roots, run]);
+
+  const runTrace = useCallback(async (seeds: string[], settings: TraceSettings) => {
+    if (seeds.length === 0 || tracing) return;
+    setTraceSettings(settings);
+    writeTrace(settings);
+    setTracing(true);
+    try {
+      const layer = await fetchTaint({
+        ...settings,
+        hops: Math.min(settings.hops, limits.maxDepth),
+        chain: chainId ?? undefined,
+        seeds,
+        from_block: Math.min(selection.from, selection.to),
+        to_block: Math.max(selection.from, selection.to),
+        ranges: ranges.map((range) => ({
+          from_block: Math.min(range.from, range.to),
+          to_block: Math.max(range.from, range.to),
+          source: range.source ?? 'auto',
+          exact: range.exact ?? false,
+        })),
+      });
+      setTraceSeeds(null);
+      setResponse((current) => (current ? withoutTaint(current) : current));
+      setTaintLayer(layer);
+      setIncrementalLayoutVersion((version) => version + 1);
+      const flows = layer.taint?.flows.length ?? 0;
+      const origins = layer.taint?.origins?.length ?? 0;
+      setNotice(flows === 0 && origins === 0
+        ? 'The trace found no tainted movement in this block range.'
+        : `Trace layer: ${flows} tainted transfers${origins > 0 ? `, ${origins} sources` : ''}.`);
+    } catch (cause) {
+      setTraceSeeds(null);
+      setNotice(cause instanceof RpcConfirmationRequired
+        ? 'The trace needs blocks that are not indexed yet. Fetch the block range first, then trace again.'
+        : `Trace failed: ${cause instanceof Error ? cause.message : String(cause)}`);
+    } finally {
+      setTracing(false);
+    }
+  }, [chainId, limits.maxDepth, ranges, selection, tracing]);
+
+  const clearTaint = useCallback(() => {
+    setTaintLayer(null);
+    setResponse((current) => (current ? withoutTaint(current) : current));
+  }, []);
+  const hasTaint = !!taintLayer || !!response?.taint;
 
   const removeRoot = useCallback((address: string) => {
     setRoots((current) => current.filter((root) => root.address !== address));
@@ -691,7 +914,7 @@ export default function App() {
 
   const scanFromSelected = useCallback(async () => {
     if (loading || buildingFrom.current) return;
-    const fresh = [...selectedIds].filter((id) => !roots.some((root) => root.address === id));
+    const fresh = [...selectedIds].filter((id) => !isEntityNode(id) && !roots.some((root) => root.address === id));
     if (fresh.length === 0) {
       setNotice('Every selected address is already an investigation root.');
       return;
@@ -729,6 +952,53 @@ export default function App() {
       return next;
     });
   }, [dismissPanels]);
+
+  const addressIds = useMemo(() => new Set(addressModel.nodes.map((node) => node.id)), [addressModel]);
+  const seedsOf = useCallback((ids: string[]) => {
+    const seeds = new Set<string>();
+    for (const id of ids) {
+      const entity = entityIdOf(id);
+      if (entity) for (const member of entityMembers.get(entity) ?? []) seeds.add(member);
+      else seeds.add(id);
+    }
+    return [...seeds];
+  }, [entityMembers]);
+  const highlightAddresses = useCallback((ids: string[]) => {
+    const targets = new Set<string>();
+    for (const id of ids) {
+      const owner = displayMode === 'entities' ? graphEntities.owner.get(id) : undefined;
+      const target = owner ? entityNodeId(owner.id) : id;
+      if (model.byId.has(target)) targets.add(target);
+    }
+    if (targets.size === 0) {
+      setNotice('None of these addresses is on the canvas.');
+      return;
+    }
+    selectMany(targets);
+    if (targets.size === 1) graph.current?.centerOn([...targets][0]);
+  }, [displayMode, graphEntities.owner, model, selectMany]);
+
+  const highlightTargets = useCallback((ids: string[]) => {
+    const targets = new Set<string>();
+    for (const id of ids) {
+      const owner = displayMode === 'entities' ? graphEntities.owner.get(id) : undefined;
+      const target = owner ? entityNodeId(owner.id) : id;
+      if (model.byId.has(target)) targets.add(target);
+    }
+    return targets;
+  }, [displayMode, graphEntities.owner, model]);
+  const isHighlighted = useCallback((ids: string[]) => {
+    const targets = highlightTargets(ids);
+    return targets.size > 0 && [...targets].every((id) => selectedIds.has(id));
+  }, [highlightTargets, selectedIds]);
+  const unhighlightAddresses = useCallback((ids: string[]) => {
+    const targets = highlightTargets(ids);
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      for (const id of targets) next.delete(id);
+      return next;
+    });
+  }, [highlightTargets]);
 
   const select = useCallback((id: string | null, mode: SelectMode = 'replace') => {
     if (id === null) {
@@ -891,8 +1161,8 @@ export default function App() {
     dimmed,
     annotations,
     positions: positionsOf(modelRef.current),
-    graph: response,
-  }), [annotations, chainId, defaultChain, dimmed, filterState, groups, hiddenTxs, labelMode, ranges, removedNodeIds, response, roots, scope, selection, showFlow]);
+    graph: shownResponse,
+  }), [annotations, chainId, defaultChain, dimmed, filterState, groups, hiddenTxs, labelMode, ranges, removedNodeIds, shownResponse, roots, scope, selection, showFlow]);
 
   const currentPrint = useMemo(() => fingerprint(canvasState()), [canvasState]);
   const saveState: SaveState = saving ? 'saving' : saveError ? 'error' : canvas && savedPrint === currentPrint ? 'clean' : 'dirty';
@@ -927,7 +1197,9 @@ export default function App() {
     setSelectedId(null);
     setSelectedIds(new Set());
     setSelectedLinkId(null);
-    setScope(document.scope);
+    setScope(document.scope === 'blocks' ? 'blocks' : 'roots');
+    setTaintLayer(null);
+    setTraceSeeds(null);
     setRoots(document.roots);
     setRanges(document.ranges);
     setActiveRange(Math.max(document.ranges.findIndex((range) => range.from === document.selection.from && range.to === document.selection.to), 0));
@@ -1093,6 +1365,43 @@ export default function App() {
     if (account.me) writeLastCanvas(account.me.user.id, null);
   }, [account.me]);
 
+  const newEmptyCanvas = useCallback(() => {
+    requestId.current += 1;
+    inFlight.current?.abort();
+    detachCanvas();
+    clearSession();
+    setLoading(false);
+    setPending(null);
+    setError(null);
+    setResponse(null);
+    setTaintLayer(null);
+    setTraceSeeds(null);
+    setRoots([]);
+    setScope('roots');
+    setRanges([INITIAL_SELECTION]);
+    setActiveRange(0);
+    setFilterState(DEFAULT_FILTERS);
+    setSearch('');
+    setSelectedId(null);
+    setSelectedIds(new Set());
+    setSelectedLinkId(null);
+    setRemovedNodeIds(new Set());
+    setHiddenTxs(new Set());
+    setGroups([]);
+    setDimmed(new Set());
+    annotationUndo.current = [];
+    annotationRedo.current = [];
+    annotationsRef.current = [];
+    setAnnotations([]);
+    modelRef.current = EMPTY_MODEL;
+    restored.current = null;
+    runAfterLoad.current = false;
+    setFrozen(false);
+    setSavedPrint(null);
+    autosavedPrint.current = null;
+    setDialog(null);
+  }, [detachCanvas]);
+
   const restoreLocalSession = useCallback(() => {
     const raw = readSession();
     if (!raw) return;
@@ -1180,9 +1489,17 @@ export default function App() {
       void account.logout().finally(signedOut);
       return;
     }
-    if (action === 'entities') setEntityTarget(null);
+    if (action === 'entities') {
+      setEntityTarget(null);
+      openPanel('registry');
+      return;
+    }
+    if (action === 'claims') {
+      openPanel('claims');
+      return;
+    }
     setDialog(action);
-  }, [account, signedOut]);
+  }, [account, openPanel, signedOut]);
 
   const exportJson = useCallback(() => {
     const data = graphExport({
@@ -1209,6 +1526,16 @@ export default function App() {
       { id: 'zoom-in', group: 'View', title: 'Zoom in', run: () => graph.current?.zoomBy(1.35) },
       { id: 'zoom-out', group: 'View', title: 'Zoom out', run: () => graph.current?.zoomBy(1 / 1.35) },
       { id: 'flow', group: 'View', title: showFlow ? 'Hide flow animation' : 'Show flow animation', run: () => setShowFlow((value) => !value) },
+      { id: 'transfers', group: 'View', title: showTransfers ? 'Hide money flows' : 'Show money flows', run: () => setShowTransfers((value) => !value) },
+      { id: 'entity-outlines', group: 'View', title: showEntityOutlines ? 'Hide entity outlines' : 'Outline entities on the canvas', run: () => setShowEntityOutlines((value) => !value) },
+      { id: 'entity-links', group: 'View', title: showEntityLinks ? 'Hide entity data links' : 'Show entity data links', run: () => setShowEntityLinks((value) => !value) },
+      { id: 'mode-addresses', group: 'View', title: 'Display: addresses', run: () => setDisplayMode('addresses') },
+      { id: 'mode-entities', group: 'View', title: 'Display: one node per entity', run: () => setDisplayMode('entities') },
+      { id: 'mode-timeline', group: 'View', title: 'Display: timeline', run: () => setDisplayMode('timeline') },
+      { id: 'sweep', group: 'Graph', title: 'Sweep all transactions in the block range', run: sweepBlocks },
+      ...(screenerChain ? [{ id: 'screener', group: 'Graph', title: `Import wallet activity from ${screenerChain.screener}`, run: () => setScreenerOpen(true) }] : []),
+      ...(hasTaint ? [{ id: 'taint-clear', group: 'Graph', title: 'Clear taint layer', run: clearTaint }] : []),
+      { id: 'new-canvas', group: 'Canvas', title: 'New empty canvas', run: newEmptyCanvas },
       { id: 'unpin', group: 'Canvas', title: 'Unpin all nodes', run: () => graph.current?.unpinAll() },
       { id: 'export-png', group: 'Canvas', title: 'Export PNG', run: () => graph.current?.exportPng('ledgerscope.png') },
       { id: 'export-json', group: 'Canvas', title: 'Export JSON', run: exportJson },
@@ -1236,6 +1563,8 @@ export default function App() {
         { id: 'teams', group: 'Account', title: 'Teams', run: () => accountAction('teams') },
         { id: 'labels', group: 'Account', title: 'Labels', run: () => accountAction('labels') },
         { id: 'entities', group: 'Registry', title: 'Entities', run: () => accountAction('entities') },
+        { id: 'entities-panel', group: 'Registry', title: 'Entities on the canvas', run: () => openPanel('entities') },
+        { id: 'interplay-panel', group: 'Registry', title: 'Entity interplay analysis', run: () => openPanel('interplay') },
         { id: 'claims', group: 'Registry', title: 'Claims', run: () => accountAction('claims') },
         { id: 'registry', group: 'Registry', title: 'Registry settings', run: () => accountAction('registry') },
         { id: 'profile', group: 'Account', title: 'Profile', run: () => accountAction('profile') },
@@ -1253,17 +1582,12 @@ export default function App() {
       const hotkey = paletteHotkeys[command.id];
       return hotkey && !command.keys ? { ...command, keys: hotkeyLabel(hotkey) } : command;
     });
-  }, [account.me, account.config?.enabled, accountAction, exportJson, frozen, monitorOpen, openPanel, setTheme, showFlow, theme]);
+  }, [account.me, account.config?.enabled, accountAction, clearTaint, exportJson, frozen, hasTaint, monitorOpen, newEmptyCanvas, openPanel, screenerChain, setTheme, showEntityLinks, showEntityOutlines, showFlow, showTransfers, sweepBlocks, theme]);
 
   const openEntity = useCallback((id: string) => {
     setEntityTarget(id);
-    setDialog('entities');
-  }, []);
-
-  const openCluster = useCallback((id: string) => {
-    setClusterTarget(id);
-    setDialog('cluster');
-  }, []);
+    openPanel('registry');
+  }, [openPanel]);
 
   const focusRegistryAddress = useCallback((chain: number, raw: string) => {
     const id = parseAddressInput(raw);
@@ -1421,14 +1745,26 @@ export default function App() {
       id: 'investigate',
       label: 'Investigate',
       icon: <IconSearch />,
-      active: openPanels.includes('addresses') || openPanels.includes('advanced') || openPanels.includes('timeline') || openPanels.includes('filters') || openPanels.includes('groups'),
+      active: openPanels.includes('addresses') || openPanels.includes('advanced') || openPanels.includes('timeline') || openPanels.includes('filters') || openPanels.includes('groups') || openPanels.includes('entities') || openPanels.includes('registry') || openPanels.includes('claims') || openPanels.includes('interplay'),
       badge: filterActivity.activeFilterCount + groups.length + (removedNodeIds.size > 0 || hiddenTxs.size > 0 ? 1 : 0),
       items: [
         panelItem('addresses', 'Addresses', <IconSearch />),
+        ...(screenerChain
+          ? [{ id: 'screener', label: 'Import from screener…', icon: <IconImport />, active: screenerOpen, onClick: () => setScreenerOpen(true) } as RailEntry]
+          : []),
         panelItem('advanced', 'Block range', <IconFit />),
         panelItem('timeline', 'Show blocks', <IconTimeline />),
         panelItem('filters', 'Filters', <IconFilter />, { badge: filterActivity.activeFilterCount }),
         panelItem('groups', 'Groups & hidden', <IconGroups />, { badge: groups.length + (removedNodeIds.size > 0 || hiddenTxs.size > 0 ? 1 : 0) }),
+        ...(accountOn && account.me && !publicView
+          ? [
+              'separator',
+              panelItem('entities', 'Entities on canvas', <IconBuilding />, { badge: graphEntities.data?.suggestions.length ?? 0 }),
+              panelItem('registry', 'Entity registry', <IconBuilding />, { keys: hotkeyLabel('entities') }),
+              panelItem('claims', 'Review queue', <IconInbox />, { keys: hotkeyLabel('claims') }),
+              panelItem('interplay', 'Interplay', <IconUsers />),
+            ] as RailEntry[]
+          : []),
         'separator',
         { id: 'find', label: 'Find wallet', icon: <IconSearch />, keys: hotkeyLabel('find'), disabled: !hasGraph, onClick: () => setCanvasSearchOpen(true) },
         {
@@ -1461,6 +1797,22 @@ export default function App() {
         'separator',
         { id: 'flow', label: showFlow ? 'Hide flow animation' : 'Show flow animation', icon: <IconFlow />, keys: hotkeyLabel('flow'), active: showFlow, disabled: !hasGraph, onClick: () => setShowFlow(!showFlow) },
         { id: 'labels', label: labelTitle[labelMode], icon: <IconLabels />, keys: hotkeyLabel('labels'), active: labelMode === 'all', disabled: !hasGraph, onClick: () => setLabelMode(labelCycle[labelMode]) },
+        { id: 'transfers', label: showTransfers ? 'Hide money flows' : 'Show money flows', icon: <IconLine />, active: showTransfers, disabled: !hasGraph, onClick: () => setShowTransfers(!showTransfers) },
+        ...(accountOn && account.me && !publicView
+          ? [{ id: 'entity-outlines', label: showEntityOutlines ? 'Hide entity outlines' : 'Outline entities', icon: <IconGroups />, active: showEntityOutlines, disabled: !hasGraph || displayMode === 'entities', onClick: () => setShowEntityOutlines(!showEntityOutlines) } as RailEntry,
+            { id: 'entity-links', label: showEntityLinks ? 'Hide entity data links' : 'Show entity data links', icon: <IconUsers />, active: showEntityLinks, disabled: !hasGraph, onClick: () => setShowEntityLinks(!showEntityLinks) } as RailEntry]
+          : []),
+        'separator',
+        ...(['addresses', 'entities', 'timeline'] as DisplayMode[])
+          .filter((mode) => mode !== 'entities' || (accountOn && !!account.me && !publicView))
+          .map((mode): RailEntry => ({
+            id: `mode-${mode}`,
+            label: `Display: ${DISPLAY_TITLE[mode].toLowerCase()}`,
+            icon: mode === 'timeline' ? <IconTimeline /> : mode === 'entities' ? <IconBuilding /> : <IconPointer />,
+            active: displayMode === mode,
+            disabled: !hasGraph,
+            onClick: () => setDisplayMode(mode),
+          })),
         ...(chainFamily() === 'tron'
           ? [{ id: 'address-form', label: addressForm === 'hex' ? 'Addresses: hex, switch to base58' : 'Addresses: base58, switch to hex', icon: <span className="font-mono-ui text-[11px] font-semibold">{addressForm === 'hex' ? '0x' : 'T'}</span>, active: addressForm === 'hex', onClick: () => setAddressForm(addressForm === 'hex' ? 'auto' : 'hex') } as RailEntry]
           : []),
@@ -1511,8 +1863,10 @@ export default function App() {
               ? `${canvas.title} · v${canvas.version}${canvasStatus ? ` · ${canvasStatus}` : ''}${canvas.access === 'view' ? ' · view only' : ''}`
               : 'Unsaved canvas',
           items: publicView
-            ? []
+            ? [{ id: 'new', label: 'New empty canvas', icon: <IconNewCanvas />, onClick: newEmptyCanvas } as RailEntry]
             : [
+                { id: 'new', label: 'New empty canvas', icon: <IconNewCanvas />, onClick: newEmptyCanvas },
+                'separator',
                 { id: 'save', label: canvas ? 'Save' : 'Save…', icon: <IconSave />, keys: 'Ctrl+S', disabled: !editable || saveState === 'saving' || (canvas !== null && saveState === 'clean'), onClick: () => void save() },
                 { id: 'snapshot', label: 'Snapshot…', icon: <IconSnapshot />, keys: hotkeyLabel('snapshot'), disabled: !editable || !canvas || saveState === 'saving', onClick: () => setDialog('snapshot') },
                 { id: 'share', label: 'Share…', icon: <IconShare />, disabled: canvas?.access !== 'manage', onClick: () => { setShareTarget(canvas); setDialog('share'); } },
@@ -1546,8 +1900,6 @@ export default function App() {
           label: 'Registry & team',
           icon: <IconBuilding />,
           items: [
-            { id: 'entities', label: 'Entities', icon: <IconBuilding />, keys: hotkeyLabel('entities'), onClick: () => accountAction('entities') },
-            { id: 'claims', label: 'Review queue', icon: <IconInbox />, keys: hotkeyLabel('claims'), onClick: () => accountAction('claims') },
             { id: 'registry-settings', label: 'Registry settings', icon: <IconSettings />, keys: hotkeyLabel('registry'), onClick: () => accountAction('registry') },
             'separator',
             { id: 'my-labels', label: 'My labels', icon: <IconTag />, keys: hotkeyLabel('labels-mine'), onClick: () => accountAction('labels') },
@@ -1616,6 +1968,47 @@ export default function App() {
           onClearDimmed={() => setDimmed(new Set())}
         />
       )}
+      entitiesPanel={panel === 'entities' && (
+        <EntitiesPanel
+          state={graphEntities}
+          edges={visibleResponse?.edges ?? []}
+          outlines={showEntityOutlines}
+          onToggleOutlines={() => setShowEntityOutlines((value) => !value)}
+          outlinedEntities={outlinedEntityIds}
+          onToggleEntityOutline={toggleEntityOutline}
+          hiddenEntities={hiddenEntityIds}
+          onToggleHidden={toggleEntityHidden}
+          onCanvas={addressIds}
+          signedIn={!!account.me && !publicView}
+          onHighlight={highlightAddresses}
+          onUnhighlight={unhighlightAddresses}
+          isHighlighted={isHighlighted}
+          onOpen={openEntity}
+          onCenter={(id) => {
+            const target = displayMode === 'entities' ? graphEntities.owner.get(id) : null;
+            graph.current?.centerOn(target ? entityNodeId(target.id) : id);
+          }}
+        />
+      )}
+      interplayPanel={panel === 'interplay' && (
+        <InterplayPanel
+          chainId={chainId}
+          edges={visibleResponse?.edges ?? []}
+          signedIn={!!account.me && !publicView}
+          entityMembers={entityMembers}
+          onHighlight={highlightAddresses}
+        />
+      )}
+      registryPanel={panel === 'registry' && account.me && (
+        <EntityRegistryPanel
+          key={entityTarget ?? 'list'}
+          me={account.me}
+          chains={chains}
+          initialEntity={entityTarget}
+          onFocusAddress={focusRegistryAddress}
+        />
+      )}
+      claimsPanel={panel === 'claims' && account.me && <ClaimsPanel me={account.me} onOpenEntity={openEntity} />}
       drawPanel={panel === 'draw' && <AnnotatePanel tool={annotationTool} style={annotationStyle} onStyleChange={setAnnotationStyle} />}
       advancedPanel={panel === 'advanced' && (
         <BlockRangePanel
@@ -1643,8 +2036,6 @@ export default function App() {
           chain={chain}
           roots={roots}
           maxRoots={limits.maxRoots}
-          scope={scope}
-          onScopeChange={setScope}
           onSubmit={submitFromTopBar}
           loading={loading || buildingFromId !== null}
         />
@@ -1653,6 +2044,8 @@ export default function App() {
       groupsPanel={panel === 'groups' && (
         <GroupsPanel
           groups={groups}
+          canMakeEntity={!!account.me && !publicView && chainId !== null}
+          onMakeEntity={(group) => void entityFromGroup(group)}
           edges={response?.edges ?? []}
           selection={[...selectedIds]}
           hiddenNodes={removedNodeIds}
@@ -1693,11 +2086,10 @@ export default function App() {
           readOnly={publicView}
           groups={groups}
           scanning={loading || buildingFromId !== null}
-          scannable={[...selectedIds].filter((id) => !roots.some((root) => root.address === id)).length}
+          scannable={[...selectedIds].filter((id) => !isEntityNode(id) && !roots.some((root) => root.address === id)).length}
           fadedCount={[...selectedIds].filter((id) => dimmed.has(id)).length}
           onSignIn={() => setDialog('auth')}
           onOpenEntity={openEntity}
-          onOpenCluster={openCluster}
           onRegistryChanged={(address, info) => setResponse((current) => (
             current ? withRegistryLabel(current, address, info) : current
           ))}
@@ -1714,9 +2106,43 @@ export default function App() {
           onFade={() => dimNodes([...selectedIds], true)}
           onRestore={() => dimNodes([...selectedIds], false)}
           onScan={() => void scanFromSelected()}
+          onTrace={publicView ? undefined : () => setTraceSeeds(seedsOf([...selectedIds]))}
           onRemove={removeSelected}
           onClear={clearSelection}
         />
+      );
+    }
+    const selectedEntity = selectedNode ? entityIdOf(selectedNode.id) : null;
+    if (selectedNode && selectedEntity) {
+      const graphEntity = graphEntities.byId.get(selectedEntity);
+      const members = entityMembers.get(selectedEntity) ?? [];
+      return (
+        <div className="grid gap-2 p-3 text-xs" aria-label="Entity details">
+          <div>
+            <span className="text-[10px] uppercase tracking-[0.07em] text-text-muted">Entity · {graphEntity?.entity.kind.replace('_', ' ') ?? 'registry'}</span>
+            <div className="mt-1 text-sm font-semibold">{graphEntity?.entity.name ?? selectedNode.systemLabels[0]?.value}</div>
+            <div className="mt-0.5 text-text-muted">{members.length} addresses on the canvas · {selectedNode.inCount + selectedNode.outCount} transfers</div>
+          </div>
+          {graphEntity && graphEntity.facts.length > 0 && (
+            <ul className="m-0 grid list-none gap-0.5 p-0 text-[11px]">
+              {graphEntity.facts.map((fact) => (
+                <li key={fact.id}><span className="text-text-muted">{fact.field}:</span> {fact.redacted ? 'hidden' : fact.value}</li>
+              ))}
+            </ul>
+          )}
+          <Button
+            variant="primary"
+            onClick={() => {
+              setDisplayMode('addresses');
+              window.requestAnimationFrame(() => selectMany(new Set(members)));
+            }}
+          >
+            Show its addresses
+          </Button>
+          {!publicView && <Button disabled={tracing} onClick={() => setTraceSeeds(members)}>Trace funds…</Button>}
+          <Button onClick={() => openEntity(selectedEntity)}>Open in registry</Button>
+          <Button variant="ghost" onClick={() => showTransactions(selectedNode.id, null)}>Transactions</Button>
+        </div>
       );
     }
     if (selectedNode) {
@@ -1742,6 +2168,8 @@ export default function App() {
           }
           onCenter={(id) => graph.current?.centerOn(id)}
           onShowTransactions={() => showTransactions(selectedNode.id, null)}
+          onTrace={publicView ? undefined : () => setTraceSeeds([selectedNode.id])}
+          tracing={tracing}
           actionsSlot={(
             <div className="mt-2 grid gap-1.5 border-t border-hairline pt-2">
               <GroupPicker groups={groups} onPick={(target) => groupItems(target, [selectedNode.id], [])} />
@@ -1767,8 +2195,7 @@ export default function App() {
                 address={selectedNode.id}
                 readOnly={publicView}
                 onOpenEntity={openEntity}
-                onOpenCluster={openCluster}
-                onChanged={(address, info) => setResponse((current) => (
+                      onChanged={(address, info) => setResponse((current) => (
                   current ? withRegistryLabel(current, address, info) : current
                 ))}
               />
@@ -1934,13 +2361,41 @@ export default function App() {
           frozen={frozen}
           incrementalLayoutVersion={incrementalLayoutVersion}
           restoredLayoutVersion={restoredLayoutVersion}
-          groups={groups}
+          groups={canvasGroups}
           fade={fade}
+          showTransfers={showTransfers}
+          entityLinks={canvasEntityLinks}
+          layout={displayMode === 'timeline' ? 'timeline' : 'graph'}
           onSelect={select}
           onSelectLink={selectLink}
           onSelectMany={selectMany}
           handle={graph}
         />
+
+        {(hasTaint || displayMode !== 'addresses' || !showTransfers) && (
+          <Panel
+            className="absolute bottom-[calc(var(--sheet-h)+8px)] left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 p-1 text-xs text-text-secondary"
+            role="status"
+          >
+            {displayMode !== 'addresses' && (
+              <Button variant="ghost" className="h-7 px-2" title="Back to addresses" onClick={() => setDisplayMode('addresses')}>
+                {DISPLAY_TITLE[displayMode]} view ×
+              </Button>
+            )}
+            {!showTransfers && (
+              <Button variant="ghost" className="h-7 px-2" onClick={() => setShowTransfers(true)}>Transfers hidden ×</Button>
+            )}
+            {hasTaint && (
+              <>
+                <span className="px-2">
+                  Taint layer{shownResponse?.taint?.direction ? ` · ${shownResponse.taint.direction}` : ''}
+                  {shownResponse?.taint ? ` · ${shownResponse.taint.flows.length} transfers` : ''}
+                </span>
+                <Button variant="ghost" className="h-7 px-2" onClick={clearTaint}>Clear</Button>
+              </>
+            )}
+          </Panel>
+        )}
 
         <div
           className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_90%_at_50%_40%,transparent_55%,color-mix(in_srgb,var(--plane)_70%,transparent)_100%)]"
@@ -2131,30 +2586,28 @@ export default function App() {
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog === 'entities' && account.me && (
-        <EntitiesDialog
-          key={entityTarget ?? 'list'}
-          me={account.me}
-          chains={chains}
-          initialEntity={entityTarget}
-          onFocusAddress={focusRegistryAddress}
-          onOpenCluster={openCluster}
-          onClose={() => setDialog(null)}
+      {screenerOpen && screenerChain && (
+        <ScreenerImport
+          chain={screenerChain}
+          initialAddress={selectedId && !isEntityNode(selectedId) ? selectedId : null}
+          head={blockLimits.head}
+          maxBlocks={limits.maxBlocks}
+          currentRanges={ranges}
+          hasRoots={roots.length > 0}
+          busy={loading}
+          onImport={importFromScreener}
+          onClose={() => setScreenerOpen(false)}
         />
       )}
-      {dialog === 'cluster' && account.me && clusterTarget && (
-        <ClusterDialog
-          key={clusterTarget}
-          id={clusterTarget}
-          chains={chains}
-          onFocusAddress={focusRegistryAddress}
-          onOpen={openCluster}
-          onChanged={() => undefined}
-          onClose={() => setDialog(null)}
+      {traceSeeds && traceSeeds.length > 0 && (
+        <TraceDialog
+          seeds={traceSeeds}
+          initial={traceSettings}
+          maxDepth={limits.maxDepth}
+          busy={tracing}
+          onTrace={(settings) => void runTrace(traceSeeds, settings)}
+          onClose={() => setTraceSeeds(null)}
         />
-      )}
-      {dialog === 'claims' && account.me && (
-        <ClaimsDialog me={account.me} onOpenEntity={openEntity} onClose={() => setDialog(null)} />
       )}
       {dialog === 'registry' && account.me && (
         <RegistrySettingsDialog me={account.me} onClose={() => setDialog(null)} />

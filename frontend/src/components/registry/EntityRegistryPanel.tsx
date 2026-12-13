@@ -14,7 +14,6 @@ import {
   scopeRequest,
   type Attribution,
   type Category,
-  type Cluster,
   type Entity,
   type EntityDetail,
   type EntityKind,
@@ -27,7 +26,7 @@ import {
 } from '../../api/registry';
 import { displayAddress } from '../../lib/chain';
 import { formatRelative, shortAddress } from '../../lib/format';
-import { FormError, Modal, errorText } from '../Modal';
+import { FormError, errorText } from '../Modal';
 import { IconSearch } from '../Icons';
 import { Button, Field as FormField, FieldLabel, Input, cx, focusRing } from '../ui';
 import {
@@ -48,13 +47,11 @@ interface Props {
   chains: ChainInfo[];
   initialEntity: string | null;
   onFocusAddress: (chainId: number, address: string) => void;
-  onOpenCluster: (id: string) => void;
-  onClose: () => void;
 }
 
 type View = { kind: 'list' } | { kind: 'entity'; id: string } | { kind: 'new'; name: string };
 
-export function EntitiesDialog({ me, chains, initialEntity, onFocusAddress, onOpenCluster, onClose }: Props) {
+export function EntityRegistryPanel({ me, chains, initialEntity, onFocusAddress,  }: Props) {
   const [view, setView] = useState<View>(initialEntity ? { kind: 'entity', id: initialEntity } : { kind: 'list' });
   const [trail, setTrail] = useState<View[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -77,12 +74,7 @@ export function EntitiesDialog({ me, chains, initialEntity, onFocusAddress, onOp
   const chainName = (id: number) => chains.find((chain) => chain.chain_id === id)?.name ?? `Chain ${id}`;
 
   return (
-    <Modal
-      title={view.kind === 'list' ? 'Entities' : view.kind === 'new' ? 'New entity' : 'Entity'}
-      subtitle="Organizations, people, protocols and unknown actors behind the addresses."
-      onClose={onClose}
-      width="lg"
-    >
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
       {view.kind !== 'list' && (
         <Button variant="ghost" className="mb-2 h-7 px-2 text-xs" onClick={back}>← Back</Button>
       )}
@@ -107,10 +99,9 @@ export function EntitiesDialog({ me, chains, initialEntity, onFocusAddress, onOp
           chainName={chainName}
           onOpen={(id) => go({ kind: 'entity', id })}
           onFocusAddress={onFocusAddress}
-          onOpenCluster={onOpenCluster}
         />
       )}
-    </Modal>
+    </div>
   );
 }
 
@@ -368,7 +359,7 @@ function EntityForm({ me, categories, entity, initialName, onSaved, onCancel }: 
   );
 }
 
-function EntityCard({ me, id, categories, fields, chainName, onOpen, onFocusAddress, onOpenCluster }: {
+function EntityCard({ me, id, categories, fields, chainName, onOpen, onFocusAddress }: {
   me: Me;
   id: string;
   categories: Category[];
@@ -376,23 +367,19 @@ function EntityCard({ me, id, categories, fields, chainName, onOpen, onFocusAddr
   chainName: (id: number) => string;
   onOpen: (id: string) => void;
   onFocusAddress: (chainId: number, address: string) => void;
-  onOpenCluster: (id: string) => void;
 }) {
   const [detail, setDetail] = useState<EntityDetail | null>(null);
   const [attributions, setAttributions] = useState<Attribution[]>([]);
-  const [clusters, setClusters] = useState<Cluster[]>([]);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
-    const [next, owned, groups] = await Promise.all([
+    const [next, owned] = await Promise.all([
       registryApi.entity(id),
       registryApi.entityAttributions(id),
-      registryApi.entityClusters(id),
     ]);
     setDetail(next);
     setAttributions(owned.items);
-    setClusters(groups);
   }, [id]);
 
   useEffect(() => {
@@ -459,21 +446,10 @@ function EntityCard({ me, id, categories, fields, chainName, onOpen, onFocusAddr
       <RelationsSection me={me} detail={detail} onOpen={onOpen} onChanged={() => void reload()} />
 
       <section className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-        <h4 className="m-0 text-[11px] uppercase tracking-[0.07em] text-text-muted">Addresses and clusters</h4>
-        {attributions.length === 0 && clusters.length === 0 && (
+        <h4 className="m-0 text-[11px] uppercase tracking-[0.07em] text-text-muted">Addresses</h4>
+        {attributions.length === 0 && (
           <p className="m-0 text-xs text-text-muted">No addresses yet. Attribute one from the graph.</p>
         )}
-        {clusters.map((cluster) => (
-          <button
-            key={cluster.id}
-            type="button"
-            className={cx('flex cursor-pointer items-center gap-2 rounded-ui-sm px-2 py-1 text-left text-xs hover:bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)]', focusRing)}
-            onClick={() => onOpenCluster(cluster.id)}
-          >
-            <span className="flex-1">Cluster · {cluster.size} addresses</span>
-            <span className="text-text-muted">{chainName(cluster.chain_id)}</span>
-          </button>
-        ))}
         {attributions.filter((item) => item.target.type === 'address').map((item) => (
           <div key={item.id} className="flex items-center gap-2 px-2 text-xs">
             <button

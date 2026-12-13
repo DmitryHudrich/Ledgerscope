@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { ApiError } from '../../api/client';
 import type { Me } from '../../api/account';
 import { humanize, registryApi, type Claim, type ClaimStatus } from '../../api/registry';
 import { formatRelative } from '../../lib/format';
-import { FormError, Modal, errorText } from '../Modal';
+import { FormError, errorText } from '../Modal';
 import { Button, Input, cx, focusRing } from '../ui';
 import { ScopeTag, percent } from './common';
 
 interface Props {
   me: Me;
   onOpenEntity: (id: string) => void;
-  onClose: () => void;
 }
 
 function describe(claim: Claim): string {
@@ -35,12 +33,11 @@ function entityOf(claim: Claim): string | null {
   return typeof id === 'string' ? id : null;
 }
 
-export function ClaimsDialog({ me, onOpenEntity, onClose }: Props) {
+export function ClaimsPanel({ me, onOpenEntity }: Props) {
   const [status, setStatus] = useState<ClaimStatus>('pending');
   const [claims, setClaims] = useState<Claim[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [note, setNote] = useState('');
-  const [conflict, setConflict] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -55,18 +52,14 @@ export function ClaimsDialog({ me, onOpenEntity, onClose }: Props) {
     reload().catch((cause) => setError(errorText(cause)));
   }, [reload]);
 
-  const decide = async (claim: Claim, accept: boolean, acceptConflict = false) => {
+  const decide = async (claim: Claim, accept: boolean) => {
     setBusy(true);
     setError(null);
     try {
-      if (accept) await registryApi.acceptClaim(claim.id, note, acceptConflict);
+      if (accept) await registryApi.acceptClaim(claim.id, note);
       else await registryApi.rejectClaim(claim.id, note);
-      setConflict(null);
       await reload();
     } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 409 && cause.message.includes('accept_conflict')) {
-        setConflict(claim.id);
-      }
       setError(errorText(cause));
     } finally {
       setBusy(false);
@@ -74,7 +67,7 @@ export function ClaimsDialog({ me, onOpenEntity, onClose }: Props) {
   };
 
   return (
-    <Modal title="Review queue" subtitle="Claims from collectors, providers and agents wait here until someone with write access decides." onClose={onClose} width="lg">
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
         <div className="flex items-center gap-1">
           {(['pending', 'accepted', 'rejected'] as ClaimStatus[]).map((item) => (
@@ -114,9 +107,6 @@ export function ClaimsDialog({ me, onOpenEntity, onClose }: Props) {
                 {claim.status === 'pending' && (
                   <div className="flex gap-1.5">
                     <Button variant="primary" className="h-7 text-xs" disabled={busy} onClick={() => void decide(claim, true)}>Accept</Button>
-                    {conflict === claim.id && (
-                      <Button className="h-7 text-xs text-critical" disabled={busy} onClick={() => void decide(claim, true, true)}>Accept and flag the conflict</Button>
-                    )}
                     <Button className="h-7 text-xs" disabled={busy} onClick={() => void decide(claim, false)}>Reject</Button>
                   </div>
                 )}
@@ -136,6 +126,6 @@ export function ClaimsDialog({ me, onOpenEntity, onClose }: Props) {
           </Button>
         )}
       </div>
-    </Modal>
+    </div>
   );
 }

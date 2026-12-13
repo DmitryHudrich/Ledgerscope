@@ -25,7 +25,7 @@ use crate::eth::{
 
 mod trace;
 
-pub use trace::{TaintGraph, TraceRequest};
+pub use trace::{MAX_ORIGINS, TaintGraph, TraceDirection, TraceRequest};
 
 const ASKING_CHUNK: usize = 128;
 const CLASSIFY_CONCURRENCY: usize = 20;

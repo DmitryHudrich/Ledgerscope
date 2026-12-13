@@ -7,9 +7,9 @@ use anyhow::Context;
 
 use adapters::account::{Argon2Hasher, PgAccounts, RandomTokens};
 use adapters::eth::{
-    Chainlist, ClickhouseTxRepository, Dialect, FleetChain, PersonalNodes, PersonalProbe,
-    RedisTxCache, RpcFleet, RpcMonitor, RpcPool, RpcPoolConfig, RpcTxSource, TronTxSource,
-    networks::known_name, tron,
+    Chainlist, ClickhouseTxRepository, Dialect, EtherscanScreener, FleetChain, NodeHeader,
+    PersonalNodes, PersonalProbe, RedisTxCache, RpcFleet, RpcMonitor, RpcPool, RpcPoolConfig,
+    RpcTxSource, TronGridScreener, TronTxSource, networks::known_name, tron, trongrid,
 };
 use adapters::observe::PgObservations;
 use adapters::registry::PgRegistry;
@@ -21,14 +21,14 @@ use application::eth::{
     FetchingTxIndex, FillPlan, JsonLabelProvider, ScanBoard, StoringEthTxSource,
     classificator::FulliestEthTxClassificator,
     ports::{
-        ActorRepository, EthRpcSource, EthTxCache, EthTxIndex, EthTxRepository, EthTxSource,
-        LabelProvider, PoolRepository,
+        ActorRepository, AddressScreener, EthRpcSource, EthTxCache, EthTxIndex, EthTxRepository,
+        EthTxSource, LabelProvider, PoolRepository,
     },
 };
 use application::observe::{ObservationStore, TlsCorrelationConfig};
 use application::registry::{
     ApiKeyService, AttributionService, CategoryService, ClaimService, ClusterService,
-    EntityService, Gate, IdentityService,
+    EntityService, Gate, GraphEntityService, IdentityService,
 };
 use domain::eth::SourceKind;
 use reqwest::{NoProxy, Proxy, Url};
@@ -117,9 +117,14 @@ pub struct ChainState {
     rpc: Arc<dyn EthRpcSource>,
     index_repo: Option<Arc<dyn EthTxRepository>>,
     pool: Arc<RpcPool>,
+    screener: Option<Arc<dyn AddressScreener>>,
 }
 
 impl ChainState {
+    pub fn screener(&self) -> Option<&dyn AddressScreener> {
+        self.screener.as_deref()
+    }
+
     pub fn meta(&self) -> &ChainMeta {
         &self.meta
     }
@@ -164,6 +169,7 @@ pub struct AppState {
     builds: Arc<BuildBoard>,
     storage: Option<ClickhouseTxRepository>,
     started_at: OffsetDateTime,
+    screener_max_events: usize,
 }
 
 pub struct Accounts {
@@ -189,6 +195,7 @@ pub struct Registry {
     pub attributions: Arc<AttributionService>,
     pub identity: Arc<IdentityService>,
     pub claims: ClaimService,
+    pub graph: GraphEntityService,
 }
 
 impl Registry {
@@ -213,6 +220,12 @@ impl Registry {
         .into_iter()
         .filter_map(|(kind, threshold)| threshold.map(|threshold| (kind, threshold)))
         .collect();
+        let graph = GraphEntityService::new(
+            attributions.clone(),
+            store.clone(),
+            store.clone(),
+            gate.clone(),
+        );
         Self {
             categories: CategoryService::new(store.clone(), gate.clone()),
             entities: EntityService::new(
@@ -230,6 +243,7 @@ impl Registry {
                 gate.clone(),
                 auto_accept,
             ),
+            graph,
             gate,
             attributions,
             identity,
@@ -344,6 +358,7 @@ impl AppState {
                 None => explorer,
             });
 
+            let screener = screener(config, &meta, &http_client);
             chains.insert(
                 chain_id,
                 ChainState {
@@ -352,6 +367,7 @@ impl AppState {
                     rpc: rpc_source,
                     index_repo,
                     pool,
+                    screener,
                 },
             );
         }
@@ -370,7 +386,12 @@ impl AppState {
             builds,
             storage: shared.repository.clone(),
             started_at: OffsetDateTime::now_utc(),
+            screener_max_events: config.screener.max_events,
         })
+    }
+
+    pub fn screener_max_events(&self) -> usize {
+        self.screener_max_events
     }
 
     pub fn accounts(&self) -> Option<&Arc<Accounts>> {
@@ -440,6 +461,8 @@ impl AppState {
     }
 }
 
+const CHAINLIST_CACHE: &str = "cache/chainlist.json";
+
 async fn chainlist(
     config: &Config,
     http_client: &reqwest::Client,
@@ -455,13 +478,39 @@ async fn chainlist(
         )
     })?;
 
-    match Chainlist::load(http_client.clone(), url).await {
+    let cache = std::path::PathBuf::from(CHAINLIST_CACHE);
+    match Chainlist::load(http_client.clone(), url, Some(cache)).await {
         Ok(chainlist) => Ok(Some(chainlist)),
         Err(error) => {
             tracing::warn!("going on without chainlist: {error}");
             Ok(None)
         }
     }
+}
+
+fn screener(
+    config: &Config,
+    meta: &ChainMeta,
+    http_client: &reqwest::Client,
+) -> Option<Arc<dyn AddressScreener>> {
+    if !config.screener.enabled || meta.network == Network::Devnet {
+        return None;
+    }
+    if meta.family == Family::Evm {
+        return EtherscanScreener::new(
+            http_client.clone(),
+            meta.chain_id,
+            config.screener.etherscan_api_key.clone(),
+        )
+        .map(|screener| Arc::new(screener) as Arc<dyn AddressScreener>);
+    }
+    let base = trongrid::base_url(meta.chain_id)?;
+    let key = config.screener.trongrid_api_key.trim();
+    Some(Arc::new(TronGridScreener::new(
+        http_client.clone(),
+        base,
+        (!key.is_empty()).then(|| key.to_owned()),
+    )))
 }
 
 fn sources(
@@ -527,7 +576,21 @@ fn pool_config(
         seeds,
         exclude: rpc.exclude,
         max_public: if public { rpc.chainlist_max_nodes } else { 0 },
+        headers: node_headers(config, chain_id, family),
     }))
+}
+
+fn node_headers(config: &Config, chain_id: u64, family: Family) -> Vec<NodeHeader> {
+    let key = config.screener.trongrid_api_key.trim();
+    if family != Family::Tron || key.is_empty() {
+        return Vec::new();
+    }
+    trongrid::base_url(chain_id)
+        .as_ref()
+        .and_then(Url::host_str)
+        .and_then(|host| NodeHeader::secret(host, trongrid::API_KEY_HEADER, key))
+        .into_iter()
+        .collect()
 }
 
 fn meta(

@@ -1,5 +1,7 @@
 use reqwest::Url;
 
+use crate::eth::chainlist::ETHEREUM;
+
 pub const SEPOLIA: u64 = 11_155_111;
 pub const HOODI: u64 = 560_048;
 pub const ETHEREUM_TESTNETS: [u64; 2] = [SEPOLIA, HOODI];
@@ -8,6 +10,12 @@ pub const ANVIL: u64 = 31_337;
 pub const GETH_DEV: u64 = 1_337;
 pub const KNOWN_DEVNETS: [u64; 2] = [ANVIL, GETH_DEV];
 
+const ETHEREUM_NODES: &[&str] = &[
+    "https://ethereum-rpc.publicnode.com",
+    "https://eth.drpc.org",
+    "https://1rpc.io/eth",
+    "https://eth.llamarpc.com",
+];
 const SEPOLIA_NODES: &[&str] = &[
     "https://ethereum-sepolia-rpc.publicnode.com",
     "https://sepolia.drpc.org",
@@ -20,6 +28,7 @@ const HOODI_NODES: &[&str] = &[
 
 pub fn public_nodes(chain_id: u64) -> Vec<Url> {
     let nodes = match chain_id {
+        ETHEREUM => ETHEREUM_NODES,
         SEPOLIA => SEPOLIA_NODES,
         HOODI => HOODI_NODES,
         _ => &[],
@@ -52,6 +61,7 @@ mod tests {
             assert!(!public_nodes(chain_id).is_empty());
             assert!(known_name(chain_id).is_some());
         }
+        assert!(!public_nodes(ETHEREUM).is_empty());
         assert!(public_nodes(ANVIL).is_empty());
     }
 }

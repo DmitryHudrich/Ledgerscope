@@ -8,9 +8,9 @@ use application::{
     account::{StoreError, User},
     registry::{
         ApiKey, ApiKeyStore, Attribution, AttributionStore, Category, CategoryRef, CategoryStore,
-        Claim, ClaimStore, Cluster, ClusterStore, Entity, EntityFilter, EntityRef, EntityStore,
-        Fact, Field, IdentityStore, Member, Operation, Page, Provenance, Relation, Target,
-        Visibility,
+        Claim, ClaimStore, Cluster, ClusterStore, Dismissal, DismissalStore, Entity, EntityFilter,
+        EntityRef, EntityStore, Fact, Field, IdentityStore, Member, Operation, Page, Provenance,
+        Relation, Target, Visibility,
     },
 };
 use domain::{
@@ -18,8 +18,8 @@ use domain::{
     eth::{EthAddress, SourceKind},
     registry::{
         ApiKeyId, AttributionId, CategoryId, CategoryName, CategorySlug, ClaimId, ClaimStatus,
-        ClusterId, Confidence, EntityId, FactId, FieldId, FieldKey, MemberId, OperationId,
-        RelationId, Scope,
+        ClusterId, Confidence, DismissalId, EntityId, FactId, FieldId, FieldKey, MemberId,
+        OperationId, RelationId, Scope,
     },
 };
 
@@ -1886,5 +1886,75 @@ impl ApiKeyStore for PgRegistry {
                 .map_err(failed)?;
         }
         Ok(Some((user, key)))
+    }
+}
+
+fn dismissal_of(row: &PgRow) -> Result<Dismissal, io::Error> {
+    Ok(Dismissal {
+        id: DismissalId::from_uuid(uuid_of(row, "id")?),
+        user: UserId::from_uuid(uuid_of(row, "user_id")?),
+        low: EntityId::from_uuid(uuid_of(row, "low_entity")?),
+        high: EntityId::from_uuid(uuid_of(row, "high_entity")?),
+        basis: row.try_get("basis").map_err(failed)?,
+        label: row.try_get("label").map_err(failed)?,
+        value: row.try_get("value").map_err(failed)?,
+        created_at: row.try_get("created_at").map_err(failed)?,
+    })
+}
+
+#[async_trait::async_trait]
+impl DismissalStore for PgRegistry {
+    async fn dismissals(
+        &self,
+        user: UserId,
+        entities: &[EntityId],
+    ) -> Result<Vec<Dismissal>, io::Error> {
+        let ids: Vec<Uuid> = entities.iter().map(EntityId::uuid).collect();
+        sqlx::query(
+            "select id, user_id, low_entity, high_entity, basis, label, value, created_at \
+             from registry_link_dismissals \
+             where user_id = $1 and low_entity = any($2) and high_entity = any($2) \
+             order by created_at desc",
+        )
+        .bind(user.uuid())
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failed)?
+        .iter()
+        .map(dismissal_of)
+        .collect()
+    }
+
+    async fn dismiss(&self, dismissal: &Dismissal) -> Result<(), StoreError> {
+        sqlx::query(
+            "insert into registry_link_dismissals \
+             (id, user_id, low_entity, high_entity, basis, label, value, created_at) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8) \
+             on conflict (user_id, low_entity, high_entity, basis) do nothing",
+        )
+        .bind(dismissal.id.uuid())
+        .bind(dismissal.user.uuid())
+        .bind(dismissal.low.uuid())
+        .bind(dismissal.high.uuid())
+        .bind(&dismissal.basis)
+        .bind(&dismissal.label)
+        .bind(&dismissal.value)
+        .bind(dismissal.created_at)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| stored(error, "dismiss it again"))?;
+        Ok(())
+    }
+
+    async fn restore(&self, id: DismissalId, user: UserId) -> Result<bool, io::Error> {
+        let done =
+            sqlx::query("delete from registry_link_dismissals where id = $1 and user_id = $2")
+                .bind(id.uuid())
+                .bind(user.uuid())
+                .execute(&self.pool)
+                .await
+                .map_err(failed)?;
+        Ok(done.rows_affected() > 0)
     }
 }

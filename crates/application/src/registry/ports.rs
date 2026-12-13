@@ -7,15 +7,15 @@ use domain::{
     eth::EthAddress,
     registry::{
         ApiKeyId, AttributionId, CategoryId, CategorySlug, ClaimId, ClaimStatus, ClusterId,
-        EntityId, EntityKind, FactId, FieldId, OperationId, RelationId,
+        DismissalId, EntityId, EntityKind, FactId, FieldId, OperationId, RelationId,
     },
 };
 
 use crate::{
     account::{StoreError, User},
     registry::model::{
-        ApiKey, Attribution, Category, Claim, Cluster, Entity, EntityRef, Fact, Field, Member,
-        Operation, Page, Relation, Visibility,
+        ApiKey, Attribution, Category, Claim, Cluster, Dismissal, Entity, EntityRef, Fact, Field,
+        Member, Operation, Page, Relation, Visibility,
     },
 };
 
@@ -259,4 +259,17 @@ pub trait ApiKeyStore: Send + Sync {
         digest: &[u8],
         now: OffsetDateTime,
     ) -> Result<Option<(User, ApiKey)>, io::Error>;
+}
+
+#[async_trait::async_trait]
+pub trait DismissalStore: Send + Sync {
+    async fn dismissals(
+        &self,
+        user: UserId,
+        entities: &[EntityId],
+    ) -> Result<Vec<Dismissal>, io::Error>;
+
+    async fn dismiss(&self, dismissal: &Dismissal) -> Result<(), StoreError>;
+
+    async fn restore(&self, id: DismissalId, user: UserId) -> Result<bool, io::Error>;
 }

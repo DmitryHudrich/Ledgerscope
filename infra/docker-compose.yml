@@ -12,6 +12,8 @@ services:
       CHAINS_DEFAULT: ${CHAINS_DEFAULT:-1}
       CHAINS_ETHEREUM_L2: ${CHAINS_ETHEREUM_L2:-true}
       CHAINS_TRON: ${CHAINS_TRON:-true}
+      TRONGRID_API_KEY: ${TRONGRID_API_KEY:-}
+      ETHERSCAN_API_KEY: ${ETHERSCAN_API_KEY:-}
       CHAINS_TESTNETS: ${CHAINS_TESTNETS:-true}
       PROXY: ${PROXY:-}
       NO_PROXY: anvil,tron-devnet,clickhouse,redis,postgres

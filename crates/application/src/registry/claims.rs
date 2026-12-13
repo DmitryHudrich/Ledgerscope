@@ -96,7 +96,7 @@ impl ClaimService {
             return Ok(claim);
         }
         match self
-            .apply(actor, scope, claim.clone(), "accepted on confidence", false)
+            .apply(actor, scope, claim.clone(), "accepted on confidence")
             .await
         {
             Err(AccountError::Conflict(reason) | AccountError::Invalid(reason)) => {
@@ -112,11 +112,9 @@ impl ClaimService {
         actor: &Actor,
         id: ClaimId,
         note: &str,
-        accept_conflict: bool,
     ) -> Result<Claim, AccountError> {
         let (scope, claim) = self.pending(actor, id).await?;
-        self.apply(actor, &scope, claim, note, accept_conflict)
-            .await
+        self.apply(actor, &scope, claim, note).await
     }
 
     pub async fn reject(
@@ -164,22 +162,19 @@ impl ClaimService {
         scope: &ScopeInput,
         claim: Claim,
         note: &str,
-        accept_conflict: bool,
     ) -> Result<Claim, AccountError> {
         let origin = Origin {
             source_kind: claim.source_kind,
             source_name: claim.source_name.clone(),
         };
         let result = match claim.payload.clone() {
-            ClaimPayload::Attribution(mut new) => {
-                new.accept_conflict |= accept_conflict;
-                self.attributions
-                    .create_as(actor, &origin, scope, new)
-                    .await?
-                    .attribution
-                    .id
-                    .uuid()
-            }
+            ClaimPayload::Attribution(new) => self
+                .attributions
+                .create_as(actor, &origin, scope, new)
+                .await?
+                .attribution
+                .id
+                .uuid(),
             ClaimPayload::Fact(new) => self
                 .identity
                 .add_fact_as(actor, &origin, scope, new)

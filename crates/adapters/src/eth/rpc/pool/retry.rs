@@ -103,14 +103,17 @@ pub fn http_unreachable(error: &reqwest::Error) -> Retry {
 pub fn http_answer(
     status: StatusCode,
     text: &str,
-    useful: fn(&Value) -> bool,
+    useful: &dyn Fn(&Value) -> bool,
 ) -> Result<Value, Failure<std::io::Error>> {
     let excerpt: String = text.trim().chars().take(200).collect();
 
     if status == StatusCode::TOO_MANY_REQUESTS {
+        let lowered = text.to_lowercase();
+        let after =
+            suspended_for(&lowered).or_else(|| lowered.contains("per minute").then_some(MAX_HINT));
         return Err(Failure::Retry(Retry {
             reason: format!("{status}: {excerpt}"),
-            after: None,
+            after,
             kind: RetryKind::Limited,
         }));
     }
@@ -134,9 +137,26 @@ pub fn http_answer(
         ))));
     };
 
+    let hollow = answer.as_object().is_some_and(|map| map.is_empty())
+        || answer.as_array().is_some_and(Vec::is_empty);
+    if hollow && !useful(&answer) {
+        return Err(Failure::Retry(Retry {
+            reason: "has no such data, likely a pruned node".to_owned(),
+            after: None,
+            kind: RetryKind::Shallow,
+        }));
+    }
+
     if let Some(message) = refusal(&answer) {
         let lowered = message.to_lowercase();
-        let kind = if lowered.contains("frequency") || lowered.contains("limit") {
+        let kind = if lowered.contains("lite fullnode") || lowered.contains("pruned") {
+            RetryKind::Shallow
+        } else if lowered.contains("frequency")
+            || lowered.contains("limit")
+            || lowered.contains("rate")
+            || lowered.contains("exceeded")
+            || lowered.contains("suspended")
+        {
             RetryKind::Limited
         } else if lowered.contains("busy") {
             RetryKind::Busy
@@ -149,8 +169,8 @@ pub fn http_answer(
             return Err(Failure::Fatal(std::io::Error::other(message)));
         };
         return Err(Failure::Retry(Retry {
+            after: suspended_for(&lowered),
             reason: message,
-            after: None,
             kind,
         }));
     }
@@ -162,6 +182,15 @@ pub fn http_answer(
     }
 
     Ok(answer)
+}
+
+fn suspended_for(message: &str) -> Option<Duration> {
+    let (_, rest) = message.split_once("suspended for ")?;
+    let seconds: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    seconds
+        .parse::<u64>()
+        .ok()
+        .map(|seconds| Duration::from_secs(seconds).min(MAX_HINT))
 }
 
 fn refusal(answer: &Value) -> Option<String> {
@@ -310,6 +339,67 @@ mod tests {
 
     fn kind(code: i64, message: &str) -> Option<RetryKind> {
         Retry::of(&payload(code, message)).map(|retry| retry.kind)
+    }
+
+    fn tron_kind(text: &str) -> Option<RetryKind> {
+        match http_answer(StatusCode::OK, text, &|answer| {
+            answer.get("blockID").is_some()
+        }) {
+            Err(Failure::Retry(retry)) => Some(retry.kind),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_hollow_array_from_a_pruned_node_is_shallow_when_it_is_not_enough() {
+        let enough = |answer: &Value| answer.as_array().is_some_and(|list| list.len() >= 2);
+        let Err(Failure::Retry(retry)) = http_answer(StatusCode::OK, "[]", &enough) else {
+            panic!("an empty list was taken for an answer");
+        };
+        assert_eq!(retry.kind, RetryKind::Shallow);
+        assert!(http_answer(StatusCode::OK, "[]", &|_| true).is_ok());
+    }
+
+    #[test]
+    fn a_rate_limit_that_names_its_pause_is_honoured() {
+        let Err(Failure::Retry(retry)) = http_answer(
+            StatusCode::TOO_MANY_REQUESTS,
+            r#"{"Error":"The user exceeds the frequency limit(500), and the query server is suspended for 5 s"}"#,
+            &|_| true,
+        ) else {
+            panic!("a 429 was taken for an answer");
+        };
+        assert_eq!(retry.kind, RetryKind::Limited);
+        assert_eq!(retry.after, Some(Duration::from_secs(5)));
+
+        let Err(Failure::Retry(retry)) = http_answer(
+            StatusCode::TOO_MANY_REQUESTS,
+            r#"{"message":"You have exceeded your limit of 5 requests per minute"}"#,
+            &|_| true,
+        ) else {
+            panic!("a 429 was taken for an answer");
+        };
+        assert_eq!(retry.after, Some(MAX_HINT));
+    }
+
+    #[test]
+    fn a_pruned_tron_node_reads_as_shallow_not_busy() {
+        assert_eq!(tron_kind("{}"), Some(RetryKind::Shallow));
+        assert_eq!(
+            tron_kind(r#"{"Error":"this API is closed because this node is a lite fullnode"}"#),
+            Some(RetryKind::Shallow)
+        );
+        assert!(tron_kind(r#"{"blockID":"00"}"#).is_none());
+    }
+
+    #[test]
+    fn a_trongrid_credit_refusal_waits_as_long_as_it_says() {
+        let text = r#"{"Error":"request credit rate exceeded the allowed_credit(300 credits/s), and the query server is suspended for 5 s."}"#;
+        let Err(Failure::Retry(retry)) = http_answer(StatusCode::OK, text, &|_| true) else {
+            panic!("a credit refusal is retried");
+        };
+        assert_eq!(retry.kind, RetryKind::Limited);
+        assert_eq!(retry.after, Some(Duration::from_secs(5)));
     }
 
     #[test]

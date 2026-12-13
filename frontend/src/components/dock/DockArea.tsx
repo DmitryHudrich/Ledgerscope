@@ -217,56 +217,72 @@ export function DockArea({ store, windows, open, className, children }: Props) {
       else docked[group.edge].push(entry);
     }
 
-    const thick: Record<DockEdge, number> = { left: 0, right: 0, bottom: 0 };
-    const allCollapsed: Record<DockEdge, boolean> = { left: false, right: false, bottom: false };
+    interface Column {
+      list: Entry[];
+      allCollapsed: boolean;
+      thick: number;
+    }
+    const columns: Record<DockEdge, Column[]> = { left: [], right: [], bottom: [] };
+    const total: Record<DockEdge, number> = { left: 0, right: 0, bottom: 0 };
     for (const edge of EDGE_LIST) {
       const list = docked[edge];
       if (list.length === 0) continue;
-      allCollapsed[edge] = list.every((entry) => entry.collapsed);
-      thick[edge] = allCollapsed[edge]
-        ? edge === 'bottom' ? COLLAPSED.header : COLLAPSED.rail
-        : Math.max(...list.filter((entry) => !entry.collapsed).map((entry) => thicknessOf(entry.group, size)));
+      const groups = edge === 'bottom'
+        ? [list]
+        : [...list.reduce((map, entry) => map.set(entry.group.col, [...(map.get(entry.group.col) ?? []), entry]), new Map<number, Entry[]>())]
+          .sort((x, y) => x[0] - y[0])
+          .map(([, entries]) => entries);
+      columns[edge] = groups.map((entries) => {
+        const allCollapsed = entries.every((entry) => entry.collapsed);
+        const thick = allCollapsed
+          ? edge === 'bottom' ? COLLAPSED.header : COLLAPSED.rail
+          : Math.max(...entries.filter((entry) => !entry.collapsed).map((entry) => thicknessOf(entry.group, size)));
+        return { list: entries, allCollapsed, thick };
+      });
+      total[edge] = columns[edge].reduce((sum, column) => sum + column.thick, 0);
     }
 
     const splitters: Splitter[] = [];
     for (const edge of EDGE_LIST) {
-      const list = docked[edge];
-      if (list.length === 0) continue;
-      const along = edge === 'bottom' ? size.w : Math.max(0, size.h - thick.bottom);
-      const fixedOf = (entry: Entry): number | null => {
-        if (!entry.collapsed || allCollapsed[edge]) return null;
-        return edge === 'bottom' ? COLLAPSED.rail : COLLAPSED.header;
-      };
-      const fixedTotal = list.reduce((sum, entry) => sum + (fixedOf(entry) ?? 0), 0);
-      const shareTotal = list.reduce((sum, entry) => sum + (fixedOf(entry) === null ? entry.group.share : 0), 0);
-      const perShare = shareTotal > 0 ? Math.max(0, along - fixedTotal) / shareTotal : 0;
-      let cursor = 0;
-      let previous: Entry | null = null;
-      list.forEach((entry, index) => {
-        const fixed = fixedOf(entry);
-        const last = index === list.length - 1;
-        const length = last ? Math.max(0, along - cursor) : Math.round(fixed ?? entry.group.share * perShare);
-        entry.thickness = thick[edge];
-        entry.stacked = index > 0;
-        entry.rail = entry.collapsed && (edge === 'bottom' ? !allCollapsed[edge] : allCollapsed[edge]);
-        entry.style = edge === 'bottom'
-          ? { bottom: 0, height: thick.bottom, left: cursor, width: length }
-          : { [edge]: 0, width: thick[edge], top: cursor, height: length };
-        if (previous && fixed === null && fixedOf(previous) === null) {
-          splitters.push({
-            key: `${previous.group.id}:${entry.group.id}`,
-            edge,
-            prev: previous,
-            next: entry,
-            perShare,
-            style: edge === 'bottom'
-              ? { bottom: 0, height: thick.bottom, left: cursor - 3, width: 6 }
-              : { [edge]: 0, width: thick[edge], top: cursor - 3, height: 6 },
-          });
-        }
-        previous = entry;
-        cursor += length;
-      });
+      let offset = 0;
+      for (const { list, allCollapsed, thick } of columns[edge]) {
+        const along = edge === 'bottom' ? size.w : Math.max(0, size.h - total.bottom);
+        const fixedOf = (entry: Entry): number | null => {
+          if (!entry.collapsed || allCollapsed) return null;
+          return edge === 'bottom' ? COLLAPSED.rail : COLLAPSED.header;
+        };
+        const fixedTotal = list.reduce((sum, entry) => sum + (fixedOf(entry) ?? 0), 0);
+        const shareTotal = list.reduce((sum, entry) => sum + (fixedOf(entry) === null ? entry.group.share : 0), 0);
+        const perShare = shareTotal > 0 ? Math.max(0, along - fixedTotal) / shareTotal : 0;
+        let cursor = 0;
+        let previous: Entry | null = null;
+        list.forEach((entry, index) => {
+          const fixed = fixedOf(entry);
+          const last = index === list.length - 1;
+          const length = last ? Math.max(0, along - cursor) : Math.round(fixed ?? entry.group.share * perShare);
+          entry.thickness = thick;
+          entry.stacked = index > 0;
+          entry.rail = entry.collapsed && (edge === 'bottom' ? !allCollapsed : allCollapsed);
+          entry.style = edge === 'bottom'
+            ? { bottom: 0, height: thick, left: cursor, width: length }
+            : { [edge]: offset, width: thick, top: cursor, height: length };
+          if (previous && fixed === null && fixedOf(previous) === null) {
+            splitters.push({
+              key: `${previous.group.id}:${entry.group.id}`,
+              edge,
+              prev: previous,
+              next: entry,
+              perShare,
+              style: edge === 'bottom'
+                ? { bottom: 0, height: thick, left: cursor - 3, width: 6 }
+                : { [edge]: offset, width: thick, top: cursor - 3, height: 6 },
+            });
+          }
+          previous = entry;
+          cursor += length;
+        });
+        if (edge !== 'bottom') offset += thick;
+      }
     }
     for (const entry of floating) {
       const rect = fitRect(entry.group.rect, size);
@@ -276,7 +292,7 @@ export function DockArea({ store, windows, open, className, children }: Props) {
       docked: [...docked.left, ...docked.right, ...docked.bottom],
       floating,
       splitters,
-      insets: { left: thick.left, right: thick.right, bottom: thick.bottom },
+      insets: { left: total.left, right: total.right, bottom: total.bottom },
     };
   }, [byId, layout.collapsed, layout.groups, openSet, size]);
 
@@ -347,12 +363,18 @@ export function DockArea({ store, windows, open, className, children }: Props) {
           preview: targetFrame ? relative(targetFrame.getBoundingClientRect(), rootBox) : null,
         };
       }
+      const px = clientX - rootBox.left;
+      if (px <= DOCK_LIMITS.edgeZone || px >= rootBox.width - DOCK_LIMITS.edgeZone) {
+        const side: DockEdge = px <= DOCK_LIMITS.edgeZone ? 'left' : 'right';
+        return { target: { kind: 'edge', edge: side }, preview: edgePreview(side, group) };
+      }
       for (const node of document.elementsFromPoint(clientX, clientY)) {
         const hit = node.closest<HTMLElement>('[data-dock-group]');
         if (!hit || !root.contains(hit)) continue;
         const hitId = hit.dataset.dockGroup;
         if (!hitId || hitId === group.id) continue;
-        const siblings = entries.docked.filter((candidate) => candidate.group.edge === entries.docked.find((entry) => entry.group.id === hitId)?.group.edge);
+        const hitGroup = entries.docked.find((entry) => entry.group.id === hitId)?.group;
+        const siblings = entries.docked.filter((candidate) => candidate.group.edge === hitGroup?.edge && candidate.group.col === hitGroup.col);
         const at = siblings.findIndex((candidate) => candidate.group.id === hitId);
         if (at < 0) continue;
         const edge = siblings[at].group.edge;
@@ -362,7 +384,7 @@ export function DockArea({ store, windows, open, className, children }: Props) {
           ? { ...box, x: after ? box.x + box.w / 2 : box.x, w: box.w / 2 }
           : { ...box, y: after ? box.y + box.h / 2 : box.y, h: box.h / 2 };
         const before = after ? siblings[at + 1]?.group.id ?? null : hitId;
-        return { target: { kind: 'edge', edge, before }, preview: half };
+        return { target: { kind: 'edge', edge, before, col: siblings[at].group.col }, preview: half };
       }
       const x = clientX - rootBox.left;
       const y = clientY - rootBox.top;

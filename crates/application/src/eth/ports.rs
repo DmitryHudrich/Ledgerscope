@@ -137,3 +137,43 @@ pub trait PoolRepository: Send + Sync {
 
     async fn remember(&self, pools: &[PoolInfo]) -> Result<(), io::Error>;
 }
+
+#[derive(Debug)]
+pub enum ScreenerError {
+    RateLimited,
+    Upstream(String),
+}
+
+impl std::fmt::Display for ScreenerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ScreenerError::RateLimited => {
+                write!(f, "the screener is rate limiting, try again in a minute")
+            }
+            ScreenerError::Upstream(message) => write!(f, "the screener failed: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for ScreenerError {}
+
+#[derive(Clone, Debug, Default)]
+pub struct ScreenedActivity {
+    pub events: Vec<domain::eth::ActivityEvent>,
+    pub anchors: Vec<domain::eth::BlockAnchor>,
+    pub cutoff_ms: Option<u64>,
+}
+
+#[async_trait::async_trait]
+pub trait AddressScreener: Send + Sync {
+    fn name(&self) -> &str;
+
+    fn block_time_ms(&self) -> u64;
+
+    async fn activity(
+        &self,
+        address: &EthAddress,
+        until_ms: Option<u64>,
+        max_events: usize,
+    ) -> Result<ScreenedActivity, ScreenerError>;
+}

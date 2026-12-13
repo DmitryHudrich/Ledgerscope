@@ -34,9 +34,9 @@ import { displayAddress, nativeSymbol } from '../lib/chain';
 import { BlockSpanText } from './BlockSpanText';
 import { CopyAddress } from './CopyAddress';
 
-export type WorkspacePanel = 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline';
+export type WorkspacePanel = 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline' | 'entities' | 'interplay' | 'registry' | 'claims';
 
-export const WORKSPACE_PANELS: WorkspacePanel[] = ['addresses', 'advanced', 'timeline', 'filters', 'groups', 'focus', 'legend', 'stats', 'tls', 'draw'];
+export const WORKSPACE_PANELS: WorkspacePanel[] = ['addresses', 'advanced', 'timeline', 'filters', 'groups', 'entities', 'interplay', 'registry', 'claims', 'focus', 'legend', 'stats', 'tls', 'draw'];
 
 export const WORKSPACE_TITLES: Record<WorkspacePanel, string> = {
   advanced: 'Block range',
@@ -49,6 +49,10 @@ export const WORKSPACE_TITLES: Record<WorkspacePanel, string> = {
   focus: 'Focus',
   draw: 'Drawing style',
   timeline: 'Show blocks',
+  entities: 'Entities',
+  interplay: 'Interplay',
+  registry: 'Entity registry',
+  claims: 'Review queue',
 };
 
 interface Props {
@@ -75,6 +79,10 @@ interface Props {
   focusPanel?: ReactNode;
   timelinePanel?: ReactNode;
   drawPanel?: ReactNode;
+  entitiesPanel?: ReactNode;
+  interplayPanel?: ReactNode;
+  registryPanel?: ReactNode;
+  claimsPanel?: ReactNode;
   ipLinks?: Map<string, IpWalletLink[]>;
 }
 
@@ -112,6 +120,10 @@ export function WorkspacePanelBody({
   focusPanel,
   timelinePanel,
   drawPanel,
+  entitiesPanel,
+  interplayPanel,
+  registryPanel,
+  claimsPanel,
   ipLinks,
 }: Props) {
   switch (panel) {
@@ -183,6 +195,14 @@ export function WorkspacePanelBody({
       return <>{timelinePanel}</>;
     case 'draw':
       return <>{drawPanel}</>;
+    case 'entities':
+      return <>{entitiesPanel}</>;
+    case 'interplay':
+      return <>{interplayPanel}</>;
+    case 'registry':
+      return <>{registryPanel}</>;
+    case 'claims':
+      return <>{claimsPanel}</>;
   }
 }
 

@@ -8,6 +8,7 @@ pub mod lowlevel;
 pub mod ports;
 pub mod registry;
 pub mod scan;
+pub mod screener;
 pub mod store;
 pub mod swaps;
 pub mod tags;
@@ -133,15 +134,17 @@ pub use build::{BuildBoard, BuildJob, BuildObserver, BuildStage, NoBuilds};
 pub use etherscan_json_labels::JsonLabelProvider;
 pub use explorer::{
     AddressGraph, EthExplorer, Exploration, ExploreError, ExploreLimits, ExploreRequest,
-    ExploreScope, FillPlan, GraphNode, GraphRoot, RpcPlan, SourceChoice, SpanChoice, TaintGraph,
-    TraceRequest,
+    ExploreScope, FillPlan, GraphNode, GraphRoot, MAX_ORIGINS, RpcPlan, SourceChoice, SpanChoice,
+    TaintGraph, TraceDirection, TraceRequest,
 };
 pub use index::FetchingTxIndex;
 pub use lowlevel::{LowLevelGraph, LowLevelNode};
 pub use ports::{
-    ActorRepository, ActorResolver, EthRpcSource, EthTxCache, EthTxIndex, EthTxRepository,
-    EthTxSource, LabelProvider, PoolRegistry, PoolRepository,
+    ActorRepository, ActorResolver, AddressScreener, EthRpcSource, EthTxCache, EthTxIndex,
+    EthTxRepository, EthTxSource, LabelProvider, PoolRegistry, PoolRepository, ScreenedActivity,
+    ScreenerError,
 };
 pub use registry::ChainPoolRegistry;
 pub use scan::{NoScans, ScanBoard, ScanJob, ScanObserver, Transfer, report_transfer};
+pub use screener::{ActivityReport, screen_activity};
 pub use store::StoringEthTxSource;

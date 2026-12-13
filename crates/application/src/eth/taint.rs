@@ -295,17 +295,43 @@ impl Default for TaintPolicy {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Direction {
+    #[default]
+    Forward,
+    Backward,
+}
+
+impl Direction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Direction::Forward => "forward",
+            Direction::Backward => "backward",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct TaintScope {
     pub seeds: HashSet<EthAddress>,
     pub tracked: HashSet<EthAddress>,
     pub sinks: HashSet<EthAddress>,
+    pub owners: HashSet<EthAddress>,
+    pub loose: bool,
 }
 
 impl TaintScope {
     fn holds(&self, address: &EthAddress) -> bool {
         (self.tracked.contains(address) || self.seeds.contains(address))
             && !self.sinks.contains(address)
+    }
+
+    fn unseen_tainted(&self, from: &EthAddress, sender: &EthAddress) -> bool {
+        self.seeds.contains(from) && (self.loose || from == sender)
+    }
+
+    fn receipt_tainted(&self, to: &EthAddress) -> bool {
+        self.seeds.contains(to) && !self.owners.contains(to)
     }
 }
 
@@ -613,6 +639,242 @@ pub fn trace(flows: &[TxFlow], scope: &TaintScope, policy: TaintPolicy) -> Taint
     }
 }
 
+const DEADLINE_PASSES: usize = 16;
+
+#[derive(Clone, Debug)]
+pub struct Origin {
+    address: EthAddress,
+    asset: Asset,
+    amount: U256,
+    upstream: bool,
+}
+
+impl Origin {
+    pub fn address(&self) -> &EthAddress {
+        &self.address
+    }
+
+    pub fn asset(&self) -> &Asset {
+        &self.asset
+    }
+
+    pub fn amount(&self) -> U256 {
+        self.amount
+    }
+
+    pub fn upstream(&self) -> bool {
+        self.upstream
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Backtrace {
+    trace: TaintTrace,
+    origins: Vec<Origin>,
+    received: Vec<(Asset, U256)>,
+    considered: usize,
+}
+
+impl Backtrace {
+    pub fn trace(&self) -> &TaintTrace {
+        &self.trace
+    }
+
+    pub fn origins(&self) -> &[Origin] {
+        &self.origins
+    }
+
+    pub fn received(&self) -> &[(Asset, U256)] {
+        &self.received
+    }
+
+    pub fn considered(&self) -> usize {
+        self.considered
+    }
+}
+
+fn deadlines(
+    flows: &[TxFlow],
+    targets: &HashSet<EthAddress>,
+    tracked: &HashSet<EthAddress>,
+) -> HashMap<EthAddress, u64> {
+    let mut deadlines: HashMap<EthAddress, u64> =
+        targets.iter().map(|address| (*address, u64::MAX)).collect();
+    for _ in 0..DEADLINE_PASSES {
+        let mut changed = false;
+        for flow in flows {
+            let block = flow.meta.block_number();
+            for moved in &flow.moves {
+                if !tracked.contains(&moved.from) || targets.contains(&moved.from) {
+                    continue;
+                }
+                let Some(limit) = deadlines.get(&moved.to).copied() else {
+                    continue;
+                };
+                if block > limit {
+                    continue;
+                }
+                match deadlines.get(&moved.from) {
+                    Some(known) if *known >= block => {}
+                    _ => {
+                        deadlines.insert(moved.from, block);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    deadlines
+}
+
+fn feeders(
+    flows: &[TxFlow],
+    targets: &HashSet<EthAddress>,
+    tracked: &HashSet<EthAddress>,
+) -> HashMap<EthAddress, usize> {
+    let transit: HashSet<EthAddress> = flows.iter().flat_map(TxFlow::pools).copied().collect();
+    let deadlines = deadlines(flows, targets, tracked);
+    let mut fed: HashMap<EthAddress, usize> = HashMap::new();
+    for flow in flows {
+        let block = flow.meta.block_number();
+        for moved in &flow.moves {
+            let Some(deadline) = deadlines.get(&moved.to) else {
+                continue;
+            };
+            if block > *deadline
+                || targets.contains(&moved.from)
+                || transit.contains(&moved.from)
+                || moved.from == EthAddress::ZERO
+                || moved.amount.is_zero()
+            {
+                continue;
+            }
+            *fed.entry(moved.from).or_default() += 1;
+        }
+    }
+    fed
+}
+
+pub fn upstream(
+    flows: &[TxFlow],
+    targets: &HashSet<EthAddress>,
+    tracked: &HashSet<EthAddress>,
+) -> Vec<EthAddress> {
+    let mut found: Vec<EthAddress> = feeders(flows, targets, tracked)
+        .into_keys()
+        .filter(|address| !tracked.contains(address))
+        .collect();
+    found.sort_by_key(EthAddress::hex);
+    found
+}
+
+fn asset_order(asset: &Asset) -> String {
+    match asset {
+        Asset::Native => String::new(),
+        Asset::Token(token) => token.hex(),
+        Asset::Issued(id) => format!("~{id}"),
+    }
+}
+
+pub fn trace_back(
+    flows: &[TxFlow],
+    targets: &HashSet<EthAddress>,
+    tracked: &HashSet<EthAddress>,
+    sinks: &HashSet<EthAddress>,
+    policy: TaintPolicy,
+    max_origins: usize,
+) -> Backtrace {
+    let within: HashSet<EthAddress> = tracked.union(targets).copied().collect();
+    let mut candidates: Vec<(EthAddress, usize)> =
+        feeders(flows, targets, tracked).into_iter().collect();
+    candidates.sort_by(|left, right| {
+        right
+            .1
+            .cmp(&left.1)
+            .then_with(|| left.0.hex().cmp(&right.0.hex()))
+    });
+    let considered = candidates.len();
+    candidates.truncate(max_origins);
+
+    let mut received: HashMap<Asset, U256> = HashMap::new();
+    for flow in flows {
+        for moved in &flow.moves {
+            if targets.contains(&moved.to) && !targets.contains(&moved.from) {
+                let total = received.entry(moved.asset.clone()).or_default();
+                *total = total.saturating_add(moved.amount);
+            }
+        }
+    }
+
+    let mut origins = Vec::new();
+    for (candidate, _) in &candidates {
+        let owned = tracked.contains(candidate);
+        let scope = TaintScope {
+            seeds: HashSet::from([*candidate]),
+            tracked: within.clone(),
+            sinks: sinks
+                .iter()
+                .filter(|sink| *sink != candidate)
+                .copied()
+                .collect(),
+            owners: if owned {
+                HashSet::from([*candidate])
+            } else {
+                HashSet::new()
+            },
+            loose: true,
+        };
+        let traced = trace(flows, &scope, TaintPolicy { min_share_bps: 0 });
+        let mut got: HashMap<Asset, U256> = HashMap::new();
+        for moved in traced.moves() {
+            if targets.contains(&moved.to) && !targets.contains(&moved.from) {
+                let amount = got.entry(moved.asset.clone()).or_default();
+                *amount = amount.saturating_add(moved.tainted);
+            }
+        }
+        for (asset, amount) in got {
+            if !amount.is_zero() {
+                origins.push(Origin {
+                    address: *candidate,
+                    asset,
+                    amount,
+                    upstream: !owned,
+                });
+            }
+        }
+    }
+    origins.sort_by(|left, right| {
+        asset_order(&left.asset)
+            .cmp(&asset_order(&right.asset))
+            .then_with(|| right.amount.cmp(&left.amount))
+            .then_with(|| left.address.hex().cmp(&right.address.hex()))
+    });
+
+    let seeds: HashSet<EthAddress> = candidates.iter().map(|(address, _)| *address).collect();
+    let scope = TaintScope {
+        owners: seeds.intersection(tracked).copied().collect(),
+        sinks: sinks.difference(&seeds).copied().collect(),
+        seeds,
+        tracked: within.clone(),
+        loose: true,
+    };
+    let mut traced = trace(flows, &scope, policy);
+    traced.moves.retain(|moved| within.contains(&moved.to));
+
+    let mut received: Vec<(Asset, U256)> = received.into_iter().collect();
+    received.sort_by_key(|(asset, _)| asset_order(asset));
+
+    Backtrace {
+        trace: traced,
+        origins,
+        received,
+        considered,
+    }
+}
+
 fn significant(amount: U256, tainted: U256, policy: TaintPolicy) -> bool {
     !tainted.is_zero()
         && tainted.saturating_mul(U256::from(FULL_SHARE_BPS))
@@ -669,7 +931,7 @@ fn pass(
                 passed_through(flow, fed, &moved.from, &moved.asset, Part::Total),
             )
         } else if scope.holds(&moved.from) {
-            let unseen_tainted = scope.seeds.contains(&moved.from) && moved.from == flow.sender;
+            let unseen_tainted = scope.unseen_tainted(&moved.from, &flow.sender);
             lasting
                 .entry(from_key)
                 .or_insert_with_key(|key| held.get(key).copied().unwrap_or_default())
@@ -682,7 +944,7 @@ fn pass(
         };
 
         let to_key = (moved.to, moved.asset.clone());
-        let given = if scope.seeds.contains(&moved.to) {
+        let given = if scope.receipt_tainted(&moved.to) {
             moved.amount
         } else {
             taken
@@ -834,8 +1096,133 @@ mod tests {
         TaintScope {
             seeds: HashSet::from([address(SEED)]),
             tracked: tracked.iter().copied().map(address).collect(),
-            sinks: HashSet::new(),
+            ..TaintScope::default()
         }
+    }
+
+    fn set(bytes: &[u8]) -> HashSet<EthAddress> {
+        bytes.iter().copied().map(address).collect()
+    }
+
+    fn origin_of(back: &Backtrace, who: u8) -> U256 {
+        back.origins()
+            .iter()
+            .filter(|origin| *origin.address() == address(who))
+            .map(Origin::amount)
+            .fold(U256::ZERO, U256::saturating_add)
+    }
+
+    const TARGET: u8 = 0x7a;
+
+    #[test]
+    fn upstream_walks_back_one_layer_at_a_time() {
+        let flows = vec![
+            flow(1, 1, 0x0a, vec![moved(usdc(), 0x0a, 0x0c, 100)]),
+            flow(2, 2, 0x0b, vec![moved(usdc(), 0x0b, 0x0c, 100)]),
+            flow(3, 3, 0x0c, vec![moved(usdc(), 0x0c, TARGET, 100)]),
+        ];
+
+        assert_eq!(
+            upstream(&flows, &set(&[TARGET]), &HashSet::new()),
+            vec![address(0x0c)]
+        );
+        assert_eq!(
+            upstream(&flows, &set(&[TARGET]), &set(&[0x0c])),
+            vec![address(0x0a), address(0x0b)]
+        );
+    }
+
+    #[test]
+    fn a_mixed_balance_splits_the_sources_pro_rata() {
+        let flows = vec![
+            flow(1, 1, 0x0a, vec![moved(usdc(), 0x0a, 0x0c, 100)]),
+            flow(2, 2, 0x0b, vec![moved(usdc(), 0x0b, 0x0c, 300)]),
+            flow(3, 3, 0x0c, vec![moved(usdc(), 0x0c, TARGET, 200)]),
+        ];
+
+        let back = trace_back(
+            &flows,
+            &set(&[TARGET]),
+            &set(&[0x0c]),
+            &HashSet::new(),
+            everything(),
+            16,
+        );
+
+        assert_eq!(origin_of(&back, 0x0a), U256::from(50));
+        assert_eq!(origin_of(&back, 0x0b), U256::from(150));
+        assert_eq!(origin_of(&back, 0x0c), U256::ZERO);
+        assert_eq!(back.received(), &[(usdc(), U256::from(200))]);
+        assert!(
+            back.trace()
+                .moves()
+                .iter()
+                .any(|moved| *moved.to() == address(TARGET))
+        );
+    }
+
+    #[test]
+    fn money_that_arrives_after_the_payment_is_not_a_source() {
+        let flows = vec![
+            flow(1, 1, 0x0c, vec![moved(usdc(), 0x0c, TARGET, 100)]),
+            flow(2, 2, 0x0a, vec![moved(usdc(), 0x0a, 0x0c, 100)]),
+        ];
+
+        assert!(upstream(&flows, &set(&[TARGET]), &set(&[0x0c])).is_empty());
+        let back = trace_back(
+            &flows,
+            &set(&[TARGET]),
+            &set(&[0x0c]),
+            &HashSet::new(),
+            everything(),
+            16,
+        );
+
+        assert_eq!(origin_of(&back, 0x0a), U256::ZERO);
+        assert_eq!(origin_of(&back, 0x0c), U256::from(100));
+        assert!(back.origins().iter().all(|origin| !origin.upstream()));
+    }
+
+    #[test]
+    fn a_sink_is_a_source_but_does_not_pass_older_funds_through() {
+        let flows = vec![
+            flow(1, 1, 0x0a, vec![moved(usdc(), 0x0a, 0x0e, 100)]),
+            flow(2, 2, 0x0e, vec![moved(usdc(), 0x0e, TARGET, 100)]),
+        ];
+
+        let back = trace_back(
+            &flows,
+            &set(&[TARGET]),
+            &HashSet::new(),
+            &set(&[0x0e]),
+            everything(),
+            16,
+        );
+
+        assert_eq!(origin_of(&back, 0x0e), U256::from(100));
+        assert_eq!(origin_of(&back, 0x0a), U256::ZERO);
+    }
+
+    #[test]
+    fn only_the_busiest_sources_are_followed() {
+        let flows = vec![
+            flow(1, 1, 0x0a, vec![moved(usdc(), 0x0a, TARGET, 10)]),
+            flow(2, 2, 0x0b, vec![moved(usdc(), 0x0b, TARGET, 10)]),
+            flow(3, 3, 0x0b, vec![moved(usdc(), 0x0b, TARGET, 10)]),
+        ];
+
+        let back = trace_back(
+            &flows,
+            &set(&[TARGET]),
+            &HashSet::new(),
+            &HashSet::new(),
+            everything(),
+            1,
+        );
+
+        assert_eq!(back.considered(), 2);
+        assert_eq!(origin_of(&back, 0x0b), U256::from(20));
+        assert_eq!(origin_of(&back, 0x0a), U256::ZERO);
     }
 
     fn everything() -> TaintPolicy {

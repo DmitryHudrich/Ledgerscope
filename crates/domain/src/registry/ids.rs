@@ -15,3 +15,4 @@ id!(FieldId, now_v7);
 id!(FactId, now_v7);
 id!(RelationId, now_v7);
 id!(ClaimId, now_v7);
+id!(DismissalId, now_v7);

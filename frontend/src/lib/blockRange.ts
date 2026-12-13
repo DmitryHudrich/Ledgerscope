@@ -66,3 +66,23 @@ export function indexedWithin(ranges: Array<{ from_block: number; to_block: numb
   }
   return picked.sort((a, b) => a.from - b.from);
 }
+
+export function mergeSpans(spans: BlockSpan[]): BlockSpan[] {
+  const sorted = spans
+    .map((span) => ({ ...span, from: Math.min(span.from, span.to), to: Math.max(span.from, span.to) }))
+    .sort((a, b) => a.from - b.from);
+  const merged: BlockSpan[] = [];
+  for (const span of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && span.from <= last.to + 1) {
+      merged[merged.length - 1] = { ...last, to: Math.max(last.to, span.to), exact: (last.exact ?? false) && (span.exact ?? false) };
+    } else {
+      merged.push(span);
+    }
+  }
+  return merged;
+}
+
+export function spanBlocks(spans: BlockSpan[]): number {
+  return spans.reduce((total, span) => total + Math.abs(span.to - span.from) + 1, 0);
+}

@@ -13,7 +13,7 @@ import {
 } from '../lib/format';
 import { assetLabel, sortedAssets, type GraphModel, type GraphNode, type TaintRole } from '../graph/model';
 import { getPrimarySystemLabel } from '../graph/labels';
-import { IconChevron, IconCopy, IconTable, IconTarget } from './Icons';
+import { IconChevron, IconCopy, IconFlow, IconTable, IconTarget } from './Icons';
 import { TagList } from './TagList';
 import { BlockSpanText } from './BlockSpanText';
 import { CopyAddress } from './CopyAddress';
@@ -39,13 +39,16 @@ interface Props {
   buildFeedback: { kind: 'success' | 'info' | 'error'; message: string } | null;
   onCenter: (id: string) => void;
   onShowTransactions: () => void;
+  onTrace?: () => void;
+  tracing?: boolean;
   labelsSlot?: ReactNode;
   actionsSlot?: ReactNode;
   onPickTag?: (key: string) => void;
 }
 
 const TAINT_ROLE: Record<TaintRole, string> = {
-  seed: 'source',
+  seed: 'traced address',
+  origin: 'source of the traced funds',
   holder: 'holds tainted funds',
   sink: 'exit, not followed',
   transit: 'pool, converts in the same tx',
@@ -53,7 +56,8 @@ const TAINT_ROLE: Record<TaintRole, string> = {
 };
 
 const TAINT_HINT: Record<TaintRole, string> = {
-  seed: 'Everything this address sends counts as tainted.',
+  seed: 'The trace starts here: what it sends is followed forward, what it received is split between its sources.',
+  origin: 'Part of the traced funds started here.',
   holder: 'Tainted funds arrived here.',
   sink: 'A labeled address: taint stops here.',
   transit: 'Tainted funds were swapped here within one transaction.',
@@ -88,6 +92,8 @@ export function DetailsDrawer({
   buildFeedback,
   onCenter,
   onShowTransactions,
+  onTrace,
+  tracing = false,
   labelsSlot,
   onPickTag,
   actionsSlot,
@@ -97,7 +103,7 @@ export function DetailsDrawer({
   const [peersOpen, setPeersOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const taintRows = useMemo(() => {
-    const keys = new Set([...node.taintIn.keys(), ...node.taintHeld.keys()]);
+    const keys = new Set([...node.taintIn.keys(), ...node.taintHeld.keys(), ...node.taintFunded.keys()]);
     return [...keys].map((key) => {
       const flow = node.assetsIn.get(key) ?? node.assetsOut.get(key) ?? model.stats.assets.find((asset) => asset.key === key);
       return {
@@ -106,6 +112,7 @@ export function DetailsDrawer({
         decimals: flow?.decimals ?? 18,
         received: node.taintIn.get(key) ?? 0n,
         held: node.taintHeld.get(key) ?? 0n,
+        funded: node.taintFunded.get(key) ?? 0n,
       };
     });
   }, [node, model]);
@@ -230,6 +237,7 @@ export function DetailsDrawer({
                     <th>Asset</th>
                     <th className="num">Tainted in</th>
                     <th className="num">Still held</th>
+                    {taintRows.some((row) => row.funded > 0n) && <th className="num">Funded</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -243,6 +251,11 @@ export function DetailsDrawer({
                       </td>
                       <td className="num">{formatUnits(row.received, row.decimals)}</td>
                       <td className="num">{row.held > 0n ? formatUnits(row.held, row.decimals) : '—'}</td>
+                      {taintRows.some((other) => other.funded > 0n) && (
+                        <td className="num" title="How much of what the traced address received came from here">
+                          {row.funded > 0n ? formatUnits(row.funded, row.decimals) : '—'}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -321,15 +334,27 @@ export function DetailsDrawer({
           </MetaList>
 
           <div className="mt-4">
-            <Button
-              variant="primary"
-              className="w-full"
-              disabled={buildingFromHere || buildFromHereDisabled}
-              title={buildFromHereHint ?? undefined}
-              onClick={onBuildFromHere}
-            >
-              {buildingFromHere ? 'Building…' : 'Build from here'}
-            </Button>
+            <div className="flex gap-1.5">
+              <Button
+                variant="primary"
+                className="min-w-0 flex-1"
+                disabled={buildingFromHere || buildFromHereDisabled}
+                title={buildFromHereHint ?? undefined}
+                onClick={onBuildFromHere}
+              >
+                {buildingFromHere ? 'Building…' : 'Build from here'}
+              </Button>
+              {onTrace && (
+                <Button
+                  className="px-2"
+                  disabled={tracing}
+                  title="Trace funds: where they went and where they came from"
+                  onClick={onTrace}
+                >
+                  <IconFlow size={14} /> {tracing ? 'Tracing…' : 'Trace…'}
+                </Button>
+              )}
+            </div>
             {buildFromHereHint && (
               <p className="mb-0 mt-[6px] text-[11px] text-text-muted">
                 {buildFromHereHint}

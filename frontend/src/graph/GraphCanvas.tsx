@@ -20,10 +20,12 @@ import {
   findNodeAt,
   toWorld,
   type LabelMode,
+  type SceneEntityLink,
   type SceneFade,
   type SceneGroup,
   type Transform,
 } from './draw';
+import { timeScale, type TimeScale } from './timeScale';
 import type { GraphGroup } from '../lib/groups';
 import { assetLabel, netFlow, type GraphLink, type GraphModel, type GraphNode } from './model';
 import type { Annotation, AnnotationKind, AnnotationStyle, AnnotationTool } from './annotations';
@@ -66,10 +68,23 @@ interface Props {
   restoredLayoutVersion?: number;
   groups?: GraphGroup[];
   fade?: SceneFade | null;
+  showTransfers?: boolean;
+  entityLinks?: CanvasEntityLink[];
+  layout?: CanvasLayout;
   onSelect: (id: string | null, mode?: SelectMode) => void;
   onSelectLink: (id: string | null) => void;
   onSelectMany: (ids: Set<string>, mode?: SelectMode) => void;
   handle: RefObject<GraphHandle | null>;
+}
+
+export type CanvasLayout = 'graph' | 'timeline';
+
+export interface CanvasEntityLink {
+  id: string;
+  from: string;
+  to: string;
+  lines: string[];
+  relation: boolean;
 }
 
 const MIN_ZOOM = 0.04;
@@ -208,6 +223,9 @@ export function GraphCanvas({
   restoredLayoutVersion = 0,
   groups,
   fade = null,
+  showTransfers = true,
+  entityLinks,
+  layout = 'graph',
   onSelect,
   onSelectLink,
   onSelectMany,
@@ -223,6 +241,7 @@ export function GraphCanvas({
   const renderedModel = useRef<GraphModel | null>(null);
   const handledLayoutVersion = useRef(incrementalLayoutVersion);
   const handledRestoredVersion = useRef(restoredLayoutVersion);
+  const handledLayout = useRef(layout);
 
   const hoveredNode = useRef<GraphNode | null>(null);
   const hoveredLink = useRef<GraphLink | null>(null);
@@ -257,11 +276,19 @@ export function GraphCanvas({
     })
     .filter((group) => group.nodes.length > 0 || group.links.length > 0), [groups, model]);
 
-  const live = useRef({ model, palette, selectedId, selectedIds, selectedLinkId, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade });
-  live.current = { model, palette, selectedId, selectedIds, selectedLinkId, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade };
+  const sceneEntityLinks = useMemo<SceneEntityLink[]>(() => (entityLinks ?? []).flatMap((link) => {
+    const source = model.byId.get(link.from);
+    const target = model.byId.get(link.to);
+    if (!source || !target || source === target) return [];
+    return [{ id: link.id, source, target, lines: link.lines, relation: link.relation }];
+  }), [entityLinks, model]);
+  const axis = useRef<TimeScale | null>(null);
+
+  const live = useRef({ model, palette, selectedId, selectedIds, selectedLinkId, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks });
+  live.current = { model, palette, selectedId, selectedIds, selectedLinkId, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks };
   useEffect(() => {
     dirty.current = true;
-  }, [fade, sceneGroups, palette, selectedId, selectedIds, selectedLinkId, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow]);
+  }, [fade, sceneGroups, palette, selectedId, selectedIds, selectedLinkId, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, showTransfers, sceneEntityLinks]);
 
   const addressForm = useAddressForm();
   useEffect(() => {
@@ -272,9 +299,11 @@ export function GraphCanvas({
     const nodes = model.nodes;
     const previous = renderedModel.current;
     const fresh = previous ? nodes.filter((node) => !previous.byId.has(node.id)).length : nodes.length;
-    const reshaped = previous !== null && previous.nodes.length > 0 && fresh <= nodes.length * RESHAPE_SHARE;
+    const relaid = handledLayout.current !== layout;
+    handledLayout.current = layout;
+    const reshaped = !relaid && previous !== null && previous.nodes.length > 0 && fresh <= nodes.length * RESHAPE_SHARE;
     const preserveExisting =
-      (incrementalLayoutVersion !== handledLayoutVersion.current || reshaped) && previous !== null;
+      !relaid && (incrementalLayoutVersion !== handledLayoutVersion.current || reshaped) && previous !== null;
     handledLayoutVersion.current = incrementalLayoutVersion;
     const restoring = restoredLayoutVersion !== handledRestoredVersion.current;
     handledRestoredVersion.current = restoredLayoutVersion;
@@ -302,9 +331,27 @@ export function GraphCanvas({
     }
 
     const huge = nodes.length > HUGE_GRAPH;
-    const lastStep = nodes.reduce((last, node) => Math.max(last, node.taintStep), 0);
-    const column = (node: GraphNode) =>
-      node.taintStep >= 0 ? (node.taintStep - lastStep / 2) * TAINT_STEP_GAP : (lastStep / 2 + 1) * TAINT_STEP_GAP;
+    const timeline = layout === 'timeline'
+      ? timeScale(nodes.map((node) => node.firstSeen), Math.min(Math.max(1200, nodes.length * 16), 9000))
+      : null;
+    axis.current = timeline;
+    if (timeline && !restoring) {
+      for (const node of nodes) {
+        if (node.fx !== undefined && node.fx !== null) continue;
+        if (node.firstSeen > 0) node.x = timeline.x(node.firstSeen);
+      }
+    }
+    const stepped = nodes.filter((node) => node.taintStep !== null);
+    const center = stepped.length > 0
+      ? stepped.reduce((sum, node) => sum + (node.taintStep ?? 0), 0) / stepped.length
+      : 0;
+    const column = (node: GraphNode) => ((node.taintStep ?? 0) - center) * TAINT_STEP_GAP;
+    const xForce = timeline
+      ? forceX<GraphNode>((node) => (node.firstSeen > 0 ? timeline.x(node.firstSeen) : timeline.maxX + 160)).strength(0.9)
+      : model.taint && stepped.length > 0
+        ? forceX<GraphNode>((node) => (node.taintStep === null ? 0 : column(node)))
+          .strength((node) => (node.taintStep === null ? 0.035 : 0.3))
+        : forceX(0).strength(0.035);
     const sim = forceSimulation<GraphNode, GraphLink>(nodes)
       .force(
         'link',
@@ -320,8 +367,8 @@ export function GraphCanvas({
           .theta(huge ? 1.3 : 0.9),
       )
       .force('collide', forceCollide<GraphNode>((node) => node.r + 7).iterations(huge ? 1 : 2))
-      .force('x', model.taint ? forceX<GraphNode>(column).strength(0.3) : forceX(0).strength(0.035))
-      .force('y', forceY(0).strength(0.035))
+      .force('x', xForce)
+      .force('y', forceY(0).strength(timeline ? 0.06 : 0.035))
       .velocityDecay(0.42)
       .alphaDecay(0.045)
       .alphaMin(0.01);
@@ -361,7 +408,7 @@ export function GraphCanvas({
       sim.on('tick', null);
       sim.stop();
     };
-  }, [incrementalLayoutVersion, restoredLayoutVersion, model]);
+  }, [incrementalLayoutVersion, restoredLayoutVersion, model, layout]);
 
   useEffect(() => {
     const sim = simulation.current;
@@ -502,6 +549,9 @@ export function GraphCanvas({
         showFlow: state.showFlow,
         groups: state.sceneGroups,
         fade: state.fade,
+        showTransfers: state.showTransfers,
+        entityLinks: state.sceneEntityLinks,
+        timeAxis: axis.current,
         // The canvas owns the background so drawGrid uses the exact same
         // world transform as nodes and links rather than a screen-fixed CSS pattern.
         transparentBackground: false,
@@ -802,7 +852,7 @@ export function GraphCanvas({
         }
       }
       const node = findNodeAt(live.current.model, world, transform.current.k);
-      const link = node ? null : findLinkAt(live.current.model, world, transform.current.k);
+      const link = node || !live.current.showTransfers ? null : findLinkAt(live.current.model, world, transform.current.k);
       placeTooltip(point);
 
       if (node === hoveredNode.current && link === hoveredLink.current) return;
@@ -899,7 +949,7 @@ export function GraphCanvas({
         marquee.current = null;
       } else if (wasClick && downAt) {
         const world = toWorld(transform.current, downAt.x, downAt.y);
-        const link = findLinkAt(live.current.model, world, transform.current.k);
+        const link = live.current.showTransfers ? findLinkAt(live.current.model, world, transform.current.k) : null;
         onSelectLink(link?.id ?? null);
       }
 
@@ -1023,7 +1073,7 @@ export function GraphCanvas({
       )}
       <div
         ref={tooltipRef}
-        className="pointer-events-none absolute left-0 top-0 z-15 min-w-[176px] max-w-[260px] rounded-ui border border-hairline-strong bg-surface-1 px-[11px] py-[9px] opacity-0 shadow-pop transition-opacity duration-90 data-[visible=true]:opacity-100"
+        className="pointer-events-none absolute left-0 top-0 z-15 w-max min-w-[176px] max-w-[min(340px,calc(100%-24px))] rounded-ui border border-hairline-strong bg-surface-1 px-[11px] py-[9px] opacity-0 shadow-pop transition-opacity duration-90 data-[visible=true]:opacity-100"
         role="tooltip"
         aria-hidden={hover === null}
         data-visible={hover !== null}
@@ -1070,14 +1120,14 @@ function NodeTip({ node, ips }: { node: GraphNode; ips?: IpWalletLink[] }) {
         </span>
       </div>
       {systemLabel && (
-        <div className="mt-[3px] max-w-[260px] break-words text-[13px] font-semibold text-text-primary">
+        <div className="mt-[3px] break-words text-[13px] font-semibold text-text-primary">
           {systemLabel.value}
         </div>
       )}
       <div className="mb-[7px] mt-[3px] break-all font-mono-ui text-xs text-text-secondary">
         {shortAddress(node.id, 12, 8)}
       </div>
-      <dl className="m-0 grid gap-[3px] text-xs [&>div]:flex [&>div]:justify-between [&>div]:gap-3 [&_dd]:m-0 [&_dd]:tabular-nums [&_dt]:text-text-muted">
+      <dl className="m-0 grid gap-[3px] text-xs [&>div]:flex [&>div]:items-baseline [&>div]:justify-between [&>div]:gap-3 [&_dt]:min-w-0 [&_dt]:truncate [&_dd]:shrink-0 [&_dd]:whitespace-nowrap [&_dd]:m-0 [&_dd]:tabular-nums [&_dt]:text-text-muted">
         <div>
           <dt>In</dt>
           <dd>
@@ -1098,7 +1148,7 @@ function NodeTip({ node, ips }: { node: GraphNode; ips?: IpWalletLink[] }) {
       {ips && ips.length > 0 && (
         <div className="mt-[7px] border-t border-hairline pt-[7px]">
           <div className="mb-[3px] text-[10px] uppercase tracking-[0.07em] text-series-focus">IP (TLS)</div>
-          <dl className="m-0 grid gap-[3px] text-xs [&>div]:flex [&>div]:justify-between [&>div]:gap-3 [&_dd]:m-0 [&_dd]:tabular-nums [&_dt]:font-mono-ui">
+          <dl className="m-0 grid gap-[3px] text-xs [&>div]:flex [&>div]:items-baseline [&>div]:justify-between [&>div]:gap-3 [&_dt]:min-w-0 [&_dt]:truncate [&_dd]:shrink-0 [&_dd]:whitespace-nowrap [&_dd]:m-0 [&_dd]:tabular-nums [&_dt]:font-mono-ui">
             {ips.slice(0, 3).map((link) => (
               <div key={link.src_ip}>
                 <dt>{link.src_ip}</dt>
@@ -1109,7 +1159,7 @@ function NodeTip({ node, ips }: { node: GraphNode; ips?: IpWalletLink[] }) {
         </div>
       )}
       {tokens.length > 0 && (
-        <dl className="m-0 mt-[7px] grid gap-[3px] border-t border-hairline pt-[7px] text-xs [&>div]:flex [&>div]:justify-between [&>div]:gap-3 [&_dd]:m-0 [&_dd]:tabular-nums [&_dt]:font-mono-ui [&_dt]:text-series-token">
+        <dl className="m-0 mt-[7px] grid gap-[3px] border-t border-hairline pt-[7px] text-xs [&>div]:flex [&>div]:items-baseline [&>div]:justify-between [&>div]:gap-3 [&_dt]:min-w-0 [&_dt]:truncate [&_dd]:shrink-0 [&_dd]:whitespace-nowrap [&_dd]:m-0 [&_dd]:tabular-nums [&_dt]:font-mono-ui [&_dt]:text-series-token">
           {tokens.slice(0, TIP_ASSETS).map((flow) => (
             <div key={flow.key}>
               <dt>{assetLabel(flow)}</dt>
@@ -1144,7 +1194,7 @@ function LinkTip({ link }: { link: GraphLink }) {
       <div className="mb-[7px] mt-[3px] break-all font-mono-ui text-xs">
         {shortAddress(link.source.id, 8, 4)} → {shortAddress(link.target.id, 8, 4)}
       </div>
-      <dl className="m-0 grid gap-[3px] text-xs [&>div]:flex [&>div]:justify-between [&>div]:gap-3 [&_dd]:m-0 [&_dd]:tabular-nums [&_dt]:text-text-muted">
+      <dl className="m-0 grid gap-[3px] text-xs [&>div]:flex [&>div]:items-baseline [&>div]:justify-between [&>div]:gap-3 [&_dt]:min-w-0 [&_dt]:truncate [&_dd]:shrink-0 [&_dd]:whitespace-nowrap [&_dd]:m-0 [&_dd]:tabular-nums [&_dt]:text-text-muted">
         {swaps.slice(0, TIP_ASSETS).map((swap, index) => (
           <div key={index}>
             <dt>{swapSummary(swap)}</dt>

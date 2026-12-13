@@ -1,10 +1,10 @@
 import { call, failure } from './client';
 import type { UserLabel } from './account';
+import { registryChanged } from '../lib/registryEvents';
 
 export type Risk = 'none' | 'low' | 'medium' | 'high' | 'severe';
 export type EntityKind = 'organization' | 'person' | 'protocol' | 'unknown_actor';
 export type AddressRole = 'deposit' | 'hot_wallet' | 'cold_wallet' | 'sweeper' | 'withdrawal' | 'contract' | 'personal' | 'unknown';
-export type Heuristic = 'common_input_ownership' | 'change_detection' | 'deposit_pattern' | 'common_funder' | 'common_deployer' | 'behavioral' | 'manual';
 export type Method = 'direct_test_tx' | 'partner' | 'law_enforcement' | 'osint' | 'sanctions_list' | 'heuristic' | 'manual';
 export type FieldKind = 'text' | 'url' | 'email' | 'phone' | 'handle' | 'date' | 'country' | 'enum';
 export type RelationKind = 'member_of' | 'founder_of' | 'owner_of' | 'controls' | 'alias_of' | 'same_as' | 'associated_with';
@@ -106,26 +106,6 @@ export interface EntityDetail {
   access: 'read' | 'write';
 }
 
-export interface Cluster {
-  id: string;
-  scope: ScopeInfo;
-  chain_id: number;
-  size: number;
-  created_by: string;
-  created_at: string;
-  updated_at: string;
-  retired_at: string | null;
-  merged_into: string | null;
-}
-
-export interface Member {
-  chain_id: number;
-  address: string;
-  heuristic: Heuristic;
-  added_by_op: string;
-  added_at: string;
-}
-
 export interface Operation {
   id: string;
   scope: ScopeInfo;
@@ -185,7 +165,6 @@ export interface AddressInfo {
   risk: Risk | null;
   attribution: Effective | null;
   attributions: Effective[];
-  conflict: boolean;
   labels: UserLabel[];
 }
 
@@ -257,7 +236,6 @@ export interface NewAttribution extends ProvenanceRequest {
   role?: AddressRole;
   valid_from?: string | null;
   valid_to?: string | null;
-  accept_conflict?: boolean;
 }
 
 export interface NewField {
@@ -274,14 +252,106 @@ export interface NewField {
 
 export type FieldPatch = Partial<Omit<NewField, 'scope' | 'key' | 'kind'>>;
 
+export interface GraphMember {
+  address: string;
+  path: AttributionPath;
+  role: AddressRole;
+  provenance: Provenance;
+  cluster_id: string | null;
+  primary: boolean;
+}
+
+export interface GraphEntity {
+  entity: Entity;
+  members: GraphMember[];
+  facts: Fact[];
+  relations: Relation[];
+}
+
+export interface EntityLink {
+  from: string;
+  to: string;
+  kind: 'field' | 'relation';
+  key: string;
+  label: string;
+  value: string | null;
+  relation_id: string | null;
+  provenance: Provenance[];
+}
+
+export interface LinkSuggestion {
+  from: string;
+  to: string;
+  basis: string;
+  label: string;
+  value: string;
+}
+
+export interface LinkDismissal extends LinkSuggestion {
+  id: string;
+  created_at: string;
+}
+
+export interface GraphEntities {
+  chain_id: number;
+  entities: GraphEntity[];
+  links: EntityLink[];
+  suggestions: LinkSuggestion[];
+  dismissed: LinkDismissal[];
+  unattributed: number;
+  truncated: boolean;
+}
+
+export interface InterplayTransfer {
+  tx_hash: string;
+  timestamp: number;
+  from: string;
+  to: string;
+  asset: string;
+  amount: string;
+}
+
+export interface PairFlow {
+  from: string;
+  to: string;
+  asset: string;
+  amount: string;
+  count: number;
+  first: number;
+  last: number;
+}
+
+export type InterplaySignal = 'forwarder' | 'round_trip' | 'recurring' | 'layered' | 'shared_funder';
+
+export interface InterplayFinding {
+  signal: InterplaySignal;
+  directed: boolean;
+  from: string;
+  to: string;
+  via: string[];
+  txs: string[];
+  count: number;
+  first: number;
+  last: number;
+  detail: string;
+  confidence: number;
+  source: { kind: SourceKind; name: string; version: number };
+}
+
+export interface Interplay {
+  chain_id: number;
+  entities: Entity[];
+  pairs: PairFlow[];
+  findings: InterplayFinding[];
+  truncated: boolean;
+}
+
 export const RISKS: Risk[] = ['none', 'low', 'medium', 'high', 'severe'];
 export const ENTITY_KINDS: EntityKind[] = ['organization', 'person', 'protocol', 'unknown_actor'];
 export const ROLES: AddressRole[] = ['unknown', 'deposit', 'hot_wallet', 'cold_wallet', 'sweeper', 'withdrawal', 'contract', 'personal'];
 export const METHODS: Method[] = ['osint', 'direct_test_tx', 'partner', 'law_enforcement', 'sanctions_list', 'heuristic', 'manual'];
 export const FIELD_KINDS: FieldKind[] = ['text', 'url', 'email', 'phone', 'handle', 'date', 'country', 'enum'];
 export const RELATION_KINDS: RelationKind[] = ['member_of', 'founder_of', 'owner_of', 'controls', 'alias_of', 'same_as', 'associated_with'];
-export const HEURISTICS: Heuristic[] = ['manual', 'deposit_pattern', 'common_funder', 'common_deployer', 'behavioral'];
-
 export const KIND_TITLE: Record<EntityKind, string> = {
   organization: 'Organization',
   person: 'Person',
@@ -321,6 +391,7 @@ export function flattenCategories(tree: Category[], depth = 0): Array<Category &
 }
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
+const READ_ONLY_POSTS = new Set(['/addresses/lookup', '/graph/entities', '/graph/entities/interplay']);
 
 async function send<T>(path: string, method: string, body?: unknown): Promise<T> {
   const response = await call(path, {
@@ -329,6 +400,7 @@ async function send<T>(path: string, method: string, body?: unknown): Promise<T>
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) throw await failure(response);
+  if (method !== 'GET' && !READ_ONLY_POSTS.has(path)) registryChanged();
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
@@ -357,7 +429,6 @@ export const registryApi = {
   entity: (id: string) => get<EntityDetail>(`/entities/${id}`),
   createEntity: (entity: NewEntity) => post<Entity>('/entities', entity),
   updateEntity: (id: string, change: EntityPatch) => patch<Entity>(`/entities/${id}`, change),
-  entityClusters: (id: string, chain?: number) => get<Cluster[]>(`/entities/${id}/clusters${query({ chain })}`),
   entityAttributions: (id: string, cursor?: string | null) =>
     get<Page<Attribution>>(`/entities/${id}/attributions${query({ cursor })}`),
   addFact: (entityId: string, fact: { scope: ScopeRequest; field: string; value: string; observed_at?: string | null } & ProvenanceRequest) =>
@@ -368,22 +439,9 @@ export const registryApi = {
   retireRelation: (entityId: string, relationId: string) => remove(`/entities/${entityId}/relations/${relationId}`),
 
   attribute: (attribution: NewAttribution) =>
-    post<{ attribution: Attribution; conflict: boolean; operation_id: string }>('/attributions', attribution),
+    post<{ attribution: Attribution; operation_id: string }>('/attributions', attribution),
   retireAttribution: (id: string, reason: string) =>
     remove<Operation>(`/attributions/${id}${query({ reason })}`),
-
-  createCluster: (cluster: { scope: ScopeRequest; chain: number; addresses: string[]; heuristic: Heuristic; reason: string }) =>
-    post<{ cluster: Cluster; operation: Operation }>('/clusters', cluster),
-  cluster: (id: string) => get<Cluster>(`/clusters/${id}`),
-  members: (id: string, cursor?: string | null) => get<Page<Member>>(`/clusters/${id}/addresses${query({ cursor, limit: 100 })}`),
-  addMembers: (id: string, addresses: string[], heuristic: Heuristic, reason: string) =>
-    post<{ cluster: Cluster; operation: Operation }>(`/clusters/${id}/addresses`, { addresses, heuristic, reason }),
-  history: (id: string, cursor?: string | null) => get<Page<Operation>>(`/clusters/${id}/history${query({ cursor })}`),
-  merge: (sourceIds: string[], reason: string, targetId?: string) =>
-    post<{ cluster: Cluster; operation: Operation }>('/clusters/merge', { source_ids: sourceIds, target_id: targetId, reason }),
-  split: (id: string, addresses: string[], reason: string) =>
-    post<{ cluster: Cluster; operation: Operation }>(`/clusters/${id}/split`, { addresses, reason }),
-  revert: (opId: string, reason: string) => post<Operation>(`/clusters/operations/${opId}/revert`, { reason }),
 
   categories: () => get<Category[]>('/categories'),
   createCategory: (category: { slug: string; name: string; parent_id?: string | null; default_risk: Risk }) =>
@@ -398,9 +456,16 @@ export const registryApi = {
   retireField: (id: string) => remove(`/identity/fields/${id}`),
 
   claims: (status?: ClaimStatus, cursor?: string | null) => get<Page<Claim>>(`/identity/claims${query({ status, cursor })}`),
-  acceptClaim: (id: string, note: string, acceptConflict = false) =>
-    post<Claim>(`/identity/claims/${id}/accept`, { note, accept_conflict: acceptConflict }),
+  acceptClaim: (id: string, note: string) =>
+    post<Claim>(`/identity/claims/${id}/accept`, { note }),
   rejectClaim: (id: string, note: string) => post<Claim>(`/identity/claims/${id}/reject`, { note }),
+
+  graphEntities: (chain: number, addresses: string[]) =>
+    post<GraphEntities>('/graph/entities', { chain, addresses }),
+  dismissSuggestion: (suggestion: LinkSuggestion) => post<LinkDismissal>('/graph/entities/dismissals', suggestion),
+  restoreSuggestion: (id: string) => remove(`/graph/entities/dismissals/${id}`),
+  interplay: (chain: number, transfers: InterplayTransfer[]) =>
+    post<Interplay>('/graph/entities/interplay', { chain, transfers }),
 
   apiKeys: () => get<ApiKey[]>('/api-keys'),
   createApiKey: (name: string, scope: KeyScope, sourceKind: SourceKind) =>

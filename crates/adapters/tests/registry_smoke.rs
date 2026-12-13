@@ -168,7 +168,7 @@ fn entity(scope: ScopeInput, kind: EntityKind, name: &str, categories: &[&str]) 
     }
 }
 
-fn on_address(byte: u8, entity: domain::registry::EntityId, conflict: bool) -> NewAttribution {
+fn on_address(byte: u8, entity: domain::registry::EntityId) -> NewAttribution {
     NewAttribution {
         target: TargetInput::Address {
             chain_id: 1,
@@ -179,7 +179,6 @@ fn on_address(byte: u8, entity: domain::registry::EntityId, conflict: bool) -> N
         provenance: provenance(Method::DirectTestTx, 0.98),
         valid_from: None,
         valid_to: None,
-        accept_conflict: conflict,
     }
 }
 
@@ -283,14 +282,9 @@ async fn the_registry_resolves_clusters_entities_and_reverts() {
 
     let direct = h
         .attributions
-        .create(
-            &alice,
-            &ScopeInput::Global,
-            on_address(1, binance.id, false),
-        )
+        .create(&alice, &ScopeInput::Global, on_address(1, binance.id))
         .await
         .unwrap();
-    assert!(!direct.conflict);
 
     let resolved = h
         .attributions
@@ -318,33 +312,18 @@ async fn the_registry_resolves_clusters_entities_and_reverts() {
         provenance: provenance(Method::Osint, 0.4),
         valid_from: None,
         valid_to: None,
-        accept_conflict: false,
     };
-    assert!(matches!(
-        h.attributions
-            .create(&alice, &ScopeInput::Global, rival.clone())
-            .await,
-        Err(AccountError::Conflict(_))
-    ));
     let kept = h
         .attributions
-        .create(
-            &alice,
-            &ScopeInput::Global,
-            NewAttribution {
-                accept_conflict: true,
-                ..rival
-            },
-        )
+        .create(&alice, &ScopeInput::Global, rival)
         .await
         .unwrap();
-    assert!(kept.conflict);
     let resolved = h
         .attributions
         .resolve(&dave, &[(1, address(2))], None)
         .await
         .unwrap();
-    assert!(resolved[0].conflict);
+    assert_eq!(resolved[0].entities.len(), 2);
     assert_eq!(resolved[0].attributions.len(), 2);
 
     h.attributions
@@ -356,7 +335,7 @@ async fn the_registry_resolves_clusters_entities_and_reverts() {
         .resolve(&dave, &[(1, address(2))], None)
         .await
         .unwrap();
-    assert!(!resolved[0].conflict);
+    assert_eq!(resolved[0].entities.len(), 1);
 
     let (split, split_op) = h
         .clusters
@@ -495,12 +474,12 @@ async fn the_registry_resolves_clusters_entities_and_reverts() {
         .unwrap();
     assert!(matches!(
         h.attributions
-            .create(&bob, &team_scope, on_address(1, suspect.id, false))
+            .create(&bob, &team_scope, on_address(1, suspect.id))
             .await,
         Err(AccountError::Conflict(_))
     ));
     h.attributions
-        .create(&bob, &team_scope, on_address(1, suspect.id, true))
+        .create(&bob, &team_scope, on_address(1, suspect.id))
         .await
         .unwrap();
     let seen_by_carol = h
@@ -509,7 +488,7 @@ async fn the_registry_resolves_clusters_entities_and_reverts() {
         .await
         .unwrap();
     assert_eq!(seen_by_carol[0].attributions.len(), 2);
-    assert!(seen_by_carol[0].conflict);
+    assert_eq!(seen_by_carol[0].entities.len(), 2);
     let seen_by_dave = h
         .attributions
         .resolve(&dave, &[(1, address(1))], None)
@@ -644,7 +623,7 @@ async fn the_registry_resolves_clusters_entities_and_reverts() {
             &ScopeInput::Global,
             ClaimPayload::Attribution(NewAttribution {
                 provenance: provenance(Method::SanctionsList, 0.5),
-                ..on_address(7, garantex.id, false)
+                ..on_address(7, garantex.id)
             }),
         )
         .await
@@ -652,7 +631,7 @@ async fn the_registry_resolves_clusters_entities_and_reverts() {
     assert_eq!(unsure.status, ClaimStatus::Pending);
     let accepted = h
         .claims
-        .accept(&alice, unsure.id, "checked against the sdn list", false)
+        .accept(&alice, unsure.id, "checked against the sdn list")
         .await
         .unwrap();
     assert_eq!(accepted.status, ClaimStatus::Accepted);

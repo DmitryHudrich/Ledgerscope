@@ -1,11 +1,11 @@
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use reqwest::{Client, Url};
+use reqwest::{Client, Url, header::HeaderMap};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-use super::Dialect;
+use super::{Dialect, NodeHeader, headers_for};
 use crate::eth::tron;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(4);
@@ -29,6 +29,7 @@ pub async fn all(
     chain_id: u64,
     dialect: Dialect,
     probes: &Semaphore,
+    headers: &[NodeHeader],
 ) -> Vec<Probed> {
     futures::stream::iter(candidates)
         .map(|candidate| async move {
@@ -36,7 +37,8 @@ pub async fn all(
                 .acquire()
                 .await
                 .expect("the semaphore is never closed");
-            match one(http, &candidate.url, chain_id, dialect).await {
+            let extra = headers_for(headers, &candidate.url);
+            match checked(http, &candidate.url, chain_id, dialect, extra).await {
                 Ok((latency, head)) => Some(Probed {
                     url: candidate.url,
                     own: candidate.own,
@@ -66,9 +68,19 @@ pub async fn one(
     chain_id: u64,
     dialect: Dialect,
 ) -> Result<(Duration, u64), String> {
+    checked(http, url, chain_id, dialect, HeaderMap::new()).await
+}
+
+async fn checked(
+    http: &Client,
+    url: &Url,
+    chain_id: u64,
+    dialect: Dialect,
+    extra: HeaderMap,
+) -> Result<(Duration, u64), String> {
     match dialect {
         Dialect::EvmJsonRpc => evm(http, url, chain_id).await,
-        Dialect::TronHttp => tron_node(http, url, chain_id).await,
+        Dialect::TronHttp => tron_node(http, url, chain_id, &extra).await,
     }
 }
 
@@ -79,6 +91,7 @@ pub async fn served_chain(http: &Client, url: &Url, dialect: Dialect) -> Result<
                 http,
                 url.as_str(),
                 json!({"jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": []}),
+                &HeaderMap::new(),
             )
             .await?;
             answer["result"]
@@ -86,15 +99,18 @@ pub async fn served_chain(http: &Client, url: &Url, dialect: Dialect) -> Result<
                 .and_then(|hex| u64::from_str_radix(hex.trim_start_matches("0x"), 16).ok())
                 .ok_or_else(|| "no eth_chainId in the answer".to_owned())
         }
-        Dialect::TronHttp => tron_chain(http, url.as_str().trim_end_matches('/')).await,
+        Dialect::TronHttp => {
+            tron_chain(http, url.as_str().trim_end_matches('/'), &HeaderMap::new()).await
+        }
     }
 }
 
-async fn tron_chain(http: &Client, base: &str) -> Result<u64, String> {
+async fn tron_chain(http: &Client, base: &str, extra: &HeaderMap) -> Result<u64, String> {
     let genesis = post(
         http,
         &format!("{base}/wallet/getblockbynum"),
         json!({ "num": 0 }),
+        extra,
     )
     .await?;
     genesis["blockID"]
@@ -141,10 +157,15 @@ async fn evm(http: &Client, url: &Url, chain_id: u64) -> Result<(Duration, u64),
     Ok((latency, head))
 }
 
-async fn tron_node(http: &Client, url: &Url, chain_id: u64) -> Result<(Duration, u64), String> {
+async fn tron_node(
+    http: &Client,
+    url: &Url,
+    chain_id: u64,
+    extra: &HeaderMap,
+) -> Result<(Duration, u64), String> {
     let base = url.as_str().trim_end_matches('/');
 
-    let served = tron_chain(http, base).await?;
+    let served = tron_chain(http, base, extra).await?;
     if served != chain_id {
         return Err(format!("serves chain {served}, not {chain_id}"));
     }
@@ -154,6 +175,7 @@ async fn tron_node(http: &Client, url: &Url, chain_id: u64) -> Result<(Duration,
         http,
         &format!("{base}/wallet/getblock"),
         json!({ "detail": false }),
+        extra,
     )
     .await?;
     let latency = started.elapsed();
@@ -165,8 +187,9 @@ async fn tron_node(http: &Client, url: &Url, chain_id: u64) -> Result<(Duration,
     Ok((latency, head))
 }
 
-async fn post(http: &Client, url: &str, body: Value) -> Result<Value, String> {
+async fn post(http: &Client, url: &str, body: Value, extra: &HeaderMap) -> Result<Value, String> {
     http.post(url)
+        .headers(extra.clone())
         .timeout(PROBE_TIMEOUT)
         .json(&body)
         .send()

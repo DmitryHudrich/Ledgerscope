@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from 'react';
 
-import { ApiError } from '../../api/client';
 import type { Me } from '../../api/account';
 import {
   KIND_TITLE,
@@ -26,11 +25,10 @@ interface Props {
   preset?: { id: string; name: string } | null;
   startOpen?: boolean;
   onDone?: () => void;
-  onOpenCluster: (id: string) => void;
   onChanged: (address: string, info: AddressInfo) => void;
 }
 
-export function BulkRegistry({ me, chainId, addresses, readOnly, preset = null, startOpen = false, onDone, onOpenCluster, onChanged }: Props) {
+export function BulkRegistry({ me, chainId, addresses, readOnly, preset = null, startOpen = false, onDone, onChanged }: Props) {
   const [adding, setAdding] = useState(startOpen);
   const [picked, setPicked] = useState<{ id: string; name: string } | null>(preset);
   const [newName, setNewName] = useState<string | null>(null);
@@ -38,7 +36,6 @@ export function BulkRegistry({ me, chainId, addresses, readOnly, preset = null, 
   const [role, setRole] = useState<AddressRole>('unknown');
   const [scope, setScope] = useState('user');
   const [provenance, setProvenance] = useState<ProvenanceRequest>(DEFAULT_PROVENANCE);
-  const [conflicts, setConflicts] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -51,7 +48,6 @@ export function BulkRegistry({ me, chainId, addresses, readOnly, preset = null, 
     setNewName(null);
     setRole('unknown');
     setProvenance(DEFAULT_PROVENANCE);
-    setConflicts([]);
     onDone?.();
   };
 
@@ -75,7 +71,7 @@ export function BulkRegistry({ me, chainId, addresses, readOnly, preset = null, 
     }
   };
 
-  const attribute = (targets: string[], acceptConflict: boolean) => void attempt(async () => {
+  const attribute = (targets: string[]) => void attempt(async () => {
     let entityId = picked?.id;
     if (!entityId && newName) {
       const created = await registryApi.createEntity({ scope: scopeRequest(scope), kind: newKind, name: newName });
@@ -85,50 +81,24 @@ export function BulkRegistry({ me, chainId, addresses, readOnly, preset = null, 
     }
     if (!entityId) return;
     const id = entityId;
-    const rivals: string[] = [];
-    const outcome = await runBulk(targets, async (address) => {
-      try {
-        await registryApi.attribute({
-          scope: scopeRequest(scope),
-          target: { type: 'address', chain: chainId, address },
-          entity_id: id,
-          role,
-          ...provenance,
-          accept_conflict: acceptConflict,
-        });
-      } catch (cause) {
-        if (cause instanceof ApiError && cause.status === 409 && cause.message.includes('accept_conflict')) {
-          rivals.push(address);
-          return;
-        }
-        throw cause;
-      }
-    });
+    const outcome = await runBulk(targets, (address) => registryApi.attribute({
+      scope: scopeRequest(scope),
+      target: { type: 'address', chain: chainId, address },
+      entity_id: id,
+      role,
+      ...provenance,
+    }));
     await refresh(chainId);
-    setConflicts(rivals);
-    const saved = outcome.done - rivals.length;
-    if (outcome.failed.length > 0) setError(outcomeText({ ...outcome, done: saved }, 'attributed'));
-    else if (rivals.length === 0) {
-      setStatus(`Attributed ${saved} addresses`);
+    if (outcome.failed.length > 0) setError(outcomeText(outcome, 'attributed'));
+    else {
+      setStatus(`Attributed ${outcome.done} addresses`);
       reset();
     }
   });
 
-  const startCluster = () => void attempt(async () => {
-    const made = await registryApi.createCluster({
-      scope: scopeRequest(scope),
-      chain: chainId,
-      addresses,
-      heuristic: 'manual',
-      reason: 'started from a graph selection',
-    });
-    await refresh(chainId);
-    onOpenCluster(made.cluster.id);
-  });
-
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    attribute(addresses, false);
+    attribute(addresses);
   };
 
   return (
@@ -138,9 +108,6 @@ export function BulkRegistry({ me, chainId, addresses, readOnly, preset = null, 
         {!adding ? (
           <>
             <Button className="h-8" onClick={() => setAdding(true)}>Attribute {addresses.length} to an entity</Button>
-            <Button variant="ghost" className="h-7 justify-start px-1.5 text-xs" disabled={busy} onClick={startCluster}>
-              Start a cluster from {addresses.length} addresses
-            </Button>
           </>
         ) : (
           <form className="grid grid-cols-[minmax(0,1fr)] gap-1.5 rounded-ui-sm border border-hairline p-2" onSubmit={submit}>
@@ -167,12 +134,6 @@ export function BulkRegistry({ me, chainId, addresses, readOnly, preset = null, 
               <ScopePicker me={me} value={scope} onChange={setScope} />
             </div>
             <ProvenanceFields value={provenance} onChange={setProvenance} />
-            {conflicts.length > 0 && (
-              <div className="grid grid-cols-[minmax(0,1fr)] gap-1 rounded-ui-sm border border-critical p-1.5 text-[11px] text-critical">
-                <span>{conflicts.length} addresses already belong to another entity.</span>
-                <Button className="h-7 text-xs" disabled={busy} onClick={() => attribute(conflicts, true)}>Keep both and flag the conflict</Button>
-              </div>
-            )}
             <div className="flex gap-1.5">
               <Button type="submit" variant="primary" className="h-8 flex-1" disabled={busy || (!picked && !newName)}>
                 {busy ? 'Attributing…' : `Attribute ${addresses.length}`}

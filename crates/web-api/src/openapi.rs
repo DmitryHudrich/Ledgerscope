@@ -49,6 +49,7 @@ impl utoipa::Modify for ObserverAuth {
         routes::coverage,
         routes::head,
         routes::histogram,
+        routes::screener::activity,
         routes::auth::auth_config,
         routes::auth::register,
         routes::auth::login,
@@ -97,6 +98,10 @@ impl utoipa::Modify for ObserverAuth {
         routes::registry::create_attribution,
         routes::registry::attribution,
         routes::registry::retire_attribution,
+        routes::graph_entities::graph_entities,
+        routes::graph_entities::interplay,
+        routes::graph_entities::dismiss,
+        routes::graph_entities::restore,
         routes::entities::entities,
         routes::entities::create_entity,
         routes::entities::entity,
@@ -139,6 +144,7 @@ impl utoipa::Modify for ObserverAuth {
         (name = "chains", description = "Chains the server explores"),
         (name = "graph", description = "Address graph exploration"),
         (name = "coverage", description = "What the index already holds"),
+        (name = "screener", description = "When an address was active, read from an outside explorer"),
         (name = "auth", description = "Accounts and cookie sessions"),
         (name = "teams", description = "Teams, members and roles"),
         (name = "canvases", description = "Saved canvases, sharing and public links"),
@@ -168,6 +174,8 @@ mod tests {
         assert!(spec["paths"]["/graph"]["post"].is_object());
         assert!(spec["paths"]["/graph/low-level"]["post"].is_object());
         assert!(spec["paths"]["/graph/taint"]["post"].is_object());
+        assert!(spec["paths"]["/graph/entities"]["post"].is_object());
+        assert!(spec["paths"]["/graph/entities/interplay"]["post"].is_object());
         assert!(spec["paths"]["/coverage"]["get"].is_object());
         assert!(spec["paths"]["/coverage/histogram"]["get"].is_object());
         assert!(spec["paths"]["/auth/login"]["post"].is_object());

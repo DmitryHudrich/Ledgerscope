@@ -6,7 +6,7 @@ use std::{
     io,
     sync::{
         Arc, Mutex, OnceLock, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     task::{Context, Poll},
     time::Duration,
@@ -18,7 +18,7 @@ use alloy::{
 };
 use reqwest::{
     Client, Url,
-    header::{CONTENT_TYPE, RETRY_AFTER},
+    header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, RETRY_AFTER},
 };
 use serde_json::Value;
 use tokio::{sync::Semaphore, time::Instant};
@@ -39,6 +39,10 @@ use crate::eth::{
 };
 
 const MAX_ATTEMPTS: u32 = 5;
+const LIMITED_BUDGET: Duration = Duration::from_secs(120);
+const LIMITED_REST: Duration = Duration::from_secs(10);
+const STRIKE_PENALTY: Duration = Duration::from_millis(400);
+const MAX_STRIKES: u32 = 20;
 const MAX_HEAD_LAG: u64 = 5;
 const SATURATED_PENALTY: Duration = Duration::from_secs(1);
 const SHALLOW_PENALTY: Duration = Duration::from_secs(5);
@@ -71,6 +75,35 @@ pub struct RpcPoolConfig {
     pub seeds: Vec<Url>,
     pub exclude: Vec<String>,
     pub max_public: usize,
+    pub headers: Vec<NodeHeader>,
+}
+
+#[derive(Clone)]
+pub struct NodeHeader {
+    host: String,
+    name: HeaderName,
+    value: HeaderValue,
+}
+
+impl NodeHeader {
+    pub fn secret(host: &str, name: &str, value: &str) -> Option<Self> {
+        let mut value = HeaderValue::from_str(value.trim()).ok()?;
+        value.set_sensitive(true);
+        Some(Self {
+            host: host.to_ascii_lowercase(),
+            name: HeaderName::from_bytes(name.as_bytes()).ok()?,
+            value,
+        })
+    }
+}
+
+pub(crate) fn headers_for(headers: &[NodeHeader], url: &Url) -> HeaderMap {
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    headers
+        .iter()
+        .filter(|header| header.host == host)
+        .map(|header| (header.name.clone(), header.value.clone()))
+        .collect()
 }
 
 struct Tried<'a> {
@@ -89,6 +122,44 @@ struct NodeState {
     limiter: RateLimiter,
     unsupported: Mutex<HashSet<String>>,
     shallow: AtomicBool,
+    observed_us: AtomicU64,
+    strikes: AtomicU32,
+}
+
+impl NodeState {
+    fn answered(&self, latency: Duration) {
+        let sample = u64::try_from(latency.as_micros())
+            .unwrap_or(u64::MAX)
+            .max(1);
+        let _ = self
+            .observed_us
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+                Some(if old == 0 {
+                    sample
+                } else {
+                    (old.saturating_mul(7).saturating_add(sample)) / 8
+                })
+            });
+        self.strikes.store(0, Ordering::Relaxed);
+    }
+
+    fn struck(&self) {
+        let _ = self
+            .strikes
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+                Some((old + 1).min(MAX_STRIKES))
+            });
+    }
+
+    fn cost(&self, probed: Duration) -> Duration {
+        let observed = self.observed_us.load(Ordering::Relaxed);
+        let latency = if observed == 0 {
+            probed
+        } else {
+            Duration::from_micros(observed)
+        };
+        latency.saturating_add(STRIKE_PENALTY * self.strikes.load(Ordering::Relaxed))
+    }
 }
 
 struct Node {
@@ -254,6 +325,7 @@ impl RpcPool {
                 seeds: Vec::new(),
                 exclude: Vec::new(),
                 max_public: 0,
+                headers: Vec::new(),
             },
             None,
         );
@@ -297,6 +369,7 @@ impl RpcPool {
             chain_id,
             self.config.dialect,
             probes,
+            &self.config.headers,
         )
         .await;
         let chosen = self.choose(probed);
@@ -449,6 +522,8 @@ impl RpcPool {
             limiter: RateLimiter::new(self.config.rps),
             unsupported: Mutex::new(HashSet::new()),
             shallow: AtomicBool::new(false),
+            observed_us: AtomicU64::new(0),
+            strikes: AtomicU32::new(0),
         })
     }
 
@@ -487,13 +562,13 @@ impl RpcPool {
         *self.nodes.write().expect("the lock is never poisoned") = Arc::new(nodes);
     }
 
-    async fn pick(&self, method: &str, tried: &[Url]) -> Option<Arc<Node>> {
+    async fn pick(&self, method: &str, tried: &[Url], skip: &[Url]) -> Option<Arc<Node>> {
         let personal = self.personal_nodes();
         let nodes = self.snapshot();
         let supporting: Vec<&Arc<Node>> = personal
             .iter()
             .chain(nodes.iter())
-            .filter(|node| node.supports(method))
+            .filter(|node| node.supports(method) && !skip.contains(&node.url))
             .collect();
         let fresh: Vec<&Arc<Node>> = supporting
             .iter()
@@ -519,7 +594,9 @@ impl RpcPool {
             if node.state.shallow.load(Ordering::Relaxed) {
                 penalty += SHALLOW_PENALTY;
             }
-            let score = wait.saturating_add(node.latency).saturating_add(penalty);
+            let score = wait
+                .saturating_add(node.state.cost(node.latency))
+                .saturating_add(penalty);
 
             if best.is_none_or(|(best, _)| score < best) {
                 best = Some((score, node));
@@ -533,9 +610,10 @@ impl RpcPool {
         &self,
         path: &str,
         body: &Value,
-        useful: fn(&Value) -> bool,
+        useful: impl Fn(&Value) -> bool,
     ) -> io::Result<Value> {
         let path = path.trim_start_matches('/');
+        let useful = &useful;
 
         self.attempt(
             path,
@@ -549,6 +627,7 @@ impl RpcPool {
                     .http
                     .post(url)
                     .timeout(HTTP_TIMEOUT)
+                    .headers(headers_for(&self.config.headers, &node.url))
                     .header(CONTENT_TYPE, "application/json")
                     .body(payload)
                     .send()
@@ -614,6 +693,7 @@ impl RpcPool {
         let answer = self
             .http
             .post(node.url.clone())
+            .headers(headers_for(&self.config.headers, &node.url))
             .header(CONTENT_TYPE, "application/json")
             .body(payload)
             .send()
@@ -662,13 +742,23 @@ impl RpcPool {
     {
         let mut tried = Vec::new();
         let mut attempt = 1;
+        let mut failures = 0;
+        let mut skip: Vec<Url> = Vec::new();
+        let mut last_reason: Option<String> = None;
+        let began = Instant::now();
 
         loop {
-            let Some(node) = self.pick(method, &tried).await else {
-                return Err(give_up(format!(
-                    "no rpc node of chain {} serves {method}",
-                    self.config.chain_id
-                )));
+            let Some(node) = self.pick(method, &tried, &skip).await else {
+                return Err(give_up(match last_reason {
+                    Some(reason) if !skip.is_empty() => format!(
+                        "no rpc node of chain {} holds what {method} asked for, the last said: {reason}",
+                        self.config.chain_id
+                    ),
+                    _ => format!(
+                        "no rpc node of chain {} serves {method}",
+                        self.config.chain_id
+                    ),
+                }));
             };
 
             let permit = node.state.limiter.acquire(requests).await;
@@ -684,6 +774,7 @@ impl RpcPool {
 
             let retry = match answer {
                 Ok(answer) => {
+                    node.state.answered(shot.latency);
                     node.state.limiter.speed_up().await;
                     self.observe(&node, &shot, CallOutcome::Ok, None);
                     return Ok(answer);
@@ -696,7 +787,22 @@ impl RpcPool {
                 Err(Failure::Retry(retry)) => retry,
             };
 
-            let outcome = if attempt >= MAX_ATTEMPTS {
+            let exhausted = match retry.kind {
+                RetryKind::Limited => {
+                    node.state.struck();
+                    began.elapsed() >= LIMITED_BUDGET
+                }
+                RetryKind::Shallow | RetryKind::Unsupported => {
+                    skip.push(node.url.clone());
+                    false
+                }
+                RetryKind::Busy => {
+                    node.state.struck();
+                    failures += 1;
+                    failures >= MAX_ATTEMPTS
+                }
+            };
+            let outcome = if exhausted {
                 CallOutcome::GaveUp
             } else {
                 match retry.kind {
@@ -707,7 +813,7 @@ impl RpcPool {
             };
             self.observe(&node, &shot, outcome, Some(&retry.reason));
 
-            if attempt >= MAX_ATTEMPTS {
+            if exhausted {
                 tracing::warn!(
                     "chain {}: {method} gave up after {attempt} attempts, the last on {}: {}",
                     self.config.chain_id,
@@ -720,8 +826,11 @@ impl RpcPool {
                 )));
             }
 
-            self.cool_down(&node, method, &retry, attempt).await;
-            tried.push(node.url.clone());
+            self.cool_down(&node, method, &retry, failures.max(1)).await;
+            last_reason = Some(retry.reason);
+            if !tried.contains(&node.url) {
+                tried.push(node.url.clone());
+            }
             attempt += 1;
         }
     }
@@ -753,9 +862,13 @@ impl RpcPool {
                 if retry.kind == RetryKind::Limited {
                     node.state.limiter.slow_down().await;
                 }
-                let delay = retry.after.unwrap_or_else(|| backoff(attempt));
+                let delay = match (retry.after, retry.kind) {
+                    (Some(after), _) => after,
+                    (None, RetryKind::Limited) => LIMITED_REST,
+                    (None, _) => backoff(attempt),
+                };
                 tracing::debug!(
-                    "{method} attempt {attempt}/{MAX_ATTEMPTS} on {} failed ({}), resting it for {delay:?}",
+                    "{method} attempt {attempt} on {} failed ({}), resting it for {delay:?}",
                     node.host(),
                     retry.reason
                 );
@@ -837,6 +950,7 @@ mod tests {
                 seeds: Vec::new(),
                 exclude: exclude.iter().map(|rule| (*rule).to_owned()).collect(),
                 max_public,
+                headers: Vec::new(),
             },
             None,
         )
@@ -909,19 +1023,19 @@ mod tests {
         };
 
         let picked = mine()
-            .scope(pool.pick("eth_blockNumber", &[]))
+            .scope(pool.pick("eth_blockNumber", &[], &[]))
             .await
             .unwrap();
         assert!(picked.personal);
         assert_eq!(picked.label(), PERSONAL_LABEL);
 
         let fallback = mine()
-            .scope(pool.pick("eth_blockNumber", std::slice::from_ref(&picked.url)))
+            .scope(pool.pick("eth_blockNumber", std::slice::from_ref(&picked.url), &[]))
             .await
             .unwrap();
         assert_eq!(fallback.host(), "shared.example");
 
-        let anonymous = pool.pick("eth_blockNumber", &[]).await.unwrap();
+        let anonymous = pool.pick("eth_blockNumber", &[], &[]).await.unwrap();
         assert_eq!(anonymous.host(), "shared.example");
     }
 }

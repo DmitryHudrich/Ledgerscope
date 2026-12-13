@@ -33,7 +33,7 @@ uuid.workspace = true
 time.workspace = true
 futures.workspace = true
 async-stream.workspace = true
+alloy-primitives.workspace = true
 
 [dev-dependencies]
 serde_urlencoded.workspace = true
-alloy-primitives.workspace = true

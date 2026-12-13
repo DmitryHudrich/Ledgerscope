@@ -40,6 +40,8 @@ const DEFAULT_OBSERVER_SKEW_SECS: u64 = 5;
 const DEFAULT_MAX_API_KEYS: usize = 10;
 const DEFAULT_EVM_DEVNET_RPC: &str = "http://127.0.0.1:8545";
 const DEFAULT_TRON_DEVNET_RPC: &str = "http://127.0.0.1:9090";
+const DEFAULT_SCREENER_MAX_EVENTS: usize = 2_000;
+const MAX_SCREENER_EVENTS: usize = 20_000;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -55,6 +57,7 @@ pub struct Config {
     pub graph: GraphConfig,
     pub indexer: IndexerConfig,
     pub accounts: AccountsConfig,
+    pub screener: ScreenerConfig,
 }
 
 impl Default for Config {
@@ -71,7 +74,39 @@ impl Default for Config {
             graph: GraphConfig::default(),
             indexer: IndexerConfig::default(),
             accounts: AccountsConfig::default(),
+            screener: ScreenerConfig::default(),
         }
+    }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScreenerConfig {
+    pub enabled: bool,
+    pub trongrid_api_key: String,
+    pub etherscan_api_key: String,
+    pub max_events: usize,
+}
+
+impl Default for ScreenerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            trongrid_api_key: String::new(),
+            etherscan_api_key: String::new(),
+            max_events: DEFAULT_SCREENER_MAX_EVENTS,
+        }
+    }
+}
+
+impl std::fmt::Debug for ScreenerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScreenerConfig")
+            .field("enabled", &self.enabled)
+            .field("trongrid_api_key", &(!self.trongrid_api_key.is_empty()))
+            .field("etherscan_api_key", &(!self.etherscan_api_key.is_empty()))
+            .field("max_events", &self.max_events)
+            .finish()
     }
 }
 
@@ -681,6 +716,21 @@ impl Config {
         if let Some(edges) = env_set("GRAPH_MAX_EDGES") {
             self.graph.max_edges = edges.parse().context("GRAPH_MAX_EDGES must be a number")?;
         }
+        if let Some(enabled) = env_set("SCREENER_ENABLED") {
+            self.screener.enabled = parse_bool(&enabled)
+                .with_context(|| format!("SCREENER_ENABLED must be a boolean, got {enabled}"))?;
+        }
+        if let Some(key) = env_set("TRONGRID_API_KEY") {
+            self.screener.trongrid_api_key = key;
+        }
+        if let Some(key) = env_set("ETHERSCAN_API_KEY") {
+            self.screener.etherscan_api_key = key;
+        }
+        if let Some(events) = env_set("SCREENER_MAX_EVENTS") {
+            self.screener.max_events = events
+                .parse()
+                .context("SCREENER_MAX_EVENTS must be a number")?;
+        }
         if let Some(blocks) = env_set("GRAPH_MAX_BLOCKS") {
             self.graph.max_blocks = Some(
                 blocks
@@ -741,6 +791,11 @@ impl Config {
         anyhow::ensure!(
             self.graph.max_blocks != Some(0),
             "graph.max_blocks must be at least 1"
+        );
+
+        anyhow::ensure!(
+            (1..=MAX_SCREENER_EVENTS).contains(&self.screener.max_events),
+            "screener.max_events must be between 1 and {MAX_SCREENER_EVENTS}"
         );
 
         if self.accounts.enabled {

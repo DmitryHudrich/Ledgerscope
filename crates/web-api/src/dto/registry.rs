@@ -701,8 +701,6 @@ pub struct CreateAttributionRequest {
     pub valid_from: Option<String>,
     #[serde(default)]
     pub valid_to: Option<String>,
-    #[serde(default)]
-    pub accept_conflict: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -764,7 +762,6 @@ impl From<&Attribution> for AttributionResponse {
 #[derive(Serialize, ToSchema)]
 pub struct CreatedAttributionResponse {
     pub attribution: AttributionResponse,
-    pub conflict: bool,
     pub operation_id: String,
 }
 
@@ -847,7 +844,6 @@ pub struct AddressResponse {
     risk: Option<Risk>,
     attribution: Option<EffectiveResponse>,
     attributions: Vec<EffectiveResponse>,
-    conflict: bool,
     labels: Vec<crate::dto::account::UserLabelResponse>,
 }
 
@@ -881,7 +877,6 @@ impl AddressResponse {
                 .iter()
                 .map(EffectiveResponse::from)
                 .collect(),
-            conflict: resolved.conflict,
             labels,
         }
     }
@@ -1094,8 +1089,6 @@ pub struct SubmitClaimRequest {
 pub struct DecideClaimRequest {
     #[serde(default)]
     pub note: String,
-    #[serde(default)]
-    pub accept_conflict: bool,
 }
 
 #[derive(Deserialize, IntoParams)]

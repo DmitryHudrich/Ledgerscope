@@ -3,12 +3,14 @@ pub(crate) mod auth;
 pub(crate) mod canvases;
 pub(crate) mod categories;
 pub(crate) mod entities;
+pub(crate) mod graph_entities;
 pub(crate) mod identity;
 pub(crate) mod info;
 pub(crate) mod labels;
 pub(crate) mod monitor;
 pub(crate) mod registry;
 pub(crate) mod rpc_nodes;
+pub(crate) mod screener;
 pub(crate) mod teams;
 pub(crate) mod tls;
 
@@ -25,7 +27,7 @@ use utoipa_scalar::{Scalar, Servable};
 
 use application::account::{AccountError, User};
 use application::eth::{
-    Exploration, ExploreError, ExploreRequest, GraphRoot, SpanChoice, TraceRequest,
+    Exploration, ExploreError, ExploreRequest, GraphRoot, MAX_ORIGINS, SpanChoice, TraceRequest,
     taint::{self, TaintPolicy, wrapped_native},
 };
 use domain::eth::BlockRange;
@@ -58,11 +60,13 @@ pub fn router(state: AppState) -> Router {
         .merge(labels::router())
         .merge(registry::router())
         .merge(entities::router())
+        .merge(graph_entities::router())
         .merge(identity::router())
         .merge(categories::router())
         .merge(api_keys::router())
         .merge(monitor::router())
         .merge(rpc_nodes::router())
+        .merge(screener::router())
         .merge(tls::router())
         .merge(Scalar::with_url("/scalar", ApiDoc::openapi()))
         .route("/", get(index))
@@ -352,7 +356,7 @@ fn highest_wanted(request: &GraphRequest) -> u64 {
     tag = "graph",
     request_body = TaintRequest,
     responses(
-        (status = OK, description = "Haircut taint from the roots: only the transfers that carry tainted funds, in time order", body = TaintGraphResponse),
+        (status = OK, description = "Haircut taint around the roots: forward follows their funds out, backward finds where the funds they received came from, both does the two in one graph", body = TaintGraphResponse),
         (status = CONFLICT, description = "Part of the span is not indexed, resend with confirm_rpc", body = RpcConfirmationResponse),
         (status = BAD_REQUEST, description = "The request is malformed or over the limits", body = ErrorResponse),
         (status = NOT_FOUND, description = "The chain is not served here", body = ErrorResponse),
@@ -401,10 +405,16 @@ async fn trace_taint(
     for stop in &request.stops {
         stops.push(parse_address(stop).map_err(ApiError::bad_request)?);
     }
+    let defaults = TraceRequest::default();
     let taint = TraceRequest {
         policy: TaintPolicy { min_share_bps },
         stops,
         wrapped_native: wrapped_native(chain.meta().chain_id),
+        direction: request.direction.into(),
+        max_origins: request
+            .max_origins
+            .unwrap_or(defaults.max_origins)
+            .clamp(1, MAX_ORIGINS),
     };
 
     match chain.explorer().trace(asked, taint).await? {

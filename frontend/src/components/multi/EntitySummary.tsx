@@ -15,7 +15,6 @@ interface Props {
   addresses: string[];
   readOnly: boolean;
   onOpenEntity: (id: string) => void;
-  onOpenCluster: (id: string) => void;
   onChanged: (address: string, info: AddressInfo) => void;
 }
 
@@ -35,7 +34,7 @@ interface FormState {
 
 const PREVIEW = 6;
 
-export function EntitySummary({ me, chainId, addresses, readOnly, onOpenEntity, onOpenCluster, onChanged }: Props) {
+export function EntitySummary({ me, chainId, addresses, readOnly, onOpenEntity, onChanged }: Props) {
   const [infos, setInfos] = useState<Map<string, AddressInfo>>(new Map());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,25 +70,29 @@ export function EntitySummary({ me, chainId, addresses, readOnly, onOpenEntity, 
     return () => { cancelled = true; };
   }, [addressKey, chainId, load, me]);
 
-  const { groups, unattributed, conflicts } = useMemo(() => {
+  const { groups, unattributed } = useMemo(() => {
     const byEntity = new Map<string, Group>();
     const loose: string[] = [];
-    let conflictCount = 0;
     for (const address of addresses) {
       const info = infos.get(address);
       if (!info) continue;
-      if (info.conflict) conflictCount += 1;
-      const entity = info.entity;
-      if (!entity) {
+      const entities = new Map<string, EntityRef>();
+      for (const item of info.attributions) {
+        if (item.current && item.entity) entities.set(item.entity.id, item.entity);
+      }
+      if (entities.size === 0 && info.entity) entities.set(info.entity.id, info.entity);
+      if (entities.size === 0) {
         loose.push(address);
         continue;
       }
-      let group = byEntity.get(entity.id);
-      if (!group) {
-        group = { entity, risk: info.risk, members: [], direct: [] };
-        byEntity.set(entity.id, group);
+      for (const entity of entities.values()) {
+        let group = byEntity.get(entity.id);
+        if (!group) {
+          group = { entity, risk: info.entity?.id === entity.id ? info.risk : null, members: [], direct: [] };
+          byEntity.set(entity.id, group);
+        }
+        group.members.push(address);
       }
-      group.members.push(address);
     }
     for (const address of addresses) {
       const info = infos.get(address);
@@ -102,7 +105,6 @@ export function EntitySummary({ me, chainId, addresses, readOnly, onOpenEntity, 
     return {
       groups: [...byEntity.values()].sort((a, b) => b.members.length - a.members.length),
       unattributed: loose,
-      conflicts: conflictCount,
     };
   }, [addresses, infos]);
 
@@ -147,11 +149,6 @@ export function EntitySummary({ me, chainId, addresses, readOnly, onOpenEntity, 
         <PanelTitle>Entities · {formatCount(groups.length)}</PanelTitle>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
           {loading && infos.size === 0 && <p className="m-0 text-xs text-text-muted">Looking them up…</p>}
-          {conflicts > 0 && (
-            <p className="m-0 rounded-ui-sm border border-critical px-2 py-1 text-[11px] text-critical" role="status">
-              {conflicts} {conflicts === 1 ? 'wallet has' : 'wallets have'} disagreeing attributions.
-            </p>
-          )}
           {shown.map((group) => {
             const gap = missing(group);
             return (
@@ -169,7 +166,7 @@ export function EntitySummary({ me, chainId, addresses, readOnly, onOpenEntity, 
                 <div className="flex flex-wrap gap-x-2 text-[11px] text-text-muted">
                   <span>{KIND_TITLE[group.entity.kind]}</span>
                   <span>{group.members.length} of {addresses.length} selected</span>
-                  {group.members.length > group.direct.length && <span>{group.members.length - group.direct.length} via cluster</span>}
+                  {group.members.length > group.direct.length && <span>{group.members.length - group.direct.length} inherited</span>}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {gap.length > 0 && (
@@ -229,7 +226,6 @@ export function EntitySummary({ me, chainId, addresses, readOnly, onOpenEntity, 
         preset={active.preset}
         startOpen={active.startOpen}
         onDone={() => setForm(null)}
-        onOpenCluster={onOpenCluster}
         onChanged={merge}
       />
     </>

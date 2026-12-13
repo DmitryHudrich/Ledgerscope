@@ -241,6 +241,13 @@ export const IconSnapshot = (p: IconProps) => (
   </Icon>
 );
 
+export const IconNewCanvas = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M9.5 2.5H4v11h8V5z" />
+    <path d="M9.5 2.5V5H12M8 7.5v3.5M6.25 9.25h3.5" />
+  </Icon>
+);
+
 export const IconFolder = (p: IconProps) => (
   <Icon {...p}>
     <path d="M2 4.5h4l1.5 1.5H14v6.5H2z" />
@@ -353,5 +360,27 @@ export const IconGrip = (p: IconProps) => (
 export const IconPinFilled = (p: IconProps) => (
   <Icon {...p}>
     <path d="M9.6 2.4l4 4-1.9.8-2.3 2.3.5 2.4-1.2 1.2-2.6-2.6-3.6 3.6M6.5 6.1l-2.2-.4 1.2-1.2 2.4.4z" fill="currentColor" />
+  </Icon>
+);
+
+export const IconImport = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2.5 11.5V13h11v-1.5" />
+    <path d="M3 8.5h2l1.5-3 2 5 1.5-3.5h3" />
+  </Icon>
+);
+
+export const IconHighlight = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2 5.5V3.2A1.2 1.2 0 0 1 3.2 2h2.3M10.5 2h2.3A1.2 1.2 0 0 1 14 3.2v2.3M14 10.5v2.3a1.2 1.2 0 0 1-1.2 1.2h-2.3M5.5 14H3.2A1.2 1.2 0 0 1 2 12.8v-2.3" />
+    <circle cx="8" cy="8" r="1.7" fill="currentColor" stroke="none" />
+  </Icon>
+);
+
+export const IconOutline = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="1.8" y="1.8" width="12.4" height="12.4" rx="3.4" strokeDasharray="2 1.6" />
+    <circle cx="6" cy="6.2" r="1.2" />
+    <circle cx="10.2" cy="9.8" r="1.2" />
   </Icon>
 );

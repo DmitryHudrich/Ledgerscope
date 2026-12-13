@@ -32,19 +32,19 @@ const MAINNET_NODES: &[&str] = &[
     "https://tron-rpc.publicnode.com",
     "https://tron.publicnode.com",
     "https://tron.api.pocket.network",
-    "https://tron-mainnet.gateway.tatum.io",
+    "https://api.tronstack.io",
 ];
 const NILE_NODES: &[&str] = &["https://nile.trongrid.io"];
 const SHASTA_NODES: &[&str] = &["https://api.shasta.trongrid.io"];
 
-const COUNTERPARTY_FIELDS: [&str; 5] = [
+pub(crate) const COUNTERPARTY_FIELDS: [&str; 5] = [
     "to_address",
     "receiver_address",
     "account_address",
     "contract_address",
     "exchange_id",
 ];
-const AMOUNT_FIELDS: [&str; 5] = [
+pub(crate) const AMOUNT_FIELDS: [&str; 5] = [
     "amount",
     "balance",
     "frozen_balance",
@@ -104,6 +104,17 @@ impl TronTxSource {
                 }),
         )
         .await?;
+
+        let expected = block["transactions"].as_array().map_or(0, Vec::len);
+        let infos = if infos.as_array().map_or(0, Vec::len) < expected {
+            self.pool
+                .post_json("wallet/gettransactioninfobyblocknum", &body, |answer| {
+                    answer.as_array().is_some_and(|list| list.len() >= expected)
+                })
+                .await?
+        } else {
+            infos
+        };
 
         let infos: HashMap<&str, &Value> = infos
             .as_array()
@@ -295,7 +306,7 @@ fn bytes(value: &Value) -> io::Result<Bytes> {
     }
 }
 
-fn number(value: &Value) -> U256 {
+pub(crate) fn number(value: &Value) -> U256 {
     value
         .as_u64()
         .map(U256::from)
@@ -303,7 +314,7 @@ fn number(value: &Value) -> U256 {
         .unwrap_or_default()
 }
 
-fn text(value: &Value) -> Option<String> {
+pub(crate) fn text(value: &Value) -> Option<String> {
     let raw = value.as_str()?;
     let decoded = hex::decode(raw).ok()?;
     String::from_utf8(decoded)

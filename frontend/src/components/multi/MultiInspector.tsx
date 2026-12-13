@@ -39,7 +39,6 @@ interface Props {
   fadedCount: number;
   onSignIn: () => void;
   onOpenEntity: (id: string) => void;
-  onOpenCluster: (id: string) => void;
   onRegistryChanged: (address: string, info: AddressInfo) => void;
   onLabelsChanged: (labels: Map<string, UserLabel[]>) => void;
   onIsolate: (id: string) => void;
@@ -49,6 +48,7 @@ interface Props {
   onFade: () => void;
   onRestore: () => void;
   onScan: () => void;
+  onTrace?: () => void;
   onRemove: () => void;
   onClear: () => void;
 }
@@ -219,7 +219,6 @@ export function MultiInspector(props: Props) {
             addresses={addresses}
             readOnly={readOnly}
             onOpenEntity={props.onOpenEntity}
-            onOpenCluster={props.onOpenCluster}
             onChanged={props.onRegistryChanged}
           />
         )}
@@ -308,6 +307,11 @@ export function MultiInspector(props: Props) {
             >
               {scanning ? 'Scanning…' : scannable === 0 ? 'Already scanned from these' : `Scan from ${formatCount(scannable)} selected`}
             </Button>
+            {props.onTrace && (
+              <Button onClick={props.onTrace} disabled={scanning} title="Trace funds of the selected addresses together">
+                Trace funds of {formatCount(ids.size)} selected…
+              </Button>
+            )}
             <GroupPicker groups={groups} onPick={props.onGroup} />
             <div className="grid grid-cols-2 gap-2">
               {fadedCount === ids.size ? (
