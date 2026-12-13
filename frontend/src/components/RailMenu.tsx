@@ -30,6 +30,14 @@ export interface RailGroup {
 
 export function RailMenu({ groups }: { groups: RailGroup[] }) {
   const [closed, setClosed] = useState<string | null>(null);
+  const [anchor, setAnchor] = useState({ left: 0, top: 0, pad: 4 });
+
+  const measure = (element: HTMLElement) => {
+    const header = element.closest('header');
+    const box = element.getBoundingClientRect();
+    const edge = header ? header.getBoundingClientRect().bottom : box.bottom + 4;
+    setAnchor({ left: Math.round(box.left), top: Math.round(box.bottom), pad: Math.max(0, Math.round(edge - box.bottom)) });
+  };
 
   return (
     <nav className="flex items-center gap-0.5" aria-label="Tools">
@@ -38,13 +46,16 @@ export function RailMenu({ groups }: { groups: RailGroup[] }) {
           <div
             key={group.id}
             className="group relative"
+            data-closed={closed === group.id ? '' : undefined}
+            onPointerEnter={(event) => measure(event.currentTarget)}
+            onFocus={(event) => measure(event.currentTarget)}
             onPointerLeave={() => setClosed((current) => (current === group.id ? null : current))}
           >
             <button
               type="button"
               aria-haspopup="menu"
               className={cx(
-                'flex h-6 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-ui-sm border-0 bg-transparent px-1.5 text-xs font-medium text-text-secondary [transition:background_120ms_ease] hover:bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] hover:text-text-primary group-focus-within:bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] group-focus-within:text-text-primary',
+                'flex h-6 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-ui-sm border-0 bg-transparent px-1.5 text-xs font-medium text-text-secondary hover:text-text-primary [.group:is(:hover,:focus-within):not([data-closed])_&]:bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] [.group:is(:hover,:focus-within):not([data-closed])_&]:text-text-primary',
                 group.active && 'text-accent',
                 focusRing,
               )}
@@ -60,11 +71,12 @@ export function RailMenu({ groups }: { groups: RailGroup[] }) {
             </button>
             <div
               className={cx(
-                'absolute left-0 top-full z-50 pt-1',
+                'fixed z-50',
                 closed === group.id ? 'hidden' : 'hidden group-focus-within:block group-hover:block',
               )}
+              style={{ left: anchor.left, top: anchor.top, paddingTop: anchor.pad }}
             >
-              <Panel className="min-w-[210px] max-w-[300px] bg-surface-1 p-1 shadow-pop" role="menu" aria-label={group.label}>
+              <Panel className="min-w-[210px] max-w-[300px] rounded-t-none! border-t-0! bg-surface-1! p-1 shadow-pop backdrop-blur-none!" role="menu" aria-label={group.label}>
                 <div className="px-2 pb-1 pt-1.5">
                   <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-text-muted">{group.label}</div>
                   {group.header && <div className="mt-0.5 text-[11px] leading-snug text-text-secondary">{group.header}</div>}

@@ -284,6 +284,7 @@ export default function App() {
   const pinned = useDockStore(dockStore, selectPinned);
   const pinnedRef = useRef(pinned);
   pinnedRef.current = pinned;
+  const [inspectorKept, setInspectorKept] = useState(false);
   const hotkeyActions = useRef<Partial<Record<HotkeyId, () => void>>>({});
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -733,6 +734,10 @@ export default function App() {
     if (id === null) {
       dismissPanels();
       dockStore.dispatch({ type: 'collapse', ids: ['monitor', 'transactions', 'inspector'] });
+      setSelectedLinkId(null);
+      setSelectedId(null);
+      setSelectedIds(new Set());
+      setInspectorKept(true);
       return;
     }
     selectMany(new Set([id]), mode);
@@ -748,16 +753,16 @@ export default function App() {
   }, []);
 
   const selectLink = useCallback((id: string | null) => {
-    dismissPanels();
     if (id === null) {
-      dockStore.dispatch({ type: 'collapse', ids: ['inspector'] });
+      select(null);
       return;
     }
+    dismissPanels();
     setSelectedIds(new Set());
     setSelectedId(null);
     setSelectedLinkId(id);
     dockStore.dispatch({ type: 'activate', id: 'inspector' });
-  }, [dismissPanels]);
+  }, [dismissPanels, select]);
 
   const removeSelected = useCallback(() => {
     if (selectedIds.size === 0) return;
@@ -782,7 +787,8 @@ export default function App() {
           setSelectedIds(new Set());
           setSelectedId(null);
           setSelectedLinkId(null);
-        } else if (openPanels.some((panel) => !pinned.includes(panel))) closeUnpinnedPanels();
+        } else if (inspectorKept && !pinned.includes('inspector')) setInspectorKept(false);
+        else if (openPanels.some((panel) => !pinned.includes(panel))) closeUnpinnedPanels();
         else if (sheetOpen && !pinned.includes('transactions')) setSheetOpen(false);
         else if (pending) setPending(null);
         return;
@@ -868,7 +874,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [closeUnpinnedPanels, monitorOpen, openPanel, openPanels, pending, pinned, removeSelected, reshapeSelection, selectedId, selectedIds.size, selectedLinkId, sheetOpen, shortcutsOpen]);
+  }, [closeUnpinnedPanels, inspectorKept, monitorOpen, openPanel, openPanels, pending, pinned, removeSelected, reshapeSelection, selectedId, selectedIds.size, selectedLinkId, sheetOpen, shortcutsOpen]);
 
   const canvasState = useCallback((): CanvasState => ({
     chainId: chainId ?? defaultChain ?? 1,
@@ -1364,7 +1370,7 @@ export default function App() {
   const selectedLink = selectedLinkId ? (model.links.find((link) => link.id === selectedLinkId) ?? null) : null;
   const hasGraph = model.nodes.length > 0;
 
-  const inspectorOpen = !!selectedNode || selectedIds.size > 1 || !!selectedLink;
+  const inspectorOpen = !!selectedNode || selectedIds.size > 1 || !!selectedLink || inspectorKept || pinned.includes('inspector');
   const openWindows: string[] = [
     ...openPanels,
     ...(inspectorOpen ? ['inspector'] : []),
@@ -1552,6 +1558,7 @@ export default function App() {
   ];
 
   const clearSelection = () => {
+    setInspectorKept(false);
     setSelectedLinkId(null);
     setSelectedId(null);
     setSelectedIds(new Set());
@@ -1792,7 +1799,9 @@ export default function App() {
         />
       );
     }
-    return null;
+    return (
+      <p className="m-0 p-4 text-xs leading-relaxed text-text-muted">Select a node or a transfer to see its details here.</p>
+    );
   };
 
   const dockWindows: DockWindow[] = [
@@ -1805,7 +1814,7 @@ export default function App() {
     })),
     {
       id: 'inspector',
-      title: selectedIds.size > 1 ? 'Selection' : selectedNode ? 'Address' : 'Transfer',
+      title: selectedIds.size > 1 ? 'Selection' : selectedLink ? 'Transfer' : 'Address',
       icon: <IconPointer />,
       render: renderInspector,
       onClose: clearSelection,
