@@ -1,7 +1,5 @@
 import { useState, type ReactNode } from 'react';
 
-import { PinButton } from './PinButton';
-
 import type { GraphRoot } from '../api/types';
 import type { IpWalletLink } from '../api/tls';
 import type { LabelMode } from '../graph/draw';
@@ -25,7 +23,6 @@ import {
   Dot,
   Input,
   MetaList,
-  Panel,
   PanelSection,
   PanelTitle,
   RangeInput,
@@ -39,7 +36,23 @@ import { CopyAddress } from './CopyAddress';
 
 export type WorkspacePanel = 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline';
 
+export const WORKSPACE_PANELS: WorkspacePanel[] = ['addresses', 'advanced', 'timeline', 'filters', 'groups', 'focus', 'legend', 'stats', 'tls', 'draw'];
+
+export const WORKSPACE_TITLES: Record<WorkspacePanel, string> = {
+  advanced: 'Block range',
+  addresses: 'Addresses',
+  filters: 'Filters',
+  legend: 'Legend',
+  stats: 'Graph stats',
+  groups: 'Groups & hidden',
+  tls: 'IP links',
+  focus: 'Focus',
+  draw: 'Drawing style',
+  timeline: 'Show blocks',
+};
+
 interface Props {
+  panel: WorkspacePanel;
   model: GraphModel;
   roots: GraphRoot[];
   maxDepth: number;
@@ -48,21 +61,18 @@ interface Props {
   search: string;
   onSearchChange: (next: string) => void;
   matchCount: number;
-  activePanel: WorkspacePanel | null;
-  onPanelChange: (next: WorkspacePanel | null) => void;
   onResetFilters: () => void;
   onRootRemove: (address: string) => void;
   onRootDepthChange: (address: string, depth: number) => void;
   onSelect: (id: string) => void;
   onCenter: (id: string) => void;
+  onDone: () => void;
   labelMode: LabelMode;
   onLabelModeChange: (next: LabelMode) => void;
   groupsPanel?: ReactNode;
   advancedPanel?: ReactNode;
   addressesForm?: ReactNode;
   focusPanel?: ReactNode;
-  pinned: boolean;
-  onTogglePin: () => void;
   timelinePanel?: ReactNode;
   drawPanel?: ReactNode;
   ipLinks?: Map<string, IpWalletLink[]>;
@@ -78,7 +88,8 @@ function ethToSlider(eth: number): number {
   return Math.round(((Math.log10(eth) + 4) / 6) * 100);
 }
 
-export function InvestigationPanel({
+export function WorkspacePanelBody({
+  panel,
   model,
   roots,
   maxDepth,
@@ -87,111 +98,92 @@ export function InvestigationPanel({
   search,
   onSearchChange,
   matchCount,
-  activePanel,
-  onPanelChange,
   onResetFilters,
   onRootRemove,
   onRootDepthChange,
   onSelect,
   onCenter,
+  onDone,
   labelMode,
   onLabelModeChange,
   groupsPanel,
   advancedPanel,
   addressesForm,
   focusPanel,
-  pinned,
-  onTogglePin,
   timelinePanel,
   drawPanel,
   ipLinks,
 }: Props) {
-  const counts = { eoa: 0, contract: 0, root: 0 };
-  for (const node of model.nodes) {
-    counts[node.kind] += 1;
-    if (node.root) counts.root += 1;
+  switch (panel) {
+    case 'advanced':
+      return <>{advancedPanel}</>;
+    case 'addresses':
+      return (
+        <>
+          {addressesForm}
+          <AddressesPanel
+            model={model}
+            roots={roots}
+            maxDepth={maxDepth}
+            onRemove={onRootRemove}
+            onDepthChange={onRootDepthChange}
+            onSelect={(id) => {
+              onSelect(id);
+              onDone();
+            }}
+            onCenter={onCenter}
+          />
+        </>
+      );
+    case 'filters':
+      return (
+        <FiltersPanel
+          filters={filters}
+          onFiltersChange={onFiltersChange}
+          model={model}
+          search={search}
+          onSearchChange={onSearchChange}
+          matchCount={matchCount}
+          onResetFilters={onResetFilters}
+        />
+      );
+    case 'legend': {
+      const counts = { eoa: 0, contract: 0, root: 0 };
+      for (const node of model.nodes) {
+        counts[node.kind] += 1;
+        if (node.root) counts.root += 1;
+      }
+      return (
+        <LegendPanel
+          counts={counts}
+          showLabels={labelMode !== 'none'}
+          onShowLabelsChange={(show) => onLabelModeChange(show ? 'auto' : 'none')}
+        />
+      );
+    }
+    case 'stats':
+      return <StatsPanel model={model} />;
+    case 'tls':
+      return (
+        <TlsPanel
+          model={model}
+          ipLinks={ipLinks}
+          onSelect={(id) => {
+            onSelect(id);
+            onDone();
+          }}
+          onCenter={onCenter}
+        />
+      );
+    case 'groups':
+      return <>{groupsPanel}</>;
+    case 'focus':
+      return <>{focusPanel}</>;
+    case 'timeline':
+      return <>{timelinePanel}</>;
+    case 'draw':
+      return <>{drawPanel}</>;
   }
-
-  const title = activePanel
-    ? ({ advanced: 'Block range', addresses: 'Addresses', filters: 'Filters', legend: 'Legend', stats: 'Graph stats', groups: 'Groups & hidden', tls: 'IP links', focus: 'Focus', draw: 'Drawing style', timeline: 'Show blocks' } as const)[activePanel]
-    : '';
-
-  return (
-    <>
-      {activePanel && (
-        <Panel
-          as="aside"
-          className={cx("absolute bottom-[calc(var(--sheet-h)+12px)] left-2 top-[var(--left-flyout-top)] z-15 flex animate-drawer-in flex-col overflow-hidden shadow-pop transition-[top] duration-150", activePanel === "groups" || activePanel === "advanced" || activePanel === "focus" || activePanel === "timeline" ? "w-[300px]" : "w-[260px]")}
-          aria-label={`${title} flyout`}
-          data-left-flyout
-        >
-          <header className="flex h-8 flex-none items-center justify-between border-b border-hairline px-2.5">
-            <h2 className="m-0 text-[11px] font-semibold uppercase tracking-[0.08em] text-text-secondary">
-              {title}
-            </h2>
-            <div className="flex items-center gap-0.5">
-              <PinButton className="size-6" pinned={pinned} onToggle={onTogglePin} />
-              <Button variant="ghost" icon className="size-6" onClick={() => onPanelChange(null)} aria-label={`Close ${title}`}>
-                <IconClose size={14} />
-              </Button>
-            </div>
-          </header>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-            {activePanel === 'advanced' && advancedPanel}
-            {activePanel === 'addresses' && addressesForm}
-            {activePanel === 'addresses' && (
-              <AddressesPanel
-                model={model}
-                roots={roots}
-                maxDepth={maxDepth}
-                onRemove={onRootRemove}
-                onDepthChange={onRootDepthChange}
-                onSelect={(id) => {
-                  onSelect(id);
-                  onPanelChange(null);
-                }}
-                onCenter={onCenter}
-              />
-            )}
-            {activePanel === 'filters' && (
-              <FiltersPanel
-                filters={filters}
-                onFiltersChange={onFiltersChange}
-                model={model}
-                search={search}
-                onSearchChange={onSearchChange}
-                matchCount={matchCount}
-                onResetFilters={onResetFilters}
-              />
-            )}
-            {activePanel === 'legend' && (
-              <LegendPanel
-                counts={counts}
-                showLabels={labelMode !== 'none'}
-                onShowLabelsChange={(show) => onLabelModeChange(show ? 'auto' : 'none')}
-              />
-            )}
-            {activePanel === 'stats' && <StatsPanel model={model} />}
-            {activePanel === 'tls' && (
-              <TlsPanel
-                model={model}
-                ipLinks={ipLinks}
-                onSelect={(id) => {
-                  onSelect(id);
-                  onPanelChange(null);
-                }}
-                onCenter={onCenter}
-              />
-            )}
-            {activePanel === 'groups' && groupsPanel}
-            {activePanel === 'focus' && focusPanel}
-            {activePanel === 'timeline' && timelinePanel}
-            {activePanel === 'draw' && drawPanel}
-          </div>
-        </Panel>
-      )}
-    </>
-  );
 }
 
 function AddressesPanel({ model, roots, maxDepth, onSelect, onCenter, onRemove, onDepthChange }: {

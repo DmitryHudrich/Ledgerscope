@@ -13,16 +13,14 @@ import {
 } from '../lib/format';
 import { assetLabel, sortedAssets, type GraphModel, type GraphNode, type TaintRole } from '../graph/model';
 import { getPrimarySystemLabel } from '../graph/labels';
-import { IconChevron, IconClose, IconCopy, IconTable, IconTarget } from './Icons';
+import { IconChevron, IconCopy, IconTable, IconTarget } from './Icons';
 import { TagList } from './TagList';
-import { PinButton } from './PinButton';
 import { BlockSpanText } from './BlockSpanText';
 import { CopyAddress } from './CopyAddress';
 import {
   Button,
   Dot,
   MetaList,
-  Panel,
   PanelSection,
   PanelTitle,
   cx,
@@ -41,9 +39,6 @@ interface Props {
   buildFeedback: { kind: 'success' | 'info' | 'error'; message: string } | null;
   onCenter: (id: string) => void;
   onShowTransactions: () => void;
-  onClose: () => void;
-  pinned: boolean;
-  onTogglePin: () => void;
   labelsSlot?: ReactNode;
   actionsSlot?: ReactNode;
   onPickTag?: (key: string) => void;
@@ -93,9 +88,6 @@ export function DetailsDrawer({
   buildFeedback,
   onCenter,
   onShowTransactions,
-  onClose,
-  pinned,
-  onTogglePin,
   labelsSlot,
   onPickTag,
   actionsSlot,
@@ -188,12 +180,7 @@ export function DetailsDrawer({
   const visibleAssets = showAllAssets ? assets : assets.slice(0, ASSET_PREVIEW);
 
   return (
-    <Panel
-      as="aside"
-      className="absolute bottom-[var(--sheet-h)] right-0 top-0 z-10 flex w-[var(--inspector-w)] animate-drawer-in flex-col overflow-hidden bg-surface-1 shadow-none backdrop-blur-none transition-[width] duration-200 ease-[cubic-bezier(0.22,0.61,0.36,1)]"
-      style={{ borderRadius: 0, borderWidth: 0, borderLeftWidth: 1 }}
-      aria-label="Address details"
-    >
+    <div className="flex min-h-0 flex-1 flex-col" aria-label="Address details">
       <header className="flex items-start gap-3 border-b border-hairline px-3 py-2">
         <div className="min-w-0 flex-1">
           <span className="inline-flex items-center gap-[6px] text-[10px] uppercase tracking-[0.07em] text-text-secondary">
@@ -209,21 +196,9 @@ export function DetailsDrawer({
             {displayAddress(node.id)} <CopyAddress address={node.id} />
           </div>
         </div>
-        <div className="flex flex-none items-center gap-0.5">
-          <PinButton pinned={pinned} onToggle={onTogglePin} />
-          <Button
-            variant="ghost"
-            icon
-            onClick={onClose}
-            aria-label="Close details"
-            title="Close"
-          >
-            <IconClose />
-          </Button>
-        </div>
       </header>
 
-      <div className="overflow-y-auto overscroll-contain">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {labelsSlot}
         <TagList tags={node.tags} onPickTag={onPickTag} />
         {serverLabels.length > 0 && (
@@ -450,6 +425,6 @@ export function DetailsDrawer({
           )}
         </PanelSection>
       </div>
-    </Panel>
+    </div>
   );
 }

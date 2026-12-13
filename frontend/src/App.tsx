@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ApiError, RpcConfirmationRequired, fetchChains, fetchCoverage, fetchGraph, fetchHead, fetchHistogram } from './api/client';
 import { canvasApi, isUserLabelSource, labelApi, type CanvasInfo, type CanvasVersion, type Me, type OwnerRequest, type UserLabel } from './api/account';
@@ -20,12 +20,14 @@ import {
   IconRectangle, IconRows, IconSave, IconSearch, IconServer, IconSettings, IconShare, IconSnapshot, IconTag, IconTarget,
   IconText, IconTimeline, IconUnpin, IconUsers, IconZoomIn, IconZoomOut,
 } from './components/Icons';
+import { DockArea, type DockWindow } from './components/dock/DockArea';
+import { createDockStore, isShown, useDockStore, type DockLayout } from './components/dock/layout';
 import { RailMenu, type RailGroup, type RailEntry } from './components/RailMenu';
 import { AnnotatePanel } from './components/AnnotatePanel';
 import { FocusControl } from './components/FocusControl';
-import { TxSheet, SHEET_HEIGHT } from './components/TxSheet';
+import { TxSheet } from './components/TxSheet';
 import { useAddressForm } from './lib/useAddressForm';
-import { InvestigationPanel, type WorkspacePanel } from './components/SidePanel';
+import { WORKSPACE_PANELS, WORKSPACE_TITLES, WorkspacePanelBody, type WorkspacePanel } from './components/SidePanel';
 import { BlockRangePanel } from './components/BlockRangePanel';
 import { Timeline, type BlockBounds } from './components/Timeline';
 import { AddressForm } from './components/AddressForm';
@@ -109,7 +111,32 @@ function readAnnotations(): Annotation[] {
   try { const stored = localStorage.getItem(ANNOTATIONS_KEY); return stored ? JSON.parse(stored) as Annotation[] : []; } catch { return []; }
 }
 
-type TemporaryPanel = WorkspacePanel | 'advanced';
+const WORKSPACE_ICONS: Record<WorkspacePanel, React.ReactNode> = {
+  addresses: <IconSearch />,
+  advanced: <IconFit />,
+  timeline: <IconTimeline />,
+  filters: <IconFilter />,
+  groups: <IconGroups />,
+  focus: <IconFocus />,
+  legend: <IconLegend />,
+  stats: <IconOverview />,
+  tls: <IconTarget />,
+  draw: <IconSettings />,
+};
+
+const DOCK_DEFAULTS: DockLayout = {
+  groups: [
+    { id: 'workspace', tabs: [...WORKSPACE_PANELS], active: 'addresses', mode: 'floating', edge: 'left', width: 300, height: 240, rect: { x: 8, y: 6, w: 300, h: 640 }, z: 1 },
+    { id: 'inspector', tabs: ['inspector'], active: 'inspector', mode: 'docked', edge: 'right', width: 264, height: 280, rect: { x: 100_000, y: 8, w: 300, h: 600 }, z: 2 },
+    { id: 'monitor', tabs: ['monitor'], active: 'monitor', mode: 'docked', edge: 'right', width: 520, height: 280, rect: { x: 100_000, y: 8, w: 520, h: 640 }, z: 3 },
+    { id: 'transactions', tabs: ['transactions'], active: 'transactions', mode: 'docked', edge: 'bottom', width: 420, height: 220, rect: { x: 100_000, y: 100_000, w: 820, h: 320 }, z: 4 },
+  ],
+  pinned: ['transactions'],
+  collapsed: [],
+};
+
+const dockStore = createDockStore(DOCK_DEFAULTS, 'ledgerscope:dock:v1');
+const selectPinned = (layout: DockLayout) => layout.pinned;
 type Dialog = 'auth' | 'profile' | 'teams' | 'canvases' | 'labels' | 'rpc' | 'tls' | 'info' | 'save' | 'snapshot' | 'share' | 'entities' | 'claims' | 'registry' | 'cluster';
 
 const SNAPSHOT_BUDGET = 7 * 1024 * 1024;
@@ -249,13 +276,29 @@ export default function App() {
   const [labelMode, setLabelMode] = useState<LabelMode>('auto');
   const [showFlow, setShowFlow] = useState(true);
   const [frozen, setFrozen] = useState(false);
-  const [temporaryPanel, setTemporaryPanel] = useState<TemporaryPanel | null>(null);
+  const [openPanels, setOpenPanels] = useState<WorkspacePanel[]>([]);
+  const openPanelsRef = useRef(openPanels);
+  openPanelsRef.current = openPanels;
   const [monitorOpen, setMonitorOpen] = useState(false);
-  const [pins, setPins] = useState({ panel: false, inspector: false, monitor: false });
-  const pinsRef = useRef(pins);
-  pinsRef.current = pins;
-  const togglePin = useCallback((key: 'panel' | 'inspector' | 'monitor') => {
-    setPins((current) => ({ ...current, [key]: !current[key] }));
+  const pinned = useDockStore(dockStore, selectPinned);
+  const pinnedRef = useRef(pinned);
+  pinnedRef.current = pinned;
+  const isPinned = useCallback((id: string) => pinnedRef.current.includes(id), []);
+  const openPanel = useCallback((id: WorkspacePanel) => {
+    setOpenPanels((current) => (current.includes(id) ? current : [...current, id]));
+    dockStore.dispatch({ type: 'activate', id });
+  }, []);
+  const closePanel = useCallback((id: WorkspacePanel) => {
+    setOpenPanels((current) => current.filter((panel) => panel !== id));
+  }, []);
+  const dismissPanels = useCallback(() => {
+    dockStore.dispatch({ type: 'collapse', ids: openPanelsRef.current });
+  }, []);
+  const closeUnpinnedPanels = useCallback(() => {
+    setOpenPanels((current) => {
+      const kept = current.filter((panel) => pinnedRef.current.includes(panel));
+      return kept.length === current.length ? current : kept;
+    });
   }, []);
 
   const account = useAccount();
@@ -282,7 +325,6 @@ export default function App() {
   const [scanHidden, setScanHidden] = useState(false);
   const [canvasSearchOpen, setCanvasSearchOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [sheetHeight, setSheetHeight] = useState<number>(SHEET_HEIGHT.default);
   const [sheetScope, setSheetScope] = useState<string | null>(null);
   const [sheetLinkScope, setSheetLinkScope] = useState<string | null>(null);
   const addressForm = useAddressForm();
@@ -450,7 +492,7 @@ export default function App() {
       setError(null);
       setPending(null);
       setBuildFeedback(null);
-      setTemporaryPanel(null);
+      dismissPanels();
       setLoading(true);
       loadStartedAt.current = Date.now();
 
@@ -487,7 +529,7 @@ export default function App() {
         if (inFlight.current === controller) inFlight.current = null;
       }
     },
-    [chainId, roots, ranges, activeRange, scope],
+    [chainId, roots, ranges, activeRange, scope, dismissPanels],
   );
 
   const refreshCoverage = useCallback(async () => {
@@ -660,26 +702,24 @@ export default function App() {
   }, [limits.maxRoots, loading, roots, run, selectedIds]);
 
   const selectMany = useCallback((ids: Set<string>, mode: SelectMode = 'replace') => {
-    setTemporaryPanel(null);
+    dismissPanels();
+    dockStore.dispatch({ type: 'activate', id: 'inspector' });
     setSelectedLinkId(null);
     setSelectedIds((current) => {
       const next = applySelection(current, ids, mode, modelRef.current);
       setSelectedId(next.size === 1 ? [...next][0] : null);
       return next;
     });
-  }, []);
+  }, [dismissPanels]);
 
   const select = useCallback((id: string | null, mode: SelectMode = 'replace') => {
     if (id === null) {
-      if (!pinsRef.current.panel) setTemporaryPanel(null);
-      if (pinsRef.current.inspector) return;
-      setSelectedLinkId(null);
-      setSelectedId(null);
-      setSelectedIds(new Set());
+      dismissPanels();
+      dockStore.dispatch({ type: 'collapse', ids: ['monitor', 'transactions', 'inspector'] });
       return;
     }
     selectMany(new Set([id]), mode);
-  }, [selectMany]);
+  }, [dismissPanels, selectMany]);
 
   const reshapeSelection = useCallback((reshape: (model: GraphModel, selected: Set<string>) => Set<string>) => {
     setSelectedIds((current) => {
@@ -691,12 +731,16 @@ export default function App() {
   }, []);
 
   const selectLink = useCallback((id: string | null) => {
-    if (!pinsRef.current.panel) setTemporaryPanel(null);
-    if (id === null && pinsRef.current.inspector) return;
+    dismissPanels();
+    if (id === null) {
+      dockStore.dispatch({ type: 'collapse', ids: ['inspector'] });
+      return;
+    }
     setSelectedIds(new Set());
     setSelectedId(null);
     setSelectedLinkId(id);
-  }, []);
+    dockStore.dispatch({ type: 'activate', id: 'inspector' });
+  }, [dismissPanels]);
 
   const removeSelected = useCallback(() => {
     if (selectedIds.size === 0) return;
@@ -716,12 +760,13 @@ export default function App() {
       if (event.key === 'Escape') {
         if (event.defaultPrevented) return;
         if (shortcutsOpen) setShortcutsOpen(false);
-        else if (monitorOpen && !pins.monitor) setMonitorOpen(false);
-        else if ((selectedIds.size > 0 || selectedLinkId) && !pins.inspector) {
+        else if (monitorOpen && !pinned.includes('monitor')) setMonitorOpen(false);
+        else if ((selectedIds.size > 0 || selectedId || selectedLinkId) && !pinned.includes('inspector')) {
           setSelectedIds(new Set());
           setSelectedId(null);
           setSelectedLinkId(null);
-        } else if (temporaryPanel && !pins.panel) setTemporaryPanel(null);
+        } else if (openPanels.some((panel) => !pinned.includes(panel))) closeUnpinnedPanels();
+        else if (sheetOpen && !pinned.includes('transactions')) setSheetOpen(false);
         else if (pending) setPending(null);
         return;
       }
@@ -794,7 +839,7 @@ export default function App() {
       }
       if (event.key === '/') {
         event.preventDefault();
-        setTemporaryPanel('filters');
+        openPanel('filters');
         window.requestAnimationFrame(() => document.getElementById('f-search')?.focus());
       } else if (event.key === 'f') {
         graph.current?.fit();
@@ -805,7 +850,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [monitorOpen, pins, pending, removeSelected, reshapeSelection, selectedIds.size, selectedLinkId, shortcutsOpen, temporaryPanel]);
+  }, [closeUnpinnedPanels, monitorOpen, openPanel, openPanels, pending, pinned, removeSelected, reshapeSelection, selectedId, selectedIds.size, selectedLinkId, sheetOpen, shortcutsOpen]);
 
   const canvasState = useCallback((): CanvasState => ({
     chainId: chainId ?? defaultChain ?? 1,
@@ -1150,10 +1195,11 @@ export default function App() {
         title: 'Open filters',
         keys: '/',
         run: () => {
-          setTemporaryPanel('filters');
+          openPanel('filters');
           window.requestAnimationFrame(() => document.getElementById('f-search')?.focus());
         },
       },
+      { id: 'layout-reset', group: 'View', title: 'Reset panel layout', run: () => dockStore.dispatch({ type: 'reset' }) },
       { id: 'shortcuts', group: 'Help', title: 'Selection shortcuts', keys: '?', run: () => setShortcutsOpen(true) },
       { id: 'info', group: 'Help', title: 'About Ledgerscope', run: () => accountAction('info') },
       { id: 'rpc', group: 'Settings', title: 'RPC nodes', run: () => accountAction('rpc') },
@@ -1175,7 +1221,7 @@ export default function App() {
       list.push({ id: 'signin', group: 'Account', title: 'Sign in', run: () => setDialog('auth') });
     }
     return list;
-  }, [account.me, account.config?.enabled, accountAction, exportJson, frozen, monitorOpen, setTheme, showFlow, theme]);
+  }, [account.me, account.config?.enabled, accountAction, exportJson, frozen, monitorOpen, openPanel, setTheme, showFlow, theme]);
 
   const openEntity = useCallback((id: string) => {
     setEntityTarget(id);
@@ -1292,12 +1338,27 @@ export default function App() {
   const selectedLink = selectedLinkId ? (model.links.find((link) => link.id === selectedLinkId) ?? null) : null;
   const hasGraph = model.nodes.length > 0;
 
-  const panelItem = (id: TemporaryPanel, label: string, icon: React.ReactNode, extra: Partial<RailEntry & object> = {}): RailEntry => ({
+  const inspectorOpen = !!selectedNode || selectedIds.size > 1 || !!selectedLink;
+  const openWindows: string[] = [
+    ...openPanels,
+    ...(inspectorOpen ? ['inspector'] : []),
+    ...(monitorOpen ? ['monitor'] : []),
+    ...(hasGraph && sheetOpen ? ['transactions'] : []),
+  ];
+  const toggleWindow = (id: string, isOpen: boolean, open: () => void, close: () => void) => {
+    if (isOpen && isShown(dockStore.getState(), new Set(openWindows), id)) {
+      close();
+      return;
+    }
+    open();
+    dockStore.dispatch({ type: 'activate', id });
+  };
+  const panelItem = (id: WorkspacePanel, label: string, icon: React.ReactNode, extra: Partial<RailEntry & object> = {}): RailEntry => ({
     id: `panel-${id}`,
     label,
     icon,
-    active: temporaryPanel === id,
-    onClick: () => setTemporaryPanel(temporaryPanel === id ? null : id),
+    active: openPanels.includes(id),
+    onClick: () => toggleWindow(id, openPanels.includes(id), () => openPanel(id), () => closePanel(id)),
     ...extra,
   });
   const annotationTools: Array<[AnnotationTool, string, React.ReactNode, string?]> = [
@@ -1327,7 +1388,7 @@ export default function App() {
       id: 'investigate',
       label: 'Investigate',
       icon: <IconSearch />,
-      active: temporaryPanel === 'addresses' || temporaryPanel === 'advanced' || temporaryPanel === 'timeline' || temporaryPanel === 'filters' || temporaryPanel === 'groups',
+      active: openPanels.includes('addresses') || openPanels.includes('advanced') || openPanels.includes('timeline') || openPanels.includes('filters') || openPanels.includes('groups'),
       badge: filterActivity.activeFilterCount + groups.length + (removedNodeIds.size > 0 || hiddenTxs.size > 0 ? 1 : 0),
       items: [
         panelItem('addresses', 'Addresses', <IconSearch />),
@@ -1343,11 +1404,11 @@ export default function App() {
           icon: <IconRows />,
           active: sheetOpen,
           disabled: !hasGraph,
-          onClick: () => {
+          onClick: () => toggleWindow('transactions', sheetOpen, () => {
             setSheetScope(null);
             setSheetLinkScope(null);
-            setSheetOpen(!sheetOpen);
-          },
+            setSheetOpen(true);
+          }, () => setSheetOpen(false)),
         },
       ],
     },
@@ -1355,7 +1416,7 @@ export default function App() {
       id: 'view',
       label: 'View',
       icon: <IconEye />,
-      active: temporaryPanel === 'focus' || temporaryPanel === 'legend' || temporaryPanel === 'stats' || temporaryPanel === 'tls',
+      active: openPanels.includes('focus') || openPanels.includes('legend') || openPanels.includes('stats') || openPanels.includes('tls'),
       items: [
         { id: 'zoom-in', label: 'Zoom in', icon: <IconZoomIn />, disabled: !hasGraph, onClick: () => graph.current?.zoomBy(1.35) },
         { id: 'zoom-out', label: 'Zoom out', icon: <IconZoomOut />, disabled: !hasGraph, onClick: () => graph.current?.zoomBy(1 / 1.35) },
@@ -1370,7 +1431,7 @@ export default function App() {
           ? [{ id: 'address-form', label: addressForm === 'hex' ? 'Addresses: hex, switch to base58' : 'Addresses: base58, switch to hex', icon: <span className="font-mono-ui text-[11px] font-semibold">{addressForm === 'hex' ? '0x' : 'T'}</span>, active: addressForm === 'hex', onClick: () => setAddressForm(addressForm === 'hex' ? 'auto' : 'hex') } as RailEntry]
           : []),
         'separator',
-        panelItem('focus', 'Focus…', <IconFocus />, { active: temporaryPanel === 'focus' || focus.enabled }),
+        panelItem('focus', 'Focus…', <IconFocus />, { active: openPanels.includes('focus') || focus.enabled }),
         panelItem('legend', 'Legend', <IconLegend />),
         panelItem('stats', 'Graph stats', <IconOverview />),
         panelItem('tls', 'IP links', <IconTarget />),
@@ -1380,7 +1441,7 @@ export default function App() {
       id: 'annotate',
       label: 'Annotate',
       icon: <IconPencil />,
-      active: annotationTool !== 'select' || temporaryPanel === 'draw',
+      active: annotationTool !== 'select' || openPanels.includes('draw'),
       items: [
         ...annotationTools.map(([tool, label, icon, keys]): RailEntry => ({
           id: `tool-${tool}`,
@@ -1433,7 +1494,7 @@ export default function App() {
       dot: HEALTH_DOT[monitor.health],
       active: monitorOpen,
       items: [
-        { id: 'monitor', label: 'RPC monitor', icon: <IconPulse />, active: monitorOpen, hint: HEALTH_TITLE[monitor.health], onClick: () => setMonitorOpen(!monitorOpen) },
+        { id: 'monitor', label: 'RPC monitor', icon: <IconPulse />, active: monitorOpen, hint: HEALTH_TITLE[monitor.health], onClick: () => toggleWindow('monitor', monitorOpen, () => setMonitorOpen(true), () => setMonitorOpen(false)) },
         ...(monitor.scans.some((job) => job.running)
           ? [{ id: 'progress', label: 'Show fetch progress', icon: <IconDownload />, onClick: () => setScanHidden(false) } as RailEntry]
           : []),
@@ -1462,6 +1523,296 @@ export default function App() {
       : []),
   ];
 
+  const clearSelection = () => {
+    setSelectedLinkId(null);
+    setSelectedId(null);
+    setSelectedIds(new Set());
+  };
+  const showTransactions = (nodeScope: string | null, linkScope: string | null) => {
+    dismissPanels();
+    setSheetScope(nodeScope);
+    setSheetLinkScope(linkScope);
+    setSheetOpen(true);
+    dockStore.dispatch({ type: 'activate', id: 'transactions' });
+  };
+
+  const renderWorkspace = (panel: WorkspacePanel) => (
+    <WorkspacePanelBody
+      panel={panel}
+      model={model}
+      roots={roots}
+      maxDepth={limits.maxDepth}
+      filters={filterState}
+      onFiltersChange={setFilterState}
+      search={search}
+      onSearchChange={setSearch}
+      matchCount={searchMatches.size}
+      onResetFilters={resetFilters}
+      onRootRemove={removeRoot}
+      onRootDepthChange={changeDepth}
+      onSelect={(id) => setSelectedId(id)}
+      onDone={() => {
+        if (!isPinned(panel)) closePanel(panel);
+      }}
+      onCenter={(id) => graph.current?.centerOn(id)}
+      labelMode={labelMode}
+      onLabelModeChange={setLabelMode}
+      timelinePanel={panel !== 'timeline' ? null : visibleResponse && visibleResponse.edges.length > 0 ? (
+        <Timeline
+          edges={visibleResponse.edges}
+          window={filterState.window}
+          onWindowChange={(window) => setFilterState((current) => ({ ...current, window }))}
+        />
+      ) : (
+        <p className="m-0 p-3 text-xs leading-relaxed text-text-muted">Build a graph to filter it by block range.</p>
+      )}
+      focusPanel={panel === 'focus' && (
+        <FocusControl
+          inline
+          settings={focus}
+          onChange={changeFocus}
+          bright={focusResult?.nodes.size ?? null}
+          total={model.nodes.length}
+          disabled={!hasGraph}
+          dimmedCount={dimmed.size}
+          selectedCount={selectedIds.size}
+          onDimSelected={() => dimNodes([...selectedIds], true)}
+          onUndimSelected={() => dimNodes([...selectedIds], false)}
+          onClearDimmed={() => setDimmed(new Set())}
+        />
+      )}
+      drawPanel={panel === 'draw' && <AnnotatePanel tool={annotationTool} style={annotationStyle} onStyleChange={setAnnotationStyle} />}
+      advancedPanel={panel === 'advanced' && (
+        <BlockRangePanel
+          ranges={ranges}
+          activeIndex={activeRange}
+          coverage={coverage}
+          histogram={histogram}
+          limits={blockLimits}
+          onActiveChange={setActiveRange}
+          onRangesChange={setRanges}
+          onApply={() => void run()}
+          onLatest={async () => {
+            try {
+              return (await fetchHead(chainId ?? undefined)).head;
+            } catch (cause) {
+              setNotice(`No node told the newest block: ${errorText(cause)}`);
+              return null;
+            }
+          }}
+          applyDisabled={loading}
+        />
+      )}
+      addressesForm={panel === 'addresses' && (
+        <AddressForm
+          chain={chain}
+          roots={roots}
+          maxRoots={limits.maxRoots}
+          scope={scope}
+          onScopeChange={setScope}
+          onSubmit={submitFromTopBar}
+          loading={loading || buildingFromId !== null}
+        />
+      )}
+      ipLinks={tlsLinks.byAddress}
+      groupsPanel={panel === 'groups' && (
+        <GroupsPanel
+          groups={groups}
+          edges={response?.edges ?? []}
+          selection={[...selectedIds]}
+          hiddenNodes={removedNodeIds}
+          hiddenTxs={hiddenTxs}
+          onGroupsChange={changeGroups}
+          onCreateFromSelection={(name) => groupItems({ name }, [...selectedIds], [])}
+          onSelectMembers={(ids) => selectMany(new Set(ids.filter((id) => model.byId.has(id))))}
+          onShowNode={(id) => {
+            changeLayoutGently();
+            setRemovedNodeIds((current) => {
+              const next = new Set(current);
+              next.delete(id);
+              return next;
+            });
+          }}
+          onShowAllNodes={() => {
+            changeLayoutGently();
+            setRemovedNodeIds(new Set());
+          }}
+          onShowAllTxs={() => {
+            changeLayoutGently();
+            setHiddenTxs(new Set());
+          }}
+        />
+      )}
+    />
+  );
+
+  const renderInspector = () => {
+    if (selectedIds.size > 1) {
+      return (
+        <MultiInspector
+          ids={selectedIds}
+          model={model}
+          chainId={chainId}
+          me={account.me}
+          accountsEnabled={!!account.config?.enabled}
+          readOnly={publicView}
+          groups={groups}
+          scanning={loading || buildingFromId !== null}
+          scannable={[...selectedIds].filter((id) => !roots.some((root) => root.address === id)).length}
+          fadedCount={[...selectedIds].filter((id) => dimmed.has(id)).length}
+          onSignIn={() => setDialog('auth')}
+          onOpenEntity={openEntity}
+          onOpenCluster={openCluster}
+          onRegistryChanged={(address, info) => setResponse((current) => (
+            current ? withRegistryLabel(current, address, info) : current
+          ))}
+          onLabelsChanged={(fresh) => setResponse((current) => (current ? withUserLabels(current, fresh) : current))}
+          onIsolate={(id) => select(id)}
+          onDeselect={(id) => {
+            const next = new Set(selectedIds);
+            next.delete(id);
+            setSelectedIds(next);
+            setSelectedId(next.size === 1 ? [...next][0] : null);
+          }}
+          onPickTag={(tag) => setFilterState((current) => ({ ...current, tag }))}
+          onGroup={(target) => groupItems(target, [...selectedIds], [])}
+          onFade={() => dimNodes([...selectedIds], true)}
+          onRestore={() => dimNodes([...selectedIds], false)}
+          onScan={() => void scanFromSelected()}
+          onRemove={removeSelected}
+          onClear={clearSelection}
+        />
+      );
+    }
+    if (selectedNode) {
+      return (
+        <DetailsDrawer
+          node={selectedNode}
+          model={model}
+          onSelect={select}
+          onBuildFromHere={() => void buildFromHere(selectedNode.id)}
+          buildingFromHere={buildingFromId === selectedNode.id}
+          buildFromHereDisabled={
+            loading || roots.some((root) => root.address === selectedNode.id)
+          }
+          buildFromHereHint={
+            roots.some((root) => root.address === selectedNode.id)
+              ? 'Already an investigation root.'
+              : null
+          }
+          buildFeedback={
+            buildFeedback?.nodeId === selectedNode.id
+              ? { kind: buildFeedback.kind, message: buildFeedback.message }
+              : null
+          }
+          onCenter={(id) => graph.current?.centerOn(id)}
+          onShowTransactions={() => showTransactions(selectedNode.id, null)}
+          actionsSlot={(
+            <div className="mt-2 grid gap-1.5 border-t border-hairline pt-2">
+              <GroupPicker groups={groups} onPick={(target) => groupItems(target, [selectedNode.id], [])} />
+              <Button variant="ghost" className="px-2" title="Ctrl+Click on the canvas does the same" onClick={() => select(selectedNode.id, 'neighborhood')}>
+                Select with its counterparties
+              </Button>
+              <div className="grid grid-cols-2 gap-1.5">
+                <Button variant="ghost" className="px-2" onClick={() => dimNodes([selectedNode.id], !dimmed.has(selectedNode.id))}>
+                  <IconFocus size={14} /> {dimmed.has(selectedNode.id) ? 'Restore' : 'Fade'}
+                </Button>
+                <Button variant="ghost" className="px-2" onClick={() => hideNodes([selectedNode.id])}>
+                  <IconEyeOff size={14} /> Hide
+                </Button>
+              </div>
+            </div>
+          )}
+          onPickTag={(tag) => setFilterState((current) => ({ ...current, tag }))}
+          labelsSlot={account.config?.enabled ? (
+            <>
+              <NodeRegistry
+                me={account.me}
+                chainId={chainId}
+                address={selectedNode.id}
+                readOnly={publicView}
+                onOpenEntity={openEntity}
+                onOpenCluster={openCluster}
+                onChanged={(address, info) => setResponse((current) => (
+                  current ? withRegistryLabel(current, address, info) : current
+                ))}
+              />
+              <NodeLabels
+                me={account.me}
+                chainId={chainId}
+                address={selectedNode.id}
+                readOnly={publicView}
+                onSignIn={() => setDialog('auth')}
+                onChanged={(address, labels) => setResponse((current) => (
+                  current ? withUserLabels(current, new Map([[address.toLowerCase(), labels]])) : current
+                ))}
+              />
+            </>
+          ) : null}
+        />
+      );
+    }
+    if (selectedLink) {
+      return (
+        <EdgeInspector
+          link={selectedLink}
+          groups={groups}
+          onGroup={(target) => groupItems(target, [], selectedLink.txs.map((tx) => tx.tx_hash))}
+          onHide={() => hideTxs(selectedLink.txs.map((tx) => tx.tx_hash))}
+          onPickTag={(tag) => setFilterState((current) => ({ ...current, tag }))}
+          onShowTransactions={() => showTransactions(null, selectedLink.id)}
+        />
+      );
+    }
+    return null;
+  };
+
+  const dockWindows: DockWindow[] = [
+    ...WORKSPACE_PANELS.map((panel): DockWindow => ({
+      id: panel,
+      title: WORKSPACE_TITLES[panel],
+      icon: WORKSPACE_ICONS[panel],
+      render: () => renderWorkspace(panel),
+      onClose: () => closePanel(panel),
+    })),
+    {
+      id: 'inspector',
+      title: selectedIds.size > 1 ? 'Selection' : selectedNode ? 'Address' : 'Transfer',
+      icon: <IconPointer />,
+      render: renderInspector,
+      onClose: clearSelection,
+    },
+    {
+      id: 'monitor',
+      title: 'RPC monitor',
+      icon: <IconPulse />,
+      render: () => <MonitorPanel monitor={monitor} chains={chains} chainId={chainId} />,
+      onClose: () => setMonitorOpen(false),
+    },
+    {
+      id: 'transactions',
+      title: 'Transactions',
+      icon: <IconRows />,
+      render: () => (
+        <TxSheet
+          model={model}
+          scope={sheetScope}
+          linkScope={sheetLinkScope}
+          onScopeClear={() => { setSheetScope(null); setSheetLinkScope(null); }}
+          groups={groups}
+          onHideTxs={hideTxs}
+          onGroupTxs={(target, hashes) => groupItems(target, [], hashes)}
+          onSelect={(id) => {
+            dismissPanels();
+            setSelectedId(id);
+            graph.current?.centerOn(id);
+          }}
+        />
+      ),
+      onClose: () => setSheetOpen(false),
+    },
+  ];
+
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <TopBar
@@ -1479,18 +1830,11 @@ export default function App() {
         ) : null}
       />
 
-      <main
-        className="relative min-h-0 flex-1 overflow-hidden bg-plane [--inspector-w:0px] [--investigation-w:0px] [--sheet-h:0px]"
-        style={
-          {
-            '--sheet-h': `${hasGraph && sheetOpen ? sheetHeight : 0}px`,
-            '--investigation-w': '0px',
-            '--inspector-w': selectedNode || selectedIds.size > 1 || selectedLink ? '264px' : '0px',
-            '--left-flyout-top': '6px',
-            '--filter-indicator-left':
-              temporaryPanel === 'groups' || temporaryPanel === 'advanced' || temporaryPanel === 'focus' || temporaryPanel === 'timeline' ? '316px' : temporaryPanel !== null ? '276px' : '12px',
-          } as CSSProperties
-        }
+      <DockArea
+        store={dockStore}
+        windows={dockWindows}
+        open={openWindows}
+        className="relative min-h-0 flex-1 overflow-hidden bg-plane"
       >
         <GraphCanvas
           model={model}
@@ -1525,262 +1869,19 @@ export default function App() {
           aria-hidden="true"
         />
 
-        <InvestigationPanel
-          model={model}
-          roots={roots}
-          maxDepth={limits.maxDepth}
-          filters={filterState}
-          onFiltersChange={setFilterState}
-          search={search}
-          onSearchChange={setSearch}
-          matchCount={searchMatches.size}
-          activePanel={temporaryPanel}
-          onPanelChange={setTemporaryPanel}
-          onResetFilters={resetFilters}
-          onRootRemove={removeRoot}
-          onRootDepthChange={changeDepth}
-          onSelect={(id) => {
-            setSelectedId(id);
-            setTemporaryPanel(null);
-          }}
-          onCenter={(id) => graph.current?.centerOn(id)}
-          labelMode={labelMode}
-          onLabelModeChange={setLabelMode}
-          timelinePanel={visibleResponse && visibleResponse.edges.length > 0 ? (
-            <Timeline
-              edges={visibleResponse.edges}
-              window={filterState.window}
-              onWindowChange={(window) => setFilterState((current) => ({ ...current, window }))}
-            />
-          ) : (
-            <p className="m-0 p-3 text-xs leading-relaxed text-text-muted">Build a graph to filter it by block range.</p>
-          )}
-          pinned={pins.panel}
-          onTogglePin={() => togglePin('panel')}
-          focusPanel={(
-            <FocusControl
-              inline
-              settings={focus}
-              onChange={changeFocus}
-              bright={focusResult?.nodes.size ?? null}
-              total={model.nodes.length}
-              disabled={!hasGraph}
-              dimmedCount={dimmed.size}
-              selectedCount={selectedIds.size}
-              onDimSelected={() => dimNodes([...selectedIds], true)}
-              onUndimSelected={() => dimNodes([...selectedIds], false)}
-              onClearDimmed={() => setDimmed(new Set())}
-            />
-          )}
-          drawPanel={<AnnotatePanel tool={annotationTool} style={annotationStyle} onStyleChange={setAnnotationStyle} />}
-          advancedPanel={(
-            <BlockRangePanel
-              ranges={ranges}
-              activeIndex={activeRange}
-              coverage={coverage}
-              histogram={histogram}
-              limits={blockLimits}
-              onActiveChange={setActiveRange}
-              onRangesChange={setRanges}
-              onApply={() => void run()}
-              onLatest={async () => {
-                try {
-                  return (await fetchHead(chainId ?? undefined)).head;
-                } catch (cause) {
-                  setNotice(`No node told the newest block: ${errorText(cause)}`);
-                  return null;
-                }
-              }}
-              applyDisabled={loading}
-            />
-          )}
-          addressesForm={(
-            <AddressForm
-              chain={chain}
-              roots={roots}
-              maxRoots={limits.maxRoots}
-              scope={scope}
-              onScopeChange={setScope}
-              onSubmit={submitFromTopBar}
-              loading={loading || buildingFromId !== null}
-            />
-          )}
-          ipLinks={tlsLinks.byAddress}
-          groupsPanel={(
-            <GroupsPanel
-              groups={groups}
-              edges={response?.edges ?? []}
-              selection={[...selectedIds]}
-              hiddenNodes={removedNodeIds}
-              hiddenTxs={hiddenTxs}
-              onGroupsChange={changeGroups}
-              onCreateFromSelection={(name) => groupItems({ name }, [...selectedIds], [])}
-              onSelectMembers={(ids) => selectMany(new Set(ids.filter((id) => model.byId.has(id))))}
-              onShowNode={(id) => {
-                changeLayoutGently();
-                setRemovedNodeIds((current) => {
-                  const next = new Set(current);
-                  next.delete(id);
-                  return next;
-                });
-              }}
-              onShowAllNodes={() => {
-                changeLayoutGently();
-                setRemovedNodeIds(new Set());
-              }}
-              onShowAllTxs={() => {
-                changeLayoutGently();
-                setHiddenTxs(new Set());
-              }}
-            />
-          )}
-        />
-
-        {filterActivity.hasActiveFilters && temporaryPanel !== 'filters' && (
+        {filterActivity.hasActiveFilters && !openPanels.includes('filters') && (
           <Panel
-            className="absolute left-[var(--filter-indicator-left)] top-[var(--left-flyout-top)] z-10 flex items-center gap-1 p-1 text-xs text-text-secondary transition-[left,top] duration-150"
+            className="absolute left-[calc(var(--investigation-w)+12px)] top-1.5 z-10 flex items-center gap-1 p-1 text-xs text-text-secondary transition-[left] duration-150"
             role="status"
             aria-label={`${filterActivity.activeFilterCount} active ${filterActivity.activeFilterCount === 1 ? 'filter' : 'filters'}`}
           >
-            <Button variant="ghost" className="h-7 px-2" onClick={() => setTemporaryPanel('filters')}>
+            <Button variant="ghost" className="h-7 px-2" onClick={() => openPanel('filters')}>
               <IconFilter size={13} /> {filterActivity.summary}
             </Button>
             <span className="h-4 w-px bg-hairline" aria-hidden="true" />
             <Button variant="ghost" className="h-7 px-2" onClick={resetFilters}>Reset</Button>
           </Panel>
         )}
-
-        {selectedNode && (
-          <DetailsDrawer
-            node={selectedNode}
-            model={model}
-            onSelect={select}
-            onBuildFromHere={() => void buildFromHere(selectedNode.id)}
-            buildingFromHere={buildingFromId === selectedNode.id}
-            buildFromHereDisabled={
-              loading || roots.some((root) => root.address === selectedNode.id)
-            }
-            buildFromHereHint={
-              roots.some((root) => root.address === selectedNode.id)
-                ? 'Already an investigation root.'
-                : null
-            }
-            buildFeedback={
-              buildFeedback?.nodeId === selectedNode.id
-                ? { kind: buildFeedback.kind, message: buildFeedback.message }
-                : null
-            }
-            onCenter={(id) => graph.current?.centerOn(id)}
-            onShowTransactions={() => {
-              setTemporaryPanel(null);
-              setSheetScope(selectedNode.id);
-              setSheetLinkScope(null);
-              setSheetOpen(true);
-            }}
-            onClose={() => { setSelectedId(null); setSelectedIds(new Set()); }}
-            pinned={pins.inspector}
-            onTogglePin={() => togglePin('inspector')}
-            actionsSlot={(
-              <div className="mt-2 grid gap-1.5 border-t border-hairline pt-2">
-                <GroupPicker groups={groups} onPick={(target) => groupItems(target, [selectedNode.id], [])} />
-                <Button variant="ghost" className="px-2" title="Ctrl+Click on the canvas does the same" onClick={() => select(selectedNode.id, 'neighborhood')}>
-                  Select with its counterparties
-                </Button>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <Button variant="ghost" className="px-2" onClick={() => dimNodes([selectedNode.id], !dimmed.has(selectedNode.id))}>
-                    <IconFocus size={14} /> {dimmed.has(selectedNode.id) ? 'Restore' : 'Fade'}
-                  </Button>
-                  <Button variant="ghost" className="px-2" onClick={() => hideNodes([selectedNode.id])}>
-                    <IconEyeOff size={14} /> Hide
-                  </Button>
-                </div>
-              </div>
-            )}
-            onPickTag={(tag) => setFilterState((current) => ({ ...current, tag }))}
-            labelsSlot={account.config?.enabled ? (
-              <>
-                <NodeRegistry
-                  me={account.me}
-                  chainId={chainId}
-                  address={selectedNode.id}
-                  readOnly={publicView}
-                  onOpenEntity={openEntity}
-                  onOpenCluster={openCluster}
-                  onChanged={(address, info) => setResponse((current) => (
-                    current ? withRegistryLabel(current, address, info) : current
-                  ))}
-                />
-                <NodeLabels
-                  me={account.me}
-                  chainId={chainId}
-                  address={selectedNode.id}
-                  readOnly={publicView}
-                  onSignIn={() => setDialog('auth')}
-                  onChanged={(address, labels) => setResponse((current) => (
-                    current ? withUserLabels(current, new Map([[address.toLowerCase(), labels]])) : current
-                  ))}
-                />
-              </>
-            ) : null}
-          />
-        )}
-
-        {selectedIds.size > 1 && (
-          <MultiInspector
-            ids={selectedIds}
-            model={model}
-            chainId={chainId}
-            me={account.me}
-            accountsEnabled={!!account.config?.enabled}
-            readOnly={publicView}
-            groups={groups}
-            scanning={loading || buildingFromId !== null}
-            scannable={[...selectedIds].filter((id) => !roots.some((root) => root.address === id)).length}
-            fadedCount={[...selectedIds].filter((id) => dimmed.has(id)).length}
-            onSignIn={() => setDialog('auth')}
-            onOpenEntity={openEntity}
-            onOpenCluster={openCluster}
-            onRegistryChanged={(address, info) => setResponse((current) => (
-              current ? withRegistryLabel(current, address, info) : current
-            ))}
-            onLabelsChanged={(fresh) => setResponse((current) => (current ? withUserLabels(current, fresh) : current))}
-            onIsolate={(id) => select(id)}
-            onDeselect={(id) => {
-              const next = new Set(selectedIds);
-              next.delete(id);
-              setSelectedIds(next);
-              setSelectedId(next.size === 1 ? [...next][0] : null);
-            }}
-            onPickTag={(tag) => setFilterState((current) => ({ ...current, tag }))}
-            onGroup={(target) => groupItems(target, [...selectedIds], [])}
-            onFade={() => dimNodes([...selectedIds], true)}
-            onRestore={() => dimNodes([...selectedIds], false)}
-            onScan={() => void scanFromSelected()}
-            onRemove={removeSelected}
-            onClear={() => { setSelectedLinkId(null); setSelectedId(null); setSelectedIds(new Set()); }}
-            pinned={pins.inspector}
-            onTogglePin={() => togglePin('inspector')}
-          />
-        )}
-
-        {selectedLink && (
-          <EdgeInspector
-            link={selectedLink}
-            groups={groups}
-            onGroup={(target) => groupItems(target, [], selectedLink.txs.map((tx) => tx.tx_hash))}
-            onHide={() => hideTxs(selectedLink.txs.map((tx) => tx.tx_hash))}
-            onPickTag={(tag) => setFilterState((current) => ({ ...current, tag }))}
-            onClose={() => { setSelectedLinkId(null); }}
-            pinned={pins.inspector}
-            onTogglePin={() => togglePin('inspector')}
-            onShowTransactions={() => {
-              setSheetScope(null);
-              setSheetLinkScope(selectedLink.id);
-              setSheetOpen(true);
-            }}
-          />
-        )}
-
 
         {pending && (
           <RpcConfirm
@@ -1826,7 +1927,7 @@ export default function App() {
             <div className="grid max-w-[420px] justify-items-center gap-2 px-6 py-[22px]">
               <h2 className="m-0 text-base font-semibold">Start an investigation</h2>
               <p className="m-0 text-[13px] text-text-secondary">Add an address to put it on the canvas.</p>
-              <Button variant="primary" className="pointer-events-auto mt-1" onClick={() => setTemporaryPanel('addresses')}>Add addresses</Button>
+              <Button variant="primary" className="pointer-events-auto mt-1" onClick={() => openPanel('addresses')}>Add addresses</Button>
               <p className="m-0 text-xs text-text-muted">Explore transfers, counterparties and transaction paths.</p>
               <div className="mt-2 text-[11px] text-text-muted"><Kbd>/</Kbd> filters · <Kbd>f</Kbd> fit · <Kbd>space</Kbd> freeze · <Kbd>?</Kbd> selection keys</div>
             </div>
@@ -1834,30 +1935,6 @@ export default function App() {
         )}
         {shortcutsOpen && <ShortcutsHelp onClose={() => setShortcutsOpen(false)} />}
         {paletteOpen && <CommandPalette commands={paletteCommands} onClose={() => setPaletteOpen(false)} />}
-
-        {hasGraph && sheetOpen && (
-          <TxSheet
-            model={model}
-            scope={sheetScope}
-            linkScope={sheetLinkScope}
-            open
-            height={sheetHeight}
-            onOpenChange={(open) => {
-              if (open) setTemporaryPanel(null);
-              setSheetOpen(open);
-            }}
-            onHeightChange={setSheetHeight}
-            onScopeClear={() => { setSheetScope(null); setSheetLinkScope(null); }}
-            groups={groups}
-            onHideTxs={hideTxs}
-            onGroupTxs={(target, hashes) => groupItems(target, [], hashes)}
-            onSelect={(id) => {
-              setTemporaryPanel(null);
-              setSelectedId(id);
-              graph.current?.centerOn(id);
-            }}
-          />
-        )}
 
         {hasGraph && canvasSearchOpen && (
           <CanvasSearch
@@ -1886,20 +1963,16 @@ export default function App() {
           </Panel>
         )}
 
-        {monitorOpen && (
-          <MonitorPanel monitor={monitor} chains={chains} chainId={chainId} onClose={() => setMonitorOpen(false)} pinned={pins.monitor} onTogglePin={() => togglePin('monitor')} />
-        )}
-
         {notice && (
           <Panel className="absolute bottom-[calc(var(--sheet-h)+108px)] left-1/2 z-40 flex max-w-[560px] -translate-x-1/2 items-center gap-3 px-4 py-2.5 text-xs text-text-secondary shadow-pop" role="status">
             <span>{notice}</span>
             <Button variant="ghost" className="h-7 px-2" onClick={() => setNotice(null)}>Dismiss</Button>
           </Panel>
         )}
-        <div className="absolute bottom-0 left-[var(--investigation-w)] right-0 z-10 w-fit max-w-[calc(100%-var(--investigation-w))]">
+        <div className="absolute bottom-[var(--sheet-h)] left-[var(--investigation-w)] right-0 z-10 w-fit max-w-[calc(100%-var(--investigation-w)-var(--inspector-w))]">
           <IndexedStrip coverage={coverage} />
         </div>
-      </main>
+      </DockArea>
 
       {dialog === 'auth' && account.config && (
         <AuthDialog registrationOpen={account.config.registration_open} onSignedIn={signedIn} onClose={() => setDialog(null)} />

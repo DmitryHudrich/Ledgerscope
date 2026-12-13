@@ -12,17 +12,13 @@ import {
 } from '../../api/monitor';
 import { formatCount, formatRelative } from '../../lib/format';
 import type { MonitorState } from '../../lib/useMonitor';
-import { IconClose, IconSearch } from '../Icons';
-import { PinButton } from '../PinButton';
-import { Badge, Button, Panel, cx, focusRing } from '../ui';
+import { IconSearch } from '../Icons';
+import { Badge, Button, cx, focusRing } from '../ui';
 
 interface Props {
   monitor: MonitorState;
   chains: ChainInfo[];
   chainId: number | null;
-  onClose: () => void;
-  pinned: boolean;
-  onTogglePin: () => void;
 }
 
 type Tab = 'log' | 'nodes' | 'scans';
@@ -77,7 +73,7 @@ function segmented<T extends string>(value: T, options: Array<[T, string]>, onCh
   );
 }
 
-export function MonitorPanel({ monitor, chains, chainId, onClose, pinned, onTogglePin }: Props) {
+export function MonitorPanel({ monitor, chains, chainId }: Props) {
   const [tab, setTab] = useState<Tab>('log');
   const [scope, setScope] = useState<Scope>('current');
   const [show, setShow] = useState<Show>('all');
@@ -123,27 +119,15 @@ export function MonitorPanel({ monitor, chains, chainId, onClose, pinned, onTogg
   const running = scans.filter((job) => job.running).length;
 
   return (
-    <Panel
-      className="absolute bottom-[var(--sheet-h)] right-[var(--inspector-w)] top-0 z-20 flex w-[min(520px,100vw)] animate-drawer-in flex-col overflow-hidden bg-surface-1 shadow-none backdrop-blur-none"
-      style={{ borderRadius: 0, borderWidth: 0, borderLeftWidth: 1 }}
-      role="dialog"
-      aria-label="RPC monitor"
-    >
-      <header className="grid gap-2.5 border-b border-hairline px-4 pb-3 pt-3">
+    <div className="flex min-h-0 flex-1 flex-col" aria-label="RPC monitor">
+      <header className="grid gap-2.5 border-b border-hairline px-4 pb-3 pt-2.5">
         <div className="flex items-center gap-2">
-          <h2 className="m-0 text-[15px] font-semibold">RPC monitor</h2>
           <span className={cx('flex items-center gap-1.5 text-[11px]', monitor.connected ? 'text-good' : 'text-critical')}>
             <span className={cx('size-1.5 rounded-full', monitor.connected ? 'animate-pulse bg-good' : 'bg-critical')} />
             {monitor.connected ? 'live' : 'disconnected'}
           </span>
           <span className="text-[11px] tabular-nums text-text-muted">
             {monitor.recent.calls} calls / min{monitor.recent.problems > 0 ? ` · ${monitor.recent.problems} problems` : ''}
-          </span>
-          <span className="ml-auto flex items-center gap-0.5">
-            <PinButton pinned={pinned} onToggle={onTogglePin} />
-            <Button variant="ghost" icon onClick={onClose} aria-label="Close the monitor">
-              <IconClose />
-            </Button>
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -303,6 +287,6 @@ export function MonitorPanel({ monitor, chains, chainId, onClose, pinned, onTogg
           })}
         </div>
       )}
-    </Panel>
+    </div>
   );
 }

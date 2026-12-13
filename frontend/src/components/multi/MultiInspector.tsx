@@ -22,8 +22,7 @@ import { CopyAddress } from '../CopyAddress';
 import { GroupPicker } from '../GroupPicker';
 import { IconChevron, IconClose, IconEyeOff, IconFocus } from '../Icons';
 import { TagList } from '../TagList';
-import { PinButton } from '../PinButton';
-import { Button, Dot, MetaList, Panel, PanelSection, PanelTitle, cx, focusRing } from '../ui';
+import { Button, Dot, MetaList, PanelSection, PanelTitle, cx, focusRing } from '../ui';
 import { EntitySummary } from './EntitySummary';
 import { MultiLabels } from './MultiLabels';
 
@@ -52,8 +51,6 @@ interface Props {
   onScan: () => void;
   onRemove: () => void;
   onClear: () => void;
-  pinned: boolean;
-  onTogglePin: () => void;
 }
 
 const WALLET_PREVIEW = 10;
@@ -165,24 +162,15 @@ export function MultiInspector(props: Props) {
   const visiblePeers = showAllPeers ? peers : peers.slice(0, PEER_PREVIEW);
 
   return (
-    <Panel
-      as="aside"
-      className="absolute bottom-[var(--sheet-h)] right-0 top-0 z-10 flex w-[var(--inspector-w)] animate-drawer-in flex-col overflow-hidden bg-surface-1 shadow-none backdrop-blur-none transition-[width] duration-200 ease-[cubic-bezier(0.22,0.61,0.36,1)]"
-      style={{ borderRadius: 0, borderWidth: 0, borderLeftWidth: 1 }}
-      aria-label="Selected addresses"
-    >
+    <div className="flex min-h-0 flex-1 flex-col" aria-label="Selected addresses">
       <header className="flex items-start justify-between border-b border-hairline px-3 py-2">
         <div>
           <div className="text-[10px] uppercase tracking-[.07em] text-text-secondary">Selection</div>
           <h2 className="m-0 mt-1 text-base font-semibold">{formatCount(ids.size)} wallets selected</h2>
         </div>
-        <div className="flex flex-none items-center gap-0.5">
-          <PinButton pinned={props.pinned} onToggle={props.onTogglePin} />
-          <Button variant="ghost" icon onClick={props.onClear} aria-label="Close selection"><IconClose /></Button>
-        </div>
       </header>
 
-      <div className="overflow-y-auto overscroll-contain">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <PanelSection>
           <PanelTitle>Wallets · {formatCount(nodes.length)}</PanelTitle>
           <div className="grid gap-px">
@@ -374,6 +362,6 @@ export function MultiInspector(props: Props) {
           )}
         </PanelSection>
       </div>
-    </Panel>
+    </div>
   );
 }

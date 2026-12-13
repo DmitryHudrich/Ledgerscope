@@ -315,3 +315,43 @@ export const IconPin = (p: IconProps) => (
     <path d="M9.6 2.4l4 4-1.9.8-2.3 2.3.5 2.4-1.2 1.2-2.6-2.6-3.6 3.6M6.5 6.1l-2.2-.4 1.2-1.2 2.4.4z" />
   </Icon>
 );
+
+export const IconFloat = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2.5" y="5.5" width="8" height="8" rx="1" />
+    <path d="M5.5 5.5V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2" />
+  </Icon>
+);
+
+export const IconDockLeft = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2.5" y="2.5" width="11" height="11" rx="1" />
+    <path d="M6.5 2.5v11M4.2 5.5h.6M4.2 7.5h.6" />
+  </Icon>
+);
+
+export const IconDockRight = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2.5" y="2.5" width="11" height="11" rx="1" />
+    <path d="M9.5 2.5v11M11.2 5.5h.6M11.2 7.5h.6" />
+  </Icon>
+);
+
+export const IconDockBottom = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2.5" y="2.5" width="11" height="11" rx="1" />
+    <path d="M2.5 9.5h11M5.5 11.5h2" />
+  </Icon>
+);
+
+export const IconGrip = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M13 8.5 8.5 13M13 11.5 11.5 13" />
+  </Icon>
+);
+
+export const IconPinFilled = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M9.6 2.4l4 4-1.9.8-2.3 2.3.5 2.4-1.2 1.2-2.6-2.6-3.6 3.6M6.5 6.1l-2.2-.4 1.2-1.2 2.4.4z" fill="currentColor" />
+  </Icon>
+);
