@@ -1,3 +1,4 @@
+import { t as translated } from '../i18n';
 import { shortAddress } from '../lib/format';
 import { withAlpha, type VizPalette } from '../lib/theme';
 import type { GraphLink, GraphModel, GraphNode } from './model';
@@ -265,8 +266,8 @@ function drawEntityLinks(ctx: CanvasRenderingContext2D, links: SceneEntityLink[]
   const lineHeight = (fontPx + 3) / t.k;
   for (const link of links) {
     if (link.source === link.target) continue;
-    const shown = link.lines.slice(0, ENTITY_LINK_LINES);
-    if (link.lines.length > ENTITY_LINK_LINES) shown.push(`+${link.lines.length - ENTITY_LINK_LINES} more`);
+    const shown = link.lines.slice(0, ENTITY_LINK_LINES).map((line) => translated(line));
+    if (link.lines.length > ENTITY_LINK_LINES) shown.push(translated(`+${link.lines.length - ENTITY_LINK_LINES} more`));
     const mx = (link.source.x + link.target.x) / 2;
     const my = (link.source.y + link.target.y) / 2 - ((shown.length - 1) * lineHeight) / 2;
     shown.forEach((line, index) => {

@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import App from './App';
+import { installTranslator } from './i18n';
 import { initialTheme } from './lib/theme';
 import './styles.css';
 
@@ -15,3 +16,5 @@ createRoot(container).render(
     <App />
   </StrictMode>,
 );
+
+installTranslator();

@@ -1,3 +1,4 @@
+import { locale } from '../i18n';
 import { displayAddress, nativeDecimals } from './chain';
 
 export function weiToEth(wei: bigint): number {
@@ -63,7 +64,7 @@ export function formatAmount(raw: bigint, decimals: number, symbol: string): str
 }
 
 export function formatCount(value: number): string {
-  return value.toLocaleString('en-US');
+  return value.toLocaleString(locale());
 }
 
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -86,7 +87,7 @@ export function formatBytes(bytes: number): string {
 
 export function formatCompact(value: number): string {
   if (value < 1000) return Number.isInteger(value) ? String(value) : value.toFixed(1);
-  return value.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+  return value.toLocaleString(locale(), { notation: 'compact', maximumFractionDigits: 1 });
 }
 
 export function shortAddress(address: string, lead = 6, tail = 4): string {
@@ -101,7 +102,7 @@ export function shortHash(hash: string): string {
 
 export function formatTimestamp(seconds: number): string {
   if (!seconds) return '—';
-  return new Date(seconds * 1000).toLocaleString(undefined, {
+  return new Date(seconds * 1000).toLocaleString(locale(), {
     year: 'numeric',
     month: 'short',
     day: '2-digit',
@@ -122,7 +123,7 @@ export function formatRelative(seconds: number): string {
     [Infinity, 'year'],
   ];
   const divisors = [1, 60, 3600, 86400, 86400 * 30, 86400 * 365];
-  const formatter = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  const formatter = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' });
   for (let i = 0; i < units.length; i += 1) {
     if (Math.abs(delta) < units[i][0]) {
       return formatter.format(-Math.round(delta / divisors[i]), units[i][1]);

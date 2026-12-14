@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react';
+import { useLanguage } from '../i18n';
 import {
   forceCollide,
   forceLink,
@@ -325,12 +326,13 @@ export function GraphCanvas({
     })
     .filter((group) => group.nodes.length > 0 || group.links.length > 0), [groups, model]);
 
+  const language = useLanguage();
   const sceneEntityLinks = useMemo<SceneEntityLink[]>(() => (entityLinks ?? []).flatMap((link) => {
     const source = model.byId.get(link.from);
     const target = model.byId.get(link.to);
     if (!source || !target || source === target) return [];
     return [{ id: link.id, source, target, lines: link.lines, relation: link.relation }];
-  }), [entityLinks, model]);
+  }), [entityLinks, model, language]);
   const axis = useRef<TimeScale | null>(null);
 
   const live = useRef({ model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks });

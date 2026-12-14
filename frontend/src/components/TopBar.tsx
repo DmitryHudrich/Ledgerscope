@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import type { ChainInfo } from '../api/types';
 import type { Theme } from '../lib/theme';
+import { setLanguage, useLanguage } from '../i18n';
 import { IconMoon, IconSun } from './Icons';
 import { ChainPicker } from './ChainPicker';
 import { Button } from './ui';
@@ -33,6 +34,7 @@ export function TopBar({
   canvasSlot,
   accountSlot,
 }: Props) {
+  const language = useLanguage();
   return (
     <header className="relative z-40 grid gap-[3px] border-b border-hairline bg-surface-1 px-1.5 py-[3px]">
       <div className="flex min-h-6 items-center gap-0.5 max-[1100px]:flex-wrap">
@@ -59,6 +61,16 @@ export function TopBar({
             aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
           >
             {theme === 'dark' ? <IconSun /> : <IconMoon />}
+          </Button>
+          <Button
+            variant="ghost"
+            className="h-6 min-w-7 px-1.5 text-[11px] font-semibold"
+            onClick={() => setLanguage(language === 'ru' ? 'en' : 'ru')}
+            title={language === 'ru' ? 'Interface language: Русский. Switch to English' : 'Interface language: English. Switch to Russian'}
+            aria-label="Interface language"
+            data-no-i18n
+          >
+            {language === 'ru' ? 'RU' : 'EN'}
           </Button>
           {accountSlot}
         </div>
