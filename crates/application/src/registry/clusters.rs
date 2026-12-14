@@ -76,8 +76,7 @@ impl ClusterService {
         actor: &Actor,
         new: NewCluster,
     ) -> Result<(Cluster, Operation), AccountError> {
-        let viewer = self.gate.viewer(actor).await?;
-        let scope = viewer.scope(&new.scope)?;
+        let (viewer, scope) = self.gate.scoped(actor, &new.scope).await?;
         viewer.writable(scope)?;
         let addresses = distinct(new.addresses)?;
         heuristic_fits(new.heuristic)?;

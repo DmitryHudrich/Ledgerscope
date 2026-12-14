@@ -10,7 +10,10 @@ pub mod teams;
 pub use auth::{AuthService, Session};
 pub use canvases::{CanvasPatch, CanvasService, KEPT_AUTOSAVES, NewCanvas, OpenAt};
 pub use error::{AccountError, StoreError};
-pub use labels::{LabelService, NewLabel, VisibleLabel};
+pub use labels::{
+    LabelBatchItem, LabelChange, LabelService, MAX_LABEL_BATCH, NewLabel, NewLabels, VisibleLabel,
+    label_source,
+};
 pub use model::{
     Canvas, CanvasRecord, CanvasShare, CanvasSummary, CanvasVersion, Credentials, Member,
     Membership, Opened, PublicLink, RpcNode, Team, User, UserLabel, VisibleCanvas,

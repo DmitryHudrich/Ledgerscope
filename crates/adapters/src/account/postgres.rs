@@ -20,6 +20,29 @@ use sqlx::{
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use application::registry::Visibility;
+
+use crate::registry::{
+    scope_columns, scope_of, seen_shared, share_ids, shared_teams, viewer_teams, viewer_user,
+};
+
+const CANVAS_PURGE: [&str; 9] = [
+    "delete from identity_claims where canvas_id = $1",
+    "delete from identity_facts where canvas_id = $1 \
+     or entity_id in (select id from registry_entities where canvas_id = $1) \
+     or field_id in (select id from identity_fields where canvas_id = $1)",
+    "delete from identity_relations where canvas_id = $1",
+    "delete from registry_attributions where canvas_id = $1 \
+     or entity_id in (select id from registry_entities where canvas_id = $1) \
+     or cluster_id in (select id from registry_clusters where canvas_id = $1)",
+    "delete from registry_cluster_members where scope = $1 \
+     or cluster_id in (select id from registry_clusters where canvas_id = $1)",
+    "delete from registry_clusters where canvas_id = $1",
+    "delete from registry_entities where canvas_id = $1",
+    "delete from registry_operations where canvas_id = $1",
+    "delete from identity_fields where canvas_id = $1",
+];
+
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 const CANVAS_COLUMNS: &str = "c.id, c.owner_user_id, c.owner_team_id, c.title, c.chain_id, c.version, \
@@ -28,11 +51,12 @@ const CANVAS_COLUMNS: &str = "c.id, c.owner_user_id, c.owner_team_id, c.title, c
 const VERSION_COLUMNS: &str = "v.id, v.canvas_id, v.kind, v.label, v.chain_id, v.canvas_version, \
      v.created_by, u.name as author, v.created_at";
 
-const LABEL_SELECT: &str = "select l.id, l.owner_user_id, l.owner_team_id, l.chain_id, l.address, l.value, \
-     l.note, l.created_by, l.created_at, l.updated_at, t.name as team_name, m.role as team_role \
+const LABEL_SELECT: &str = "select l.id, l.owner_user_id, l.owner_team_id, l.canvas_id, l.chain_id, \
+     l.address, l.value, l.note, l.created_by, l.created_at, l.updated_at, t.name as team_name, \
+     coalesce((select json_agg(json_build_object('id', s.id, 'name', s.name) order by lower(s.name)) \
+     from teams s where s.id = any(l.shared_team_ids)), '[]'::json) as shared_teams \
      from labels l \
-     left join teams t on t.id = l.owner_team_id \
-     left join team_members m on m.team_id = l.owner_team_id and m.user_id = $1";
+     left join teams t on t.id = l.owner_team_id";
 
 #[derive(Clone)]
 pub struct PgAccounts {
@@ -223,9 +247,9 @@ fn label_of(row: &PgRow) -> Result<UserLabel, io::Error> {
     let value: String = row.try_get("value").map_err(failed)?;
     Ok(UserLabel {
         id: LabelId::from_uuid(row.try_get("id").map_err(failed)?),
-        owner: owner_of(row)?,
+        scope: scope_of(row)?,
         team_name: row.try_get("team_name").map_err(failed)?,
-        team_role: role_of(row.try_get("team_role").map_err(failed)?)?,
+        shared_with: shared_teams(row)?,
         chain_id: chain_of(row, "chain_id")?,
         address: EthAddress::try_from(address).map_err(|_| corrupt("label address"))?,
         value: LabelValue::parse(&value).map_err(|_| corrupt("label"))?,
@@ -436,6 +460,19 @@ impl TeamStore for PgAccounts {
             .map_err(failed)?;
         tx.commit().await.map_err(failed)?;
         Ok(())
+    }
+
+    async fn directory(&self) -> Result<Vec<Team>, io::Error> {
+        sqlx::query(
+            "select t.id as team_id, t.name as team_name, t.created_at as team_created_at \
+             from teams t order by lower(t.name), t.id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failed)?
+        .iter()
+        .map(team_of)
+        .collect()
     }
 
     async fn memberships(&self, user: UserId) -> Result<Vec<Membership>, io::Error> {
@@ -695,11 +732,20 @@ impl CanvasStore for PgAccounts {
     }
 
     async fn delete(&self, id: CanvasId) -> Result<(), io::Error> {
+        let mut tx = self.pool.begin().await.map_err(failed)?;
+        for statement in CANVAS_PURGE {
+            sqlx::query(statement)
+                .bind(id.uuid())
+                .execute(&mut *tx)
+                .await
+                .map_err(failed)?;
+        }
         sqlx::query("delete from canvases where id = $1")
             .bind(id.uuid())
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
             .map_err(failed)?;
+        tx.commit().await.map_err(failed)?;
         Ok(())
     }
 
@@ -937,7 +983,7 @@ impl CanvasStore for PgAccounts {
 impl LabelStore for PgAccounts {
     async fn visible(
         &self,
-        viewer: UserId,
+        visible: &Visibility,
         chain_id: Option<u64>,
         addresses: Option<&[EthAddress]>,
     ) -> Result<Vec<UserLabel>, io::Error> {
@@ -945,12 +991,14 @@ impl LabelStore for PgAccounts {
         let addresses: Option<Vec<Vec<u8>>> =
             addresses.map(|addresses| addresses.iter().map(address_bytes).collect());
         sqlx::query(AssertSqlSafe(format!(
-            "{LABEL_SELECT} where (l.owner_user_id = $1 or m.user_id is not null) \
-             and ($2::bigint is null or l.chain_id = $2) \
-             and ($3::bytea[] is null or l.address = any($3)) \
-             order by l.updated_at desc"
+            "{LABEL_SELECT} where {} \
+             and ($3::bigint is null or l.chain_id = $3) \
+             and ($4::bytea[] is null or l.address = any($4)) \
+             order by l.updated_at desc",
+            seen_shared("l", 1, 2)
         )))
-        .bind(viewer.uuid())
+        .bind(viewer_user(visible))
+        .bind(viewer_teams(visible))
         .bind(chain)
         .bind(addresses)
         .fetch_all(&self.pool)
@@ -961,26 +1009,44 @@ impl LabelStore for PgAccounts {
         .collect()
     }
 
-    async fn label(&self, id: LabelId, viewer: UserId) -> Result<Option<UserLabel>, io::Error> {
-        sqlx::query(AssertSqlSafe(format!("{LABEL_SELECT} where l.id = $2")))
-            .bind(viewer.uuid())
-            .bind(id.uuid())
+    async fn label(
+        &self,
+        id: LabelId,
+        visible: &Visibility,
+    ) -> Result<Option<UserLabel>, io::Error> {
+        sqlx::query(AssertSqlSafe(format!(
+            "{LABEL_SELECT} where l.id = $3 and {}",
+            seen_shared("l", 1, 2)
+        )))
+        .bind(viewer_user(visible))
+        .bind(viewer_teams(visible))
+        .bind(id.uuid())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failed)?
+        .map(|row| label_of(&row))
+        .transpose()
+    }
+
+    async fn team_name(&self, team: TeamId) -> Result<Option<String>, io::Error> {
+        sqlx::query_scalar("select name from teams where id = $1")
+            .bind(team.uuid())
             .fetch_optional(&self.pool)
             .await
-            .map_err(failed)?
-            .map(|row| label_of(&row))
-            .transpose()
+            .map_err(failed)
     }
 
     async fn insert(&self, label: &UserLabel) -> Result<(), StoreError> {
-        let (owner_user, owner_team) = owner_columns(label.owner);
+        let (owner_user, owner_team, owner_canvas) = scope_columns(label.scope);
         sqlx::query(
-            "insert into labels (id, owner_user_id, owner_team_id, chain_id, address, value, note, \
-             created_by, created_at, updated_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            "insert into labels (id, owner_user_id, owner_team_id, canvas_id, chain_id, address, \
+             value, note, created_by, created_at, updated_at, shared_team_ids) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
         )
         .bind(label.id.uuid())
         .bind(owner_user)
         .bind(owner_team)
+        .bind(owner_canvas)
         .bind(chain_param(label.chain_id)?)
         .bind(address_bytes(&label.address))
         .bind(label.value.as_str())
@@ -988,27 +1054,26 @@ impl LabelStore for PgAccounts {
         .bind(label.created_by.uuid())
         .bind(label.created_at)
         .bind(label.updated_at)
+        .bind(share_ids(&label.shared_with))
         .execute(&self.pool)
         .await
         .map_err(|error| stored(error, "this address already carries that label"))?;
         Ok(())
     }
 
-    async fn update(
-        &self,
-        id: LabelId,
-        value: &LabelValue,
-        note: &str,
-        now: OffsetDateTime,
-    ) -> Result<(), StoreError> {
-        sqlx::query("update labels set value = $2, note = $3, updated_at = $4 where id = $1")
-            .bind(id.uuid())
-            .bind(value.as_str())
-            .bind(note)
-            .bind(now)
-            .execute(&self.pool)
-            .await
-            .map_err(|error| stored(error, "this address already carries that label"))?;
+    async fn update(&self, label: &UserLabel) -> Result<(), StoreError> {
+        sqlx::query(
+            "update labels set value = $2, note = $3, updated_at = $4, shared_team_ids = $5 \
+             where id = $1",
+        )
+        .bind(label.id.uuid())
+        .bind(label.value.as_str())
+        .bind(&label.note)
+        .bind(label.updated_at)
+        .bind(share_ids(&label.shared_with))
+        .execute(&self.pool)
+        .await
+        .map_err(|error| stored(error, "this address already carries that label"))?;
         Ok(())
     }
 

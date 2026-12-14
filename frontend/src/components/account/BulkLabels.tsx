@@ -1,8 +1,12 @@
 import { useState, type FormEvent } from 'react';
 
-import { canEditTeam, labelApi, type Me, type UserLabel } from '../../api/account';
-import { chunked, outcomeText, runBulk } from '../../lib/bulk';
+import { labelApi, type Me, type UserLabel } from '../../api/account';
+import { scopeRequest } from '../../api/registry';
+import { chunked } from '../../lib/bulk';
+import { ScopePicker, ShareTeams } from '../registry/common';
 import { Button, Input, PanelSection, PanelTitle, cx, focusRing } from '../ui';
+
+const BATCH = 5000;
 
 interface Props {
   me: Me | null;
@@ -17,6 +21,7 @@ export function BulkLabels({ me, chainId, addresses, readOnly, onSignIn, onChang
   const [value, setValue] = useState('');
   const [note, setNote] = useState('');
   const [owner, setOwner] = useState('user');
+  const [shared, setShared] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -34,8 +39,6 @@ export function BulkLabels({ me, chainId, addresses, readOnly, onSignIn, onChang
       </PanelSection>
     );
   }
-
-  const teams = me.teams.filter((team) => canEditTeam(team.role));
 
   const refresh = async (chain: number) => {
     const fresh = new Map<string, UserLabel[]>(addresses.map((address) => [address.toLowerCase(), []]));
@@ -55,15 +58,21 @@ export function BulkLabels({ me, chainId, addresses, readOnly, onSignIn, onChang
     setError(null);
     setStatus(null);
     try {
-      const ownerRequest = owner === 'user' ? { kind: 'user' as const } : { kind: 'team' as const, team_id: owner };
-      const outcome = await runBulk(addresses, (address) => labelApi.create(chainId, address, value, note, ownerRequest));
-      if (outcome.done > 0) {
+      const scope = scopeRequest(owner);
+      let done = 0;
+      const failed: string[] = [];
+      for (let start = 0; start < addresses.length; start += BATCH) {
+        const batch = await labelApi.createMany(chainId, addresses.slice(start, start + BATCH), value, note, scope, shared);
+        done += batch.created.length;
+        failed.push(...batch.failed.map((item) => item.error));
+      }
+      if (done > 0) {
         setValue('');
         setNote('');
         await refresh(chainId);
       }
-      if (outcome.failed.length > 0) setError(outcomeText(outcome, 'labeled'));
-      else setStatus(`Labeled ${outcome.done} addresses`);
+      if (failed.length > 0) setError(`Labeled ${done}, ${failed.length} not labeled: ${[...new Set(failed)].slice(0, 3).join('; ')}`);
+      else setStatus(`Labeled ${done} addresses`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -82,17 +91,8 @@ export function BulkLabels({ me, chainId, addresses, readOnly, onSignIn, onChang
         {value.trim() && (
           <>
             <Input className="h-8 text-xs" placeholder="Note, optional" maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} />
-            {teams.length > 0 && (
-              <select
-                className={cx('h-8 cursor-pointer rounded-ui-sm border border-hairline bg-plane px-2 text-xs hover:border-hairline-strong', focusRing)}
-                value={owner}
-                aria-label="Who sees this label"
-                onChange={(event) => setOwner(event.target.value)}
-              >
-                <option value="user">Only me</option>
-                {teams.map((team) => <option key={team.id} value={team.id}>Team · {team.name}</option>)}
-              </select>
-            )}
+            <ScopePicker me={me} value={owner} onChange={setOwner} label="Who sees this label" />
+            <ShareTeams scope={owner} value={shared} onChange={setShared} />
           </>
         )}
         {status && <p className="m-0 text-[11px] text-text-secondary" role="status">{status}</p>}

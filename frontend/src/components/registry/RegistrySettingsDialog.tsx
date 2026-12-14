@@ -18,6 +18,7 @@ import {
   type KeyScope,
   type Risk,
   type SourceKind,
+  type UnknownField,
 } from '../../api/registry';
 import { formatRelative } from '../../lib/format';
 import { FormError, Modal, errorText } from '../Modal';
@@ -90,12 +91,58 @@ function fieldDraft(field: Field): FieldDraft {
 
 function FieldsTab({ me }: { me: Me }) {
   const [fields, setFields] = useState<Field[] | null>(null);
+  const [unknown, setUnknown] = useState<UnknownField[]>([]);
   const [editing, setEditing] = useState<string | 'new' | null>(null);
   const [draft, setDraft] = useState<FieldDraft>(EMPTY_FIELD);
+  const [adopting, setAdopting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  const reload = useCallback(async () => setFields(await registryApi.fields()), []);
+  const reload = useCallback(async () => {
+    const [nextFields, nextUnknown] = await Promise.all([registryApi.fields(), registryApi.unknownFields()]);
+    setFields(nextFields);
+    setUnknown(nextUnknown);
+  }, []);
   useEffect(() => { reload().catch((cause) => setError(errorText(cause))); }, [reload]);
+
+  const adopt = async (key: string, fieldId: string) => {
+    const result = await registryApi.adoptUnknown(key, fieldId);
+    setNotice(result.left > 0
+      ? `${result.adopted} facts of ${key} moved to the field, ${result.left} stay unknown: their values do not fit it or their scope is not yours to change.`
+      : `${result.adopted} facts of ${key} moved to the field.`);
+  };
+
+  const startFromUnknown = (item: UnknownField) => {
+    const own = item.scope.kind === 'user' || item.scope.kind === 'global' || item.scope.kind === 'team'
+      ? (item.scope.kind === 'team' ? item.scope.id ?? 'user' : item.scope.kind)
+      : 'user';
+    const allowed = writableScopes(me).some((scope) => scope.value === own);
+    setDraft({ ...EMPTY_FIELD, key: item.key, label: humanize(item.key), scope: allowed ? own : 'user' });
+    setAdopting(item.key);
+    setEditing('new');
+  };
+
+  const retireUnknown = async (key: string) => {
+    if (!window.confirm(`Retire every live fact under ${key} that you can change? They stay in storage.`)) return;
+    setError(null);
+    try {
+      const result = await registryApi.retireUnknown(key);
+      setNotice(`${result.retired} facts of ${key} retired.`);
+      await reload();
+    } catch (cause) {
+      setError(errorText(cause));
+    }
+  };
+
+  const adoptExisting = async (item: UnknownField, field: Field) => {
+    setError(null);
+    try {
+      await adopt(item.key, field.id);
+      await reload();
+    } catch (cause) {
+      setError(errorText(cause));
+    }
+  };
 
   const set = <K extends keyof FieldDraft>(key: K, value: FieldDraft[K]) => setDraft((current) => ({ ...current, [key]: value }));
   const options = () => draft.options.split(',').map((option) => option.trim()).filter(Boolean);
@@ -105,7 +152,7 @@ function FieldsTab({ me }: { me: Me }) {
     setError(null);
     try {
       if (editing === 'new') {
-        await registryApi.createField({
+        const created = await registryApi.createField({
           scope: scopeRequest(draft.scope),
           key: draft.key.trim(),
           label: draft.label,
@@ -116,6 +163,7 @@ function FieldsTab({ me }: { me: Me }) {
           options: draft.kind === 'enum' ? options() : [],
           position: draft.position,
         });
+        if (adopting && adopting === created.key) await adopt(adopting, created.id);
       } else if (editing) {
         await registryApi.updateField(editing, {
           label: draft.label,
@@ -127,6 +175,7 @@ function FieldsTab({ me }: { me: Me }) {
         });
       }
       setEditing(null);
+      setAdopting(null);
       await reload();
     } catch (cause) {
       setError(errorText(cause));
@@ -203,13 +252,13 @@ function FieldsTab({ me }: { me: Me }) {
           Order
           <Input type="number" className="h-7 w-20 text-xs" value={draft.position} onChange={(event) => set('position', Number(event.target.value))} />
         </label>
-        {editing === 'new' && <ScopePicker me={me} value={draft.scope} onChange={(value) => set('scope', value)} />}
+        {editing === 'new' && <ScopePicker me={me} value={draft.scope} onChange={(value) => set('scope', value)} noCanvas />}
       </div>
       <div className="flex gap-2">
         <Button type="submit" variant="primary" className="h-8" disabled={!draft.label.trim() || (editing === 'new' && !draft.key.trim())}>
           {editing === 'new' ? 'Create field' : 'Save'}
         </Button>
-        <Button className="h-8" onClick={() => setEditing(null)}>Cancel</Button>
+        <Button className="h-8" onClick={() => { setEditing(null); setAdopting(null); }}>Cancel</Button>
       </div>
     </form>
   );
@@ -220,8 +269,20 @@ function FieldsTab({ me }: { me: Me }) {
         Every value on an entity is a fact with its own source and confidence. A team may add its own fields; a key and a kind never change once facts rely on them.
       </p>
       <FormError message={error} />
+      {notice && <p className="m-0 text-[11px] text-text-secondary" role="status">{notice}</p>}
+      {unknown.length > 0 && (
+        <UnknownFieldsCard
+          me={me}
+          items={unknown}
+          fields={fields ?? []}
+          busy={editing !== null}
+          onCreate={startFromUnknown}
+          onAdopt={(item, field) => void adoptExisting(item, field)}
+          onRetire={(key) => void retireUnknown(key)}
+        />
+      )}
       {editing === null && (
-        <Button className="h-8 justify-self-start" onClick={() => { setDraft({ ...EMPTY_FIELD, scope: writableScopes(me)[0]?.value ?? 'user' }); setEditing('new'); }}>
+        <Button className="h-8 justify-self-start" onClick={() => { setDraft({ ...EMPTY_FIELD, scope: writableScopes(me)[0]?.value ?? 'user' }); setAdopting(null); setEditing('new'); }}>
           New field
         </Button>
       )}
@@ -249,6 +310,57 @@ function FieldsTab({ me }: { me: Me }) {
         ))}
       </div>
     </div>
+  );
+}
+
+function UnknownFieldsCard({ me, items, fields, busy, onCreate, onAdopt, onRetire }: {
+  me: Me;
+  items: UnknownField[];
+  fields: Field[];
+  busy: boolean;
+  onCreate: (item: UnknownField) => void;
+  onAdopt: (item: UnknownField, field: Field) => void;
+  onRetire: (key: string) => void;
+}) {
+  return (
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-1.5 rounded-ui-sm border border-[color-mix(in_srgb,var(--series-token)_45%,transparent)] p-3">
+      <div className="flex items-baseline gap-2">
+        <h4 className="m-0 text-[11px] uppercase tracking-[0.07em] text-text-muted">Unknown fields</h4>
+        <span className="text-[11px] tabular-nums text-text-muted">{items.length}</span>
+      </div>
+      <p className="m-0 text-xs text-text-secondary">
+        Facts stored under keys no live field describes: sent through the API before the field existed, or left by a retired field. They show on entities as plain text; create the field to check and type them.
+      </p>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-px">
+        {items.map((item) => {
+          const existing = fields.find((field) => field.key === item.key);
+          return (
+            <div key={`${item.key}:${item.scope.kind}:${item.scope.id ?? ''}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-ui-sm px-2 py-1.5 text-xs hover:bg-[color-mix(in_srgb,var(--text-primary)_4%,transparent)]">
+              <span className="w-36 truncate font-mono-ui text-[11px]">{item.key}</span>
+              <span className="tabular-nums text-text-secondary">
+                {item.facts} fact{item.facts === 1 ? '' : 's'} · {item.entities} entit{item.entities === 1 ? 'y' : 'ies'}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-text-muted" title={item.samples.join(', ')}>
+                {item.retired_field && 'retired field · '}
+                {item.samples.length > 0 ? item.samples.join(', ') : 'values hidden'}
+              </span>
+              <span className="text-text-muted">{formatRelative(Date.parse(item.last_seen) / 1000)}</span>
+              <ScopeTag scope={item.scope} me={me} />
+              <span className="flex gap-0.5">
+                {existing ? (
+                  <Button variant="ghost" className="h-6 px-1.5 text-[11px]" disabled={busy} onClick={() => onAdopt(item, existing)}>
+                    Move to {existing.label}
+                  </Button>
+                ) : (
+                  <Button variant="ghost" className="h-6 px-1.5 text-[11px]" disabled={busy} onClick={() => onCreate(item)}>Create field</Button>
+                )}
+                <Button variant="ghost" className="h-6 px-1.5 text-[11px] text-critical" disabled={busy} onClick={() => onRetire(item.key)}>Retire facts</Button>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 

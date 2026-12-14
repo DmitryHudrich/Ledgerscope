@@ -3,7 +3,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use domain::{
-    account::{LabelAccess, TeamId, UserId},
+    account::{CanvasId, LabelAccess, TeamId, UserId},
     eth::{EthAddress, SourceKind},
     registry::{
         AddressRole, ApiKeyId, AttributionId, CategoryId, CategoryName, CategorySlug, ClaimId,
@@ -33,6 +33,7 @@ pub enum Via {
 pub struct Actor {
     pub user: User,
     pub via: Via,
+    pub canvas: Option<CanvasId>,
 }
 
 impl Actor {
@@ -40,7 +41,12 @@ impl Actor {
         Self {
             user,
             via: Via::Session,
+            canvas: None,
         }
+    }
+
+    pub fn on_canvas(self, canvas: Option<CanvasId>) -> Self {
+        Self { canvas, ..self }
     }
 
     pub fn source_kind(&self) -> SourceKind {
@@ -69,6 +75,7 @@ impl Actor {
 pub struct Visibility {
     pub user: Option<UserId>,
     pub teams: Vec<TeamId>,
+    pub canvas: Option<CanvasId>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -147,6 +154,7 @@ pub struct EntityRef {
 pub struct Entity {
     pub id: EntityId,
     pub scope: Scope,
+    pub shared_with: Vec<SharedTeam>,
     pub kind: EntityKind,
     pub name: String,
     pub aliases: Vec<String>,
@@ -159,6 +167,12 @@ pub struct Entity {
     pub created_by: UserId,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharedTeam {
+    pub id: TeamId,
+    pub name: String,
 }
 
 impl Entity {
@@ -294,8 +308,9 @@ pub struct Fact {
     pub id: FactId,
     pub scope: Scope,
     pub entity: EntityId,
-    pub field: FieldId,
+    pub field: Option<FieldId>,
     pub field_key: String,
+    pub known: bool,
     pub sensitive: bool,
     pub value: Option<String>,
     pub provenance: Provenance,
@@ -324,6 +339,7 @@ pub struct Relation {
     pub to: EntityRef,
     pub kind: RelationKind,
     pub provenance: Provenance,
+    pub facts: Vec<FactId>,
     pub valid_from: Option<OffsetDateTime>,
     pub valid_to: Option<OffsetDateTime>,
     pub created_by: UserId,
@@ -336,6 +352,29 @@ pub enum ScopeInput {
     Global,
     User,
     Team { team_id: TeamId },
+    Canvas { canvas_id: CanvasId },
+}
+
+impl ScopeInput {
+    pub fn of(scope: Scope) -> Self {
+        match scope {
+            Scope::Global => Self::Global,
+            Scope::Owned(domain::account::Owner::User(_)) => Self::User,
+            Scope::Owned(domain::account::Owner::Team(team_id)) => Self::Team { team_id },
+            Scope::Canvas(canvas_id) => Self::Canvas { canvas_id },
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct UnknownField {
+    pub key: String,
+    pub scope: Scope,
+    pub facts: u64,
+    pub entities: u64,
+    pub retired_field: bool,
+    pub samples: Vec<String>,
+    pub last_seen: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -384,6 +423,8 @@ pub struct NewRelation {
     pub to_entity: EntityId,
     pub kind: RelationKind,
     pub provenance: ProvenanceInput,
+    #[serde(default)]
+    pub facts: Vec<FactId>,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub valid_from: Option<OffsetDateTime>,
     #[serde(default, with = "time::serde::rfc3339::option")]

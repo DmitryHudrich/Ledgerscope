@@ -15,13 +15,23 @@ use crate::{
     registry::{
         entities::redact,
         gate::{Gate, Viewer},
-        model::{Actor, Entity, Fact, Field, NewFact, NewRelation, Relation, ScopeInput},
+        model::{
+            Actor, Entity, Fact, Field, NewFact, NewRelation, Relation, ScopeInput, UnknownField,
+        },
         origin::{Origin, check_period},
         ports::{EntityStore, IdentityStore},
     },
 };
 
 const MAX_OPTIONS: usize = 100;
+const MAX_UNKNOWN_VALUE: usize = 1_000;
+const MAX_RELATION_FACTS: usize = 50;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Adopted {
+    pub adopted: u64,
+    pub left: u64,
+}
 
 #[derive(Clone, Debug)]
 pub struct NewField {
@@ -73,9 +83,13 @@ impl IdentityService {
     }
 
     pub async fn create_field(&self, actor: &Actor, new: NewField) -> Result<Field, AccountError> {
-        let viewer = self.gate.viewer(actor).await?;
-        let scope = viewer.scope(&new.scope)?;
+        let (viewer, scope) = self.gate.scoped(actor, &new.scope).await?;
         viewer.writable(scope)?;
+        if scope.is_canvas() {
+            return Err(AccountError::invalid(
+                "fields live in your own, a team or the global scope, not on a canvas",
+            ));
+        }
         let key = FieldKey::parse(&new.key)?;
         if !scope.is_global()
             && self
@@ -182,9 +196,8 @@ impl IdentityService {
         scope: &ScopeInput,
         new: NewFact,
     ) -> Result<Fact, AccountError> {
-        let viewer = self.gate.viewer(actor).await?;
+        let (viewer, scope) = self.gate.scoped(actor, scope).await?;
         let visible = viewer.visibility();
-        let scope = viewer.scope(scope)?;
         viewer.writable(scope)?;
         let entity = self.referenced(&viewer, scope, new.entity_id).await?;
         let key = FieldKey::parse(&new.field)?;
@@ -193,20 +206,24 @@ impl IdentityService {
         let field = fields
             .iter()
             .filter(|field| field.key == key && scope.can_reference(field.scope))
-            .min_by_key(|field| field.scope.is_global())
-            .ok_or(AccountError::NotFound("field"))?;
-        if !field.applies(entity.kind) {
+            .min_by_key(|field| field.scope.is_global());
+        if let Some(field) = field
+            && !field.applies(entity.kind)
+        {
             return Err(AccountError::invalid(format!(
                 "{} does not apply to a {}",
                 field.key, entity.kind
             )));
         }
-        let value = normalize_fact(field.kind, &field.options, &new.value)?;
+        let value = match field {
+            Some(field) => normalize_fact(field.kind, &field.options, &new.value)?,
+            None => bounded_text("value", &new.value, 1, MAX_UNKNOWN_VALUE)?,
+        };
 
         let existing = self.identity.facts(entity.id, &visible).await?;
         let same_field = existing
             .iter()
-            .filter(|fact| fact.field == field.id && fact.scope == scope);
+            .filter(|fact| fact.field_key == key.as_str() && fact.scope == scope);
         if same_field
             .clone()
             .any(|fact| fact.value.as_deref() == Some(value.as_str()))
@@ -215,10 +232,9 @@ impl IdentityService {
                 "the entity already holds this fact".to_owned(),
             ));
         }
-        if !field.multiple && same_field.count() > 0 {
+        if field.is_some_and(|field| !field.multiple) && same_field.count() > 0 {
             return Err(AccountError::Conflict(format!(
-                "{} takes one value, retire the old one first",
-                field.key
+                "{key} takes one value, retire the old one first"
             )));
         }
 
@@ -226,9 +242,10 @@ impl IdentityService {
             id: FactId::new(),
             scope,
             entity: entity.id,
-            field: field.id,
-            field_key: field.key.as_str().to_owned(),
-            sensitive: field.sensitive,
+            field: field.map(|field| field.id),
+            field_key: key.as_str().to_owned(),
+            known: field.is_some(),
+            sensitive: field.is_none_or(|field| field.sensitive),
             value: Some(value),
             provenance: origin.provenance(&new.provenance)?,
             observed_at: new.observed_at,
@@ -237,6 +254,74 @@ impl IdentityService {
         };
         self.identity.insert_fact(&fact).await?;
         Ok(redact(&viewer, fact))
+    }
+
+    pub async fn unknown_fields(&self, actor: &Actor) -> Result<Vec<UnknownField>, AccountError> {
+        let viewer = self.gate.viewer(actor).await?;
+        let mut found = self.identity.unknown_fields(&viewer.visibility()).await?;
+        for unknown in &mut found {
+            if viewer.redacts(unknown.scope, true) {
+                unknown.samples.clear();
+            }
+        }
+        Ok(found)
+    }
+
+    pub async fn adopt_unknown(
+        &self,
+        actor: &Actor,
+        key: &str,
+        field_id: FieldId,
+    ) -> Result<Adopted, AccountError> {
+        let viewer = self.gate.viewer(actor).await?;
+        let key = FieldKey::parse(key)?;
+        let field = self.field(&viewer, field_id).await?;
+        if field.key != key {
+            return Err(AccountError::invalid(format!(
+                "{} is not the field for {key}",
+                field.key
+            )));
+        }
+        let facts = self
+            .identity
+            .unknown_facts(&viewer.visibility(), key.as_str())
+            .await?;
+        let mut adopted = Adopted::default();
+        for fact in facts {
+            let writable = viewer.writable(fact.scope).is_ok();
+            let value = fact
+                .value
+                .as_deref()
+                .map(|raw| normalize_fact(field.kind, &field.options, raw));
+            match value {
+                Some(Ok(value)) if writable && fact.scope.can_reference(field.scope) => {
+                    self.identity.adopt_fact(fact.id, field.id, &value).await?;
+                    adopted.adopted += 1;
+                }
+                _ => adopted.left += 1,
+            }
+        }
+        Ok(adopted)
+    }
+
+    pub async fn retire_unknown(&self, actor: &Actor, key: &str) -> Result<u64, AccountError> {
+        let viewer = self.gate.viewer(actor).await?;
+        let key = FieldKey::parse(key)?;
+        let facts = self
+            .identity
+            .unknown_facts(&viewer.visibility(), key.as_str())
+            .await?;
+        let now = OffsetDateTime::now_utc();
+        let mut retired = 0;
+        for fact in facts {
+            if viewer.writable(fact.scope).is_ok() {
+                self.identity
+                    .retire_fact(fact.id, actor.user.id, now)
+                    .await?;
+                retired += 1;
+            }
+        }
+        Ok(retired)
     }
 
     pub async fn retire_fact(
@@ -276,8 +361,7 @@ impl IdentityService {
         scope: &ScopeInput,
         new: NewRelation,
     ) -> Result<Relation, AccountError> {
-        let viewer = self.gate.viewer(actor).await?;
-        let scope = viewer.scope(scope)?;
+        let (viewer, scope) = self.gate.scoped(actor, scope).await?;
         viewer.writable(scope)?;
         if new.from_entity == new.to_entity {
             return Err(AccountError::invalid("an entity relates to another entity"));
@@ -285,6 +369,7 @@ impl IdentityService {
         check_period(new.valid_from, new.valid_to)?;
         let from = self.referenced(&viewer, scope, new.from_entity).await?;
         let to = self.referenced(&viewer, scope, new.to_entity).await?;
+        let facts = self.basis_facts(&viewer, &new).await?;
 
         let relation = Relation {
             id: RelationId::new(),
@@ -293,6 +378,7 @@ impl IdentityService {
             to: to.as_ref(),
             kind: new.kind,
             provenance: origin.provenance(&new.provenance)?,
+            facts,
             valid_from: new.valid_from,
             valid_to: new.valid_to,
             created_by: actor.user.id,
@@ -300,6 +386,40 @@ impl IdentityService {
         };
         self.identity.insert_relation(&relation).await?;
         Ok(relation)
+    }
+
+    async fn basis_facts(
+        &self,
+        viewer: &Viewer,
+        new: &NewRelation,
+    ) -> Result<Vec<FactId>, AccountError> {
+        if new.facts.is_empty() {
+            return Ok(Vec::new());
+        }
+        if new.facts.len() > MAX_RELATION_FACTS {
+            return Err(AccountError::invalid(format!(
+                "a relation rests on at most {MAX_RELATION_FACTS} facts"
+            )));
+        }
+        let visible = viewer.visibility();
+        let mut known = HashSet::new();
+        for entity in [new.from_entity, new.to_entity] {
+            for fact in self.identity.facts(entity, &visible).await? {
+                known.insert(fact.id);
+            }
+        }
+        let mut out = Vec::new();
+        for id in &new.facts {
+            if !known.contains(id) {
+                return Err(AccountError::invalid(
+                    "a basis fact must belong to one of the two related entities",
+                ));
+            }
+            if !out.contains(id) {
+                out.push(*id);
+            }
+        }
+        Ok(out)
     }
 
     pub async fn retire_relation(

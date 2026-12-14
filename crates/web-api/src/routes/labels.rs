@@ -4,12 +4,12 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::{get, patch},
+    routing::{get, patch, post},
 };
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use application::account::NewLabel;
+use application::account::{LabelChange, NewLabel, NewLabels};
 use domain::{
     account::LabelId,
     eth::{AddressLabel, EthAddress},
@@ -18,7 +18,10 @@ use domain::{
 use crate::{
     auth::{CurrentUser, accounts},
     dto::{
-        account::{CreateLabelRequest, UpdateLabelRequest, UserLabelResponse, parse_id},
+        account::{
+            CreateLabelRequest, CreateLabelsRequest, LabelBatchResponse, UpdateLabelRequest,
+            UserLabelResponse, parse_id, team_ids,
+        },
         parse_address,
     },
     routes::{ApiError, ErrorResponse},
@@ -30,6 +33,7 @@ const MAX_QUERIED_ADDRESSES: usize = 5_000;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/labels", get(labels).post(create_label))
+        .route("/labels/batch", post(create_labels))
         .route(
             "/labels/{label_id}",
             patch(update_label).delete(delete_label),
@@ -71,7 +75,7 @@ fn addresses(raw: Option<&str>) -> Result<Option<Vec<EthAddress>>, ApiError> {
     tag = "labels",
     params(LabelsQuery),
     responses(
-        (status = OK, description = "Your own labels and your teams' labels", body = Vec<UserLabelResponse>),
+        (status = OK, description = "Labels you can see: global ones, your own, your teams' and, with X-Canvas-Id, the canvas' own", body = Vec<UserLabelResponse>),
         (status = UNAUTHORIZED, description = "Not signed in", body = ErrorResponse),
     ),
 )]
@@ -83,7 +87,7 @@ pub(crate) async fn labels(
     let addresses = addresses(query.addresses.as_deref())?;
     let labels = accounts(&state)?
         .labels
-        .visible(&current.user, query.chain_id, addresses.as_deref())
+        .visible(&current.actor, query.chain_id, addresses.as_deref())
         .await?;
     Ok(Json(labels.iter().map(UserLabelResponse::from).collect()))
 }
@@ -96,7 +100,7 @@ pub(crate) async fn labels(
     responses(
         (status = CREATED, description = "The label is on the address", body = UserLabelResponse),
         (status = CONFLICT, description = "The address already carries that label", body = ErrorResponse),
-        (status = FORBIDDEN, description = "Team viewers cannot add labels", body = ErrorResponse),
+        (status = FORBIDDEN, description = "Team viewers, canvas viewers and non-curators on the global scope cannot add labels", body = ErrorResponse),
     ),
 )]
 pub(crate) async fn create_label(
@@ -104,23 +108,66 @@ pub(crate) async fn create_label(
     current: CurrentUser,
     Json(request): Json<CreateLabelRequest>,
 ) -> Result<(StatusCode, Json<UserLabelResponse>), ApiError> {
-    let owner = request.owner.resolve(&current.user)?;
+    let scope = request.scope.input()?;
     let address = parse_address(&request.address)
         .map_err(|message| ApiError::new(StatusCode::BAD_REQUEST, message))?;
     let label = accounts(&state)?
         .labels
         .create(
-            &current.user,
+            &current.actor,
             NewLabel {
-                owner,
+                scope,
                 chain_id: request.chain_id,
                 address,
                 value: request.value,
                 note: request.note,
+                share_with: team_ids(&request.share_with)?,
             },
         )
         .await?;
     Ok((StatusCode::CREATED, Json((&label).into())))
+}
+
+#[utoipa::path(
+    post,
+    path = "/labels/batch",
+    tag = "labels",
+    request_body = CreateLabelsRequest,
+    responses(
+        (status = OK, description = "One label put on many addresses, with the addresses that already carried it", body = LabelBatchResponse),
+        (status = BAD_REQUEST, description = "A broken address or more than 5000 of them", body = ErrorResponse),
+        (status = FORBIDDEN, description = "The scope is read-only to you", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn create_labels(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Json(request): Json<CreateLabelsRequest>,
+) -> Result<Json<LabelBatchResponse>, ApiError> {
+    let scope = request.scope.input()?;
+    let addresses = request
+        .addresses
+        .iter()
+        .map(|address| {
+            parse_address(address)
+                .map_err(|message| ApiError::new(StatusCode::BAD_REQUEST, message))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let items = accounts(&state)?
+        .labels
+        .create_many(
+            &current.actor,
+            NewLabels {
+                scope,
+                chain_id: request.chain_id,
+                addresses,
+                value: request.value,
+                note: request.note,
+                share_with: team_ids(&request.share_with)?,
+            },
+        )
+        .await?;
+    Ok(Json(LabelBatchResponse::new(items)))
 }
 
 #[utoipa::path(
@@ -141,7 +188,15 @@ pub(crate) async fn update_label(
         .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, format!("{raw} is not a label id")))?;
     let label = accounts(&state)?
         .labels
-        .update(&current.user, id, &request.value, &request.note)
+        .update(
+            &current.actor,
+            id,
+            LabelChange {
+                value: request.value,
+                note: request.note,
+                share_with: request.share_with.as_deref().map(team_ids).transpose()?,
+            },
+        )
         .await?;
     Ok(Json((&label).into()))
 }
@@ -159,7 +214,7 @@ pub(crate) async fn delete_label(
     Path(raw): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let id: LabelId = parse_id(&raw, "label")?;
-    accounts(&state)?.labels.delete(&current.user, id).await?;
+    accounts(&state)?.labels.delete(&current.actor, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

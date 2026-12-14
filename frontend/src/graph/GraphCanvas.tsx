@@ -27,7 +27,7 @@ import {
 } from './draw';
 import { timeScale, type TimeScale } from './timeScale';
 import type { GraphGroup } from '../lib/groups';
-import { assetLabel, netFlow, type GraphLink, type GraphModel, type GraphNode } from './model';
+import { assetLabel, netFlow, withoutNodes, type GraphLink, type GraphModel, type GraphNode } from './model';
 import type { Annotation, AnnotationKind, AnnotationStyle, AnnotationTool } from './annotations';
 import { getPrimarySystemLabel } from './labels';
 import { nativeSymbol } from '../lib/chain';
@@ -43,6 +43,7 @@ export interface GraphHandle {
   reheat(): void;
   unpinAll(): void;
   exportPng(filename: string): void;
+  snapshot(keep?: (id: string) => boolean): string | null;
 }
 
 type Hover = { type: 'node'; node: GraphNode } | { type: 'link'; link: GraphLink };
@@ -52,7 +53,8 @@ interface Props {
   palette: VizPalette;
   selectedId: string | null;
   selectedIds: Set<string>;
-  selectedLinkId: string | null;
+  selectedLinkIds: Set<string>;
+  marked?: { nodes: Set<string>; links: Set<string> } | null;
   nodeLabels: Map<string, string>;
   annotationTool: AnnotationTool;
   annotations: Annotation[];
@@ -74,8 +76,10 @@ interface Props {
   entityLinks?: CanvasEntityLink[];
   layout?: CanvasLayout;
   onSelect: (id: string | null, mode?: SelectMode) => void;
-  onSelectLink: (id: string | null) => void;
+  onSelectLink: (id: string | null, mode?: SelectMode) => void;
   onSelectMany: (ids: Set<string>, mode?: SelectMode) => void;
+  onConnect?: (from: string, to: string) => void;
+  connectMode?: boolean;
   handle: RefObject<GraphHandle | null>;
 }
 
@@ -186,6 +190,21 @@ function annotationsGeometryBounds(items: Annotation[], transform: Transform) {
   return { minX: Math.min(...boxes.map((box) => box.minX)), minY: Math.min(...boxes.map((box) => box.minY)), maxX: Math.max(...boxes.map((box) => box.maxX)), maxY: Math.max(...boxes.map((box) => box.maxY)) };
 }
 
+const CAMERA_STORAGE_KEY = 'ledgerscope.camera';
+
+function readCamera(): Transform | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CAMERA_STORAGE_KEY) ?? 'null');
+    if (!raw || typeof raw !== 'object') return null;
+    const { x, y, k } = raw as Record<string, unknown>;
+    if (typeof x !== 'number' || typeof y !== 'number' || typeof k !== 'number') return null;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(k) || k < MIN_ZOOM || k > MAX_ZOOM) return null;
+    return { x, y, k };
+  } catch {
+    return null;
+  }
+}
+
 function drawAnnotationSelection(ctx: CanvasRenderingContext2D, item: Annotation, transform: Transform, dpr: number, color: string) {
   const box = annotationBounds(item, transform);
   const x = box.minX * transform.k + transform.x;
@@ -208,7 +227,8 @@ export function GraphCanvas({
   palette,
   selectedId,
   selectedIds,
-  selectedLinkId,
+  selectedLinkIds,
+  marked = null,
   nodeLabels,
   annotationTool,
   annotations,
@@ -232,13 +252,35 @@ export function GraphCanvas({
   onSelect,
   onSelectLink,
   onSelectMany,
+  onConnect,
+  connectMode = false,
   handle,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
 
-  const transform = useRef<Transform>({ x: 0, y: 0, k: 1 });
+  const savedCamera = useRef<Transform | null | undefined>(undefined);
+  if (savedCamera.current === undefined) savedCamera.current = readCamera();
+  const restoredCamera = useRef(savedCamera.current !== null);
+  const transform = useRef<Transform>(savedCamera.current ? { ...savedCamera.current } : { x: 0, y: 0, k: 1 });
+
+  useEffect(() => {
+    let last = JSON.stringify(transform.current);
+    const timer = window.setInterval(() => {
+      const t = transform.current;
+      if (!Number.isFinite(t.x) || !Number.isFinite(t.y) || !Number.isFinite(t.k)) return;
+      const next = JSON.stringify({ x: t.x, y: t.y, k: t.k });
+      if (next === last) return;
+      last = next;
+      try {
+        localStorage.setItem(CAMERA_STORAGE_KEY, next);
+      } catch {
+        return;
+      }
+    }, 400);
+    return () => window.clearInterval(timer);
+  }, []);
   const size = useRef({ width: 0, height: 0, dpr: 1 });
   const simulation = useRef<Simulation<GraphNode, GraphLink> | null>(null);
   const renderedModel = useRef<GraphModel | null>(null);
@@ -250,7 +292,11 @@ export function GraphCanvas({
   const hoveredLink = useRef<GraphLink | null>(null);
   const focusMix = useRef(0);
   const retained = useRef<{ nodes: Set<string>; links: Set<string> } | null>(null);
+  const lasso = useRef<Array<{ x: number; y: number }> | null>(null);
   const marquee = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
+  const connecting = useRef<{ from: GraphNode; x: number; y: number; over: GraphNode | null } | null>(null);
+  const connectRef = useRef({ onConnect, connectMode });
+  connectRef.current = { onConnect, connectMode };
   const draftAnnotation = useRef<Annotation | null>(null);
   const groupPreview = useRef<Annotation[] | null>(null);
   const [textEditor, setTextEditor] = useState<{ x: number; y: number } | null>(null);
@@ -287,11 +333,11 @@ export function GraphCanvas({
   }), [entityLinks, model]);
   const axis = useRef<TimeScale | null>(null);
 
-  const live = useRef({ model, palette, selectedId, selectedIds, selectedLinkId, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks });
-  live.current = { model, palette, selectedId, selectedIds, selectedLinkId, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks };
+  const live = useRef({ model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks });
+  live.current = { model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks };
   useEffect(() => {
     dirty.current = true;
-  }, [fade, sceneGroups, palette, selectedId, selectedIds, selectedLinkId, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, showTransfers, sceneEntityLinks]);
+  }, [fade, sceneGroups, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, showTransfers, sceneEntityLinks]);
 
   const addressForm = useAddressForm();
   useEffect(() => {
@@ -404,7 +450,9 @@ export function GraphCanvas({
       dirty.current = true;
     });
 
-    fitMode.current = preserveExisting ? 'off' : 'once';
+    const keepCamera = restoredCamera.current && nodes.length > 0;
+    if (keepCamera) restoredCamera.current = false;
+    fitMode.current = preserveExisting || keepCamera ? 'off' : 'once';
     dirty.current = true;
 
     return () => {
@@ -487,8 +535,8 @@ export function GraphCanvas({
       if (width === 0 || height === 0) return;
 
       const state = live.current;
-      const active = hoveredNode.current?.id ?? state.selectedId;
       const hoverLink = hoveredLink.current;
+      const active = hoveredNode.current?.id ?? state.selectedId;
 
       if (fitMode.current === 'once' && state.model.nodes.length > 0) {
         const settled = ease(transform.current, fitTarget(state.model, size.current));
@@ -504,10 +552,18 @@ export function GraphCanvas({
           nodeIds.add(active);
           for (const neighbor of state.model.neighbors.get(active) ?? []) nodeIds.add(neighbor);
           for (const link of state.model.linksByNode.get(active) ?? []) linkIds.add(link.id);
-        } else if (hoverLink) {
+        }
+        if (hoverLink && !hoveredNode.current) {
           linkIds.add(hoverLink.id);
           nodeIds.add(hoverLink.source.id);
           nodeIds.add(hoverLink.target.id);
+          for (const id of state.selectedIds) nodeIds.add(id);
+          for (const link of state.model.links) {
+            if (!state.selectedLinkIds.has(link.id)) continue;
+            linkIds.add(link.id);
+            nodeIds.add(link.source.id);
+            nodeIds.add(link.target.id);
+          }
         }
         sets = { nodes: nodeIds, links: linkIds };
         retained.current = sets;
@@ -539,7 +595,8 @@ export function GraphCanvas({
         activeId: active,
         selectedId: state.selectedId,
         selectedIds: state.selectedIds,
-        selectedLinkId: state.selectedLinkId,
+        selectedLinkIds: state.selectedLinkIds,
+        marked: state.marked,
         nodeLabels: state.nodeLabels,
         highlightNodes: sets ? sets.nodes : null,
         highlightLinks: sets ? sets.links : null,
@@ -565,6 +622,54 @@ export function GraphCanvas({
       drawAnnotations(ctx, renderedAnnotations, transform.current, dpr, state.palette.focus);
       if (draftAnnotation.current) drawAnnotations(ctx, [draftAnnotation.current], transform.current, dpr, state.palette.focus);
       for (const selected of renderedAnnotations.filter((item) => state.selectedAnnotationIds.has(item.id))) drawAnnotationSelection(ctx, selected, transform.current, dpr, selected.color ?? state.palette.focus);
+      if (lasso.current && lasso.current.length > 1) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.beginPath();
+        lasso.current.forEach((point, index) => (index === 0 ? ctx.moveTo(point.x, point.y) : ctx.lineTo(point.x, point.y)));
+        ctx.closePath();
+        ctx.fillStyle = state.palette.focus;
+        ctx.globalAlpha = 0.12;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = state.palette.focus;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (connecting.current) {
+        const { from, x, y, over } = connecting.current;
+        const t = transform.current;
+        const sx = from.x * t.k + t.x;
+        const sy = from.y * t.k + t.y;
+        const ex = over ? over.x * t.k + t.x : x;
+        const ey = over ? over.y * t.k + t.y : y;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.strokeStyle = state.palette.focus;
+        ctx.fillStyle = state.palette.focus;
+        ctx.lineWidth = 2;
+        ctx.setLineDash(over ? [] : [6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const angle = Math.atan2(ey - sy, ex - sx);
+        const tip = over ? Math.max(over.r * t.k, 6) + 2 : 0;
+        const ax = ex - Math.cos(angle) * tip;
+        const ay = ey - Math.sin(angle) * tip;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(ax - Math.cos(angle - 0.45) * 11, ay - Math.sin(angle - 0.45) * 11);
+        ctx.lineTo(ax - Math.cos(angle + 0.45) * 11, ay - Math.sin(angle + 0.45) * 11);
+        ctx.closePath();
+        ctx.fill();
+        if (over) {
+          ctx.beginPath();
+          ctx.arc(ex, ey, Math.max(over.r * t.k, 6) + 4, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
       if (marquee.current) {
         const box = marquee.current;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -593,6 +698,7 @@ export function GraphCanvas({
     let dragPositions: Array<{ node: GraphNode; x: number; y: number }> = [];
     let panning = false;
     let selecting = false;
+    let lassoPoints: Array<{ x: number; y: number }> | null = null;
     let selectionStart: { x: number; y: number } | null = null;
     let selectionRect: { x: number; y: number; width: number; height: number } | null = null;
     let annotationEdit: { original: Annotation; mode: 'move' | 'resize'; origin: { x: number; y: number } } | null = null;
@@ -695,6 +801,13 @@ export function GraphCanvas({
       }
       const node =
         event.button === 0 ? findNodeAt(live.current.model, world, transform.current.k) : null;
+      const linker = connectRef.current;
+      if (node && linker.onConnect && (linker.connectMode || event.altKey)) {
+        connecting.current = { from: node, x: point.x, y: point.y, over: null };
+        canvas.style.cursor = 'crosshair';
+        dirty.current = true;
+        return;
+      }
       if (node) {
         const selected = live.current.selectedIds.has(node.id);
         const base = selected
@@ -706,6 +819,16 @@ export function GraphCanvas({
           for (const id of live.current.model.neighbors.get(node.id) ?? []) {
             const neighbor = live.current.model.byId.get(id);
             if (neighbor && !members.has(id)) extra.push(neighbor);
+          }
+          dragNodes = [...base, ...extra];
+        } else if (event.ctrlKey || event.metaKey) {
+          const members = new Set(base.map((candidate) => candidate.id));
+          const extra: GraphNode[] = [];
+          for (const id of live.current.model.neighbors.get(node.id) ?? []) {
+            const neighbor = live.current.model.byId.get(id);
+            if (!neighbor || members.has(id)) continue;
+            const links = live.current.model.neighbors.get(id);
+            if (!links || [...links].every((other) => other === node.id)) extra.push(neighbor);
           }
           dragNodes = [...base, ...extra];
         } else {
@@ -723,7 +846,9 @@ export function GraphCanvas({
         selecting = true;
         selectionStart = point;
         selectionRect = { x: point.x, y: point.y, width: 0, height: 0 };
-        marquee.current = selectionRect;
+        lassoPoints = event.shiftKey ? [point] : null;
+        lasso.current = lassoPoints;
+        marquee.current = lassoPoints ? null : selectionRect;
         canvas.style.cursor = 'crosshair';
       } else {
         panning = true;
@@ -799,6 +924,15 @@ export function GraphCanvas({
         return;
       }
 
+      if (connecting.current) {
+        const world = toWorld(transform.current, point.x, point.y);
+        const over = findNodeAt(live.current.model, world, transform.current.k);
+        connecting.current = { ...connecting.current, x: point.x, y: point.y, over: over && over !== connecting.current.from ? over : null };
+        moved += Math.abs(event.movementX) + Math.abs(event.movementY);
+        dirty.current = true;
+        return;
+      }
+
       if (dragNodes && dragOrigin) {
         const world = toWorld(transform.current, point.x, point.y);
         const dx = world.x - dragOrigin.x;
@@ -813,6 +947,17 @@ export function GraphCanvas({
         }
         moved += Math.abs(event.movementX) + Math.abs(event.movementY);
         placeTooltip(point);
+        dirty.current = true;
+        return;
+      }
+
+      if (selecting && lassoPoints) {
+        const last = lassoPoints[lassoPoints.length - 1];
+        if (Math.hypot(point.x - last.x, point.y - last.y) >= 3) {
+          lassoPoints = [...lassoPoints, point];
+          lasso.current = lassoPoints;
+        }
+        moved += Math.abs(event.movementX) + Math.abs(event.movementY);
         dirty.current = true;
         return;
       }
@@ -902,6 +1047,17 @@ export function GraphCanvas({
         return;
       }
 
+      if (connecting.current) {
+        const { from, over } = connecting.current;
+        connecting.current = null;
+        downAt = null;
+        canvas.style.cursor = hoveredNode.current ? 'pointer' : 'default';
+        dirty.current = true;
+        if (over) connectRef.current.onConnect?.(from.id, over.id);
+        else if (wasClick) onSelect(from.id, connectRef.current.connectMode ? modeOf(event) : 'toggle');
+        return;
+      }
+
       if (dragNodes) {
         if (wasClick) {
           for (const node of dragNodes) {
@@ -916,6 +1072,19 @@ export function GraphCanvas({
       } else if (selecting) {
         if (wasClick) {
           onSelect(null);
+        } else if (lassoPoints) {
+          const polygon = lassoPoints.map((item) => toWorld(transform.current, item.x, item.y));
+          const inside = (x: number, y: number) => {
+            let hit = false;
+            for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+              const a = polygon[i];
+              const b = polygon[j];
+              if (a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) hit = !hit;
+            }
+            return hit;
+          };
+          const ids = new Set(live.current.model.nodes.filter((node) => inside(node.x, node.y)).map((node) => node.id));
+          onSelectMany(ids, event.altKey ? 'remove' : 'add');
         } else if (selectionRect) {
           const start = toWorld(transform.current, selectionRect.x, selectionRect.y);
           const end = toWorld(transform.current, selectionRect.x + selectionRect.width, selectionRect.y + selectionRect.height);
@@ -949,11 +1118,15 @@ export function GraphCanvas({
         selecting = false;
         selectionStart = null;
         selectionRect = null;
+        lassoPoints = null;
+        lasso.current = null;
         marquee.current = null;
       } else if (wasClick && downAt) {
         const world = toWorld(transform.current, downAt.x, downAt.y);
         const link = live.current.showTransfers ? findLinkAt(live.current.model, world, transform.current.k) : null;
-        onSelectLink(link?.id ?? null);
+        const mode = modeOf(event);
+        if (link) onSelectLink(link.id, mode);
+        else if (mode === 'replace') onSelectLink(null);
       }
 
       panning = false;
@@ -1043,6 +1216,20 @@ export function GraphCanvas({
       },
       exportPng(filename: string) {
         exportPng(live.current, filename);
+      },
+      snapshot(keep?: (id: string) => boolean) {
+        const state = live.current;
+        if (!keep) return renderPng(state)?.toDataURL('image/png') ?? null;
+        const removed = new Set(state.model.nodes.filter((node) => !keep(node.id)).map((node) => node.id));
+        const model = withoutNodes(state.model, removed);
+        if (model.nodes.length === 0) return null;
+        return renderPng({
+          ...state,
+          model,
+          labelMode: model.nodes.length <= 80 ? 'all' : state.labelMode,
+          sceneGroups: [],
+          fade: null,
+        })?.toDataURL('image/png') ?? null;
       },
     }),
     [handle],
@@ -1322,7 +1509,7 @@ function ease(current: Transform, goal: Transform | null): boolean {
   return close;
 }
 
-function exportPng(
+function renderPng(
   state: {
     model: GraphModel;
     palette: VizPalette;
@@ -1332,10 +1519,9 @@ function exportPng(
     sceneGroups?: SceneGroup[];
     fade?: SceneFade | null;
   },
-  filename: string,
-): void {
+): HTMLCanvasElement | null {
   const bounds = contentBounds(state.model);
-  if (!bounds) return;
+  if (!bounds) return null;
 
   const scale = 2;
   const padding = 64;
@@ -1346,10 +1532,10 @@ function exportPng(
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) return null;
 
   const transform = fitTarget(state.model, { width, height });
-  if (!transform) return;
+  if (!transform) return null;
 
   drawScene(ctx, {
     model: state.model,
@@ -1364,7 +1550,7 @@ function exportPng(
     highlightLinks: null,
     searchMatches: state.searchMatches,
     focusMix: 0,
-    labelMode: state.labelMode === 'none' ? 'none' : 'auto',
+    labelMode: state.labelMode === 'none' ? 'none' : state.labelMode === 'all' ? 'all' : 'auto',
     time: 0,
     showGrid: false,
     showFlow: false,
@@ -1372,6 +1558,12 @@ function exportPng(
     fade: state.fade,
   });
 
+  return canvas;
+}
+
+function exportPng(state: Parameters<typeof renderPng>[0], filename: string): void {
+  const canvas = renderPng(state);
+  if (!canvas) return;
   canvas.toBlob((blob) => {
     if (!blob) return;
     const url = URL.createObjectURL(blob);

@@ -1,11 +1,15 @@
 import type { GraphModel } from '../graph/model';
 
-export type SelectMode = 'replace' | 'toggle' | 'add' | 'remove' | 'neighborhood';
+export type SelectMode = 'replace' | 'toggle' | 'add' | 'remove' | 'neighborhood' | 'leaves' | 'neighborhoodAdd' | 'leavesAdd';
 
 export function modeOf(event: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }): SelectMode {
-  if (event.altKey) return 'remove';
-  if (event.ctrlKey || event.metaKey) return 'neighborhood';
-  if (event.shiftKey) return 'toggle';
+  if (event.altKey) {
+    if (event.ctrlKey || event.metaKey) return 'leavesAdd';
+    if (event.shiftKey) return 'neighborhoodAdd';
+    return 'toggle';
+  }
+  if (event.ctrlKey || event.metaKey) return 'leaves';
+  if (event.shiftKey) return 'neighborhood';
   return 'replace';
 }
 
@@ -40,11 +44,31 @@ export function applySelection(
       }
       return next;
     }
-    case 'neighborhood': {
-      const next = new Set(current);
+    case 'neighborhood':
+    case 'leaves':
+    case 'neighborhoodAdd':
+    case 'leavesAdd': {
+      const wide = mode === 'neighborhood' || mode === 'neighborhoodAdd';
+      const group = new Set<string>();
       for (const id of picked) {
-        next.add(id);
-        for (const neighbor of model.neighbors.get(id) ?? []) next.add(neighbor);
+        group.add(id);
+        for (const neighbor of model.neighbors.get(id) ?? []) {
+          if (wide) {
+            group.add(neighbor);
+            continue;
+          }
+          const links = model.neighbors.get(neighbor);
+          if (!links || [...links].every((other) => other === id)) group.add(neighbor);
+        }
+      }
+      const all = [...group].every((id) => current.has(id));
+      if (mode === 'neighborhood' || mode === 'leaves') {
+        return all && current.size === group.size ? new Set() : group;
+      }
+      const next = new Set(current);
+      for (const id of group) {
+        if (all) next.delete(id);
+        else next.add(id);
       }
       return next;
     }
@@ -95,10 +119,13 @@ export function invert(model: GraphModel, selected: Set<string>): Set<string> {
 
 export const SELECTION_SHORTCUTS: Array<{ keys: string; action: string }> = [
   { keys: 'Click', action: 'Select one node' },
-  { keys: 'Shift+Click', action: 'Add or remove one node' },
-  { keys: 'Ctrl+Click', action: 'Add the node and everyone it talks to' },
-  { keys: 'Alt+Click', action: 'Remove the node from the selection' },
-  { keys: 'Right drag', action: 'Select in a box (Shift adds, Alt removes)' },
+  { keys: 'Shift+Click', action: 'Select the node and everyone it talks to' },
+  { keys: 'Ctrl+Click', action: 'Select the node and its leaf neighbors (fan-in/out cluster)' },
+  { keys: 'Alt+Shift+Click', action: 'Add or remove the node and everyone it talks to' },
+  { keys: 'Alt+Ctrl+Click', action: 'Add or remove the node and its leaf neighbors' },
+  { keys: 'Alt+Click', action: 'Add or remove one node' },
+  { keys: 'Right drag', action: 'Select in a box (Alt removes)' },
+  { keys: 'Shift+Right drag', action: 'Select with a freehand lasso (Alt removes)' },
   { keys: 'E', action: 'Grow the selection by one hop' },
   { keys: 'Shift+E', action: 'Shrink it to nodes not on its edge' },
   { keys: 'N', action: 'Keep only the neighbors of the selection' },

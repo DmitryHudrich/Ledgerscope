@@ -1,9 +1,13 @@
 use std::sync::Arc;
 
 use adapters::account::{Argon2Hasher, PgAccounts, RandomTokens};
-use application::account::{
-    AccountError, AuthService, CanvasPatch, CanvasService, KEPT_AUTOSAVES, LabelService, NewCanvas,
-    NewLabel, OpenAt, Opened, RpcNodeProbe, RpcNodeService, TeamService,
+use application::{
+    account::{
+        AccountError, AuthService, CanvasPatch, CanvasService, KEPT_AUTOSAVES, LabelChange,
+        LabelService, NewCanvas, NewLabel, OpenAt, Opened, RpcNodeProbe, RpcNodeService,
+        TeamService,
+    },
+    registry::{Actor, Gate, ScopeInput},
 };
 use domain::{
     account::{
@@ -82,7 +86,14 @@ impl Harness {
                 tokens,
                 64 * 1024,
             ),
-            labels: LabelService::new(store.clone(), store.clone()),
+            labels: LabelService::new(
+                store.clone(),
+                Arc::new(Gate::new(
+                    store.clone(),
+                    store.clone(),
+                    Vec::<String>::new(),
+                )),
+            ),
             rpc_nodes: RpcNodeService::new(store, Arc::new(HttpsOnly), 2),
             admin_url,
             database,
@@ -445,13 +456,14 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
     let wallet = EthAddress::from([7; 20]);
     h.labels
         .create(
-            &alice.user,
+            &Actor::session(alice.user.clone()),
             NewLabel {
-                owner: Owner::User(alice.user.id),
+                scope: ScopeInput::User,
                 chain_id: 1,
                 address: wallet,
                 value: "Suspect".to_owned(),
                 note: "seen at the mixer".to_owned(),
+                share_with: Vec::new(),
             },
         )
         .await
@@ -459,13 +471,14 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
     let team_label = h
         .labels
         .create(
-            &bob.user,
+            &Actor::session(bob.user.clone()),
             NewLabel {
-                owner: Owner::Team(team_id),
+                scope: ScopeInput::Team { team_id },
                 chain_id: 1,
                 address: wallet,
                 value: "Exchange deposit".to_owned(),
                 note: String::new(),
+                share_with: Vec::new(),
             },
         )
         .await
@@ -473,13 +486,14 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
     assert!(matches!(
         h.labels
             .create(
-                &alice.user,
+                &Actor::session(alice.user.clone()),
                 NewLabel {
-                    owner: Owner::User(alice.user.id),
+                    scope: ScopeInput::User,
                     chain_id: 1,
                     address: wallet,
                     value: "suspect".to_owned(),
                     note: String::new(),
+                    share_with: Vec::new(),
                 }
             )
             .await,
@@ -521,25 +535,171 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
         .change_role(&alice.user, team_id, bob.user.id, TeamRole::Viewer)
         .await
         .unwrap();
-    let bobs = h.labels.visible(&bob.user, Some(1), None).await.unwrap();
+    let bobs = h
+        .labels
+        .visible(&Actor::session(bob.user.clone()), Some(1), None)
+        .await
+        .unwrap();
     assert_eq!(bobs[0].access, LabelAccess::Read);
     assert!(matches!(
         h.labels
-            .update(&bob.user, team_label.label.id, "Renamed", "")
+            .update(
+                &Actor::session(bob.user.clone()),
+                team_label.label.id,
+                LabelChange {
+                    value: "Renamed".to_owned(),
+                    note: String::new(),
+                    share_with: None,
+                },
+            )
             .await,
         Err(AccountError::Forbidden(_))
     ));
     h.labels
-        .update(&alice.user, team_label.label.id, "Binance deposit", "")
+        .update(
+            &Actor::session(alice.user.clone()),
+            team_label.label.id,
+            LabelChange {
+                value: "Binance deposit".to_owned(),
+                note: String::new(),
+                share_with: None,
+            },
+        )
         .await
         .unwrap();
     assert_eq!(
         h.labels
-            .visible(&carol.user, None, None)
+            .visible(&Actor::session(carol.user.clone()), None, None)
             .await
             .unwrap()
             .len(),
         0
+    );
+
+    let on_canvas = Actor::session(alice.user.clone()).on_canvas(Some(personal.summary.id));
+    let canvas_scope = ScopeInput::Canvas {
+        canvas_id: personal.summary.id,
+    };
+    h.labels
+        .create(
+            &on_canvas,
+            NewLabel {
+                scope: canvas_scope.clone(),
+                chain_id: 1,
+                address: wallet,
+                value: "Only on this board".to_owned(),
+                note: String::new(),
+                share_with: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        h.labels
+            .create(
+                &Actor::session(carol.user.clone()),
+                NewLabel {
+                    scope: canvas_scope,
+                    chain_id: 1,
+                    address: wallet,
+                    value: "Intruder".to_owned(),
+                    note: String::new(),
+                    share_with: Vec::new(),
+                }
+            )
+            .await,
+        Err(AccountError::NotFound(_))
+    ));
+    assert!(matches!(
+        h.labels
+            .create(
+                &Actor::session(alice.user.clone()),
+                NewLabel {
+                    scope: ScopeInput::Global,
+                    chain_id: 1,
+                    address: wallet,
+                    value: "Everyone".to_owned(),
+                    note: String::new(),
+                    share_with: Vec::new(),
+                }
+            )
+            .await,
+        Err(AccountError::Forbidden(_))
+    ));
+    let plain = h
+        .labels
+        .visible(
+            &Actor::session(alice.user.clone()),
+            Some(1),
+            Some(&[wallet]),
+        )
+        .await
+        .unwrap()
+        .len();
+    let with_canvas = h
+        .labels
+        .visible(&on_canvas, Some(1), Some(&[wallet]))
+        .await
+        .unwrap()
+        .len();
+    assert_eq!(with_canvas, plain + 1);
+
+    let lent = EthAddress::from([8; 20]);
+    let shared = h
+        .labels
+        .create(
+            &Actor::session(carol.user.clone()),
+            NewLabel {
+                scope: ScopeInput::User,
+                chain_id: 1,
+                address: lent,
+                value: "Shared lead".to_owned(),
+                note: String::new(),
+                share_with: vec![team_id],
+            },
+        )
+        .await
+        .unwrap();
+    let seen_by_bob = h
+        .labels
+        .visible(&Actor::session(bob.user.clone()), Some(1), Some(&[lent]))
+        .await
+        .unwrap();
+    assert_eq!(seen_by_bob.len(), 1);
+    assert_eq!(seen_by_bob[0].access, LabelAccess::Read);
+    assert_eq!(seen_by_bob[0].source(), "team:Investigations");
+    assert!(matches!(
+        h.labels
+            .update(
+                &Actor::session(bob.user.clone()),
+                shared.label.id,
+                LabelChange {
+                    value: "Taken over".to_owned(),
+                    note: String::new(),
+                    share_with: None,
+                },
+            )
+            .await,
+        Err(AccountError::Forbidden(_))
+    ));
+    h.labels
+        .update(
+            &Actor::session(carol.user.clone()),
+            shared.label.id,
+            LabelChange {
+                value: "Shared lead".to_owned(),
+                note: String::new(),
+                share_with: Some(Vec::new()),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        h.labels
+            .visible(&Actor::session(bob.user.clone()), Some(1), Some(&[lent]))
+            .await
+            .unwrap()
+            .is_empty()
     );
 
     h.teams
@@ -551,7 +711,7 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
     assert_eq!(h.canvases.list(&alice.user).await.unwrap().len(), 1);
     assert_eq!(
         h.labels
-            .visible(&alice.user, None, None)
+            .visible(&Actor::session(alice.user.clone()), None, None)
             .await
             .unwrap()
             .len(),

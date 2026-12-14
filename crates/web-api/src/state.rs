@@ -200,7 +200,7 @@ pub struct Registry {
 
 impl Registry {
     fn new(store: Arc<PgRegistry>, teams: Arc<PgAccounts>, config: &RegistryConfig) -> Self {
-        let gate = Arc::new(Gate::new(teams, config.curators()));
+        let gate = Arc::new(Gate::new(teams.clone(), teams, config.curators()));
         let attributions = Arc::new(AttributionService::new(
             store.clone(),
             store.clone(),
@@ -710,8 +710,10 @@ async fn accounts(
 
     let tokens = Arc::new(RandomTokens);
     let registry_store = Arc::new(PgRegistry::new(store.pool().clone()));
+    let registry = Registry::new(registry_store.clone(), store.clone(), &config.registry);
+    let gate = registry.gate.clone();
     let accounts = Arc::new(Accounts {
-        registry: Registry::new(registry_store.clone(), store.clone(), &config.registry),
+        registry,
         api_keys: ApiKeyService::new(registry_store, tokens.clone(), config.registry.max_api_keys),
         auth: AuthService::new(
             store.clone(),
@@ -729,7 +731,7 @@ async fn accounts(
             tokens,
             config.max_canvas_bytes,
         ),
-        labels: LabelService::new(store.clone(), store.clone()),
+        labels: LabelService::new(store.clone(), gate),
         rpc_nodes: config.personal_rpc.enabled.then(|| {
             RpcNodeService::new(
                 store,

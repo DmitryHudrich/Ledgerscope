@@ -102,7 +102,7 @@ pub(crate) async fn address(
         .await?;
     let labels = accounts
         .labels
-        .visible(&current.user, Some(chain_id), Some(&[address]))
+        .visible(&current.actor, Some(chain_id), Some(&[address]))
         .await?;
     let resolved = resolved.first().ok_or_else(|| {
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "lookup came back empty")

@@ -64,8 +64,7 @@ impl ClaimService {
         scope: &ScopeInput,
         payload: ClaimPayload,
     ) -> Result<Claim, AccountError> {
-        let viewer = self.gate.viewer(actor).await?;
-        let resolved = viewer.scope(scope)?;
+        let (viewer, resolved) = self.gate.scoped(actor, scope).await?;
         viewer.writable(resolved)?;
         let origin = Origin::of(actor);
         let confidence = Confidence::parse(payload.confidence())?;
@@ -146,13 +145,7 @@ impl ClaimService {
                 claim.status
             )));
         }
-        let scope = match claim.scope {
-            domain::registry::Scope::Global => ScopeInput::Global,
-            domain::registry::Scope::Owned(domain::account::Owner::User(_)) => ScopeInput::User,
-            domain::registry::Scope::Owned(domain::account::Owner::Team(team_id)) => {
-                ScopeInput::Team { team_id }
-            }
-        };
+        let scope = ScopeInput::of(claim.scope);
         Ok((scope, claim))
     }
 

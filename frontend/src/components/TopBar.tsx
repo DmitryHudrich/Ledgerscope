@@ -35,7 +35,7 @@ export function TopBar({
 }: Props) {
   return (
     <header className="relative z-40 grid gap-[3px] border-b border-hairline bg-surface-1 px-1.5 py-[3px]">
-      <div className="flex min-h-6 items-center gap-1.5 max-[1100px]:flex-wrap">
+      <div className="flex min-h-6 items-center gap-0.5 max-[1100px]:flex-wrap">
         <ChainPicker
           chains={chains}
           chain={chain}
@@ -45,7 +45,6 @@ export function TopBar({
           onOpen={onChainsRefresh}
         />
 
-        {menuSlot && <span className="h-4 w-px flex-none bg-hairline-strong" aria-hidden="true" />}
         {menuSlot}
 
         <div className="flex-1" />

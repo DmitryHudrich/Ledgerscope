@@ -15,7 +15,7 @@ use crate::{
     account::{StoreError, User},
     registry::model::{
         ApiKey, Attribution, Category, Claim, Cluster, Dismissal, Entity, EntityRef, Fact, Field,
-        Member, Operation, Page, Relation, Visibility,
+        Member, Operation, Page, Relation, UnknownField, Visibility,
     },
 };
 
@@ -195,6 +195,12 @@ pub trait IdentityStore: Send + Sync {
     async fn fact(&self, id: FactId, visible: &Visibility) -> Result<Option<Fact>, io::Error>;
 
     async fn insert_fact(&self, fact: &Fact) -> Result<(), StoreError>;
+
+    async fn unknown_fields(&self, visible: &Visibility) -> Result<Vec<UnknownField>, io::Error>;
+
+    async fn unknown_facts(&self, visible: &Visibility, key: &str) -> Result<Vec<Fact>, io::Error>;
+
+    async fn adopt_fact(&self, id: FactId, field: FieldId, value: &str) -> Result<(), io::Error>;
 
     async fn retire_fact(
         &self,

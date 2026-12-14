@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 
-import { ApiError, RpcConfirmationRequired, fetchChains, fetchCoverage, fetchGraph, fetchHead, fetchHistogram, fetchTaint } from './api/client';
+import { ApiError, RpcConfirmationRequired, canvasContext, fetchChains, fetchCoverage, fetchGraph, fetchHead, fetchHistogram, fetchTaint, setCanvasContext } from './api/client';
 import { canvasApi, isUserLabelSource, labelApi, type CanvasInfo, type CanvasVersion, type Me, type OwnerRequest, type UserLabel } from './api/account';
 import type {
   ChainInfo,
@@ -26,7 +26,7 @@ import {
   IconArrow, IconBuilding, IconDownload, IconEllipse, IconEye, IconFilter, IconFit, IconFlow, IconFolder, IconFreeze, IconNewCanvas,
   IconGroups, IconImport, IconInbox, IconJson, IconLabels, IconLegend, IconLine, IconOverview, IconPencil, IconPointer, IconPulse,
   IconRectangle, IconRows, IconSave, IconSearch, IconServer, IconSettings, IconShare, IconSnapshot, IconTag, IconTarget,
-  IconText, IconTimeline, IconUnpin, IconUsers, IconZoomIn, IconZoomOut,
+  IconPin, IconText, IconTimeline, IconUnpin, IconUsers, IconZoomIn, IconZoomOut,
 } from './components/Icons';
 import { DockArea, type DockWindow } from './components/dock/DockArea';
 import { createDockStore, isShown, useDockStore, type DockLayout } from './components/dock/layout';
@@ -35,6 +35,7 @@ import { AnnotatePanel } from './components/AnnotatePanel';
 import { FocusControl } from './components/FocusControl';
 import { TxSheet } from './components/TxSheet';
 import { useAddressForm } from './lib/useAddressForm';
+import { readCanvasState, writeCanvasState } from './lib/persist';
 import { findHotkey, hotkeyLabel, type HotkeyId } from './lib/hotkeys';
 import { WORKSPACE_PANELS, WORKSPACE_TITLES, WorkspacePanelBody, type WorkspacePanel } from './components/SidePanel';
 import { BlockRangePanel } from './components/BlockRangePanel';
@@ -66,15 +67,17 @@ import { NodeRegistry } from './components/registry/NodeRegistry';
 import { EntityRegistryPanel } from './components/registry/EntityRegistryPanel';
 import { ClaimsPanel } from './components/registry/ClaimsPanel';
 import { RegistrySettingsDialog } from './components/registry/RegistrySettingsDialog';
-import { registryApi, type AddressInfo, type GraphEntity } from './api/registry';
-import { errorText } from './components/Modal';
+import { registryApi, type AddressInfo, type EntityRef, type GraphEntity } from './api/registry';
+import { RelateEntities } from './components/multi/EntitySummary';
+import { ReportDialog, type ReportMode } from './components/ReportDialog';
+import { Modal, errorText } from './components/Modal';
 import { MonitorPanel } from './components/monitor/MonitorPanel';
 import { BuildProgress } from './components/monitor/BuildProgress';
 import { ScanProgress } from './components/monitor/ScanProgress';
-import { Button, Kbd, Panel } from './components/ui';
+import { Button, Kbd, Panel, cx } from './components/ui';
 import { GraphCanvas, type CanvasEntityLink, type GraphHandle } from './graph/GraphCanvas';
 import { DEFAULT_ANNOTATION_STYLE, type Annotation, type AnnotationStyle, type AnnotationTool } from './graph/annotations';
-import type { LabelMode } from './graph/draw';
+import { DIM, type LabelMode } from './graph/draw';
 import { getNodeDisplayName, truncateCanvasLabel } from './graph/labels';
 import {
   DEFAULT_FILTERS,
@@ -103,7 +106,6 @@ import { useAccount } from './lib/useAccount';
 import { useTlsLinks } from './lib/useTlsLinks';
 import { addToGroup, hiddenSets, nextGroupColor, withoutTxs, type GraphGroup } from './lib/groups';
 import { registryChanged } from './lib/registryEvents';
-import { runBulk } from './lib/bulk';
 import { downloadJson, graphExport } from './lib/exportGraph';
 import { focusSets, readFocus, selectionFocus, writeFocus, type FocusSettings } from './lib/focus';
 import { GroupPicker } from './components/GroupPicker';
@@ -209,11 +211,12 @@ const HEALTH_TITLE: Record<Health, string> = {
 };
 const LABEL_CHUNK = 200;
 
-type DisplayMode = 'addresses' | 'entities' | 'timeline';
+type DisplayMode = 'addresses' | 'entities' | 'registry' | 'timeline';
 
 const DISPLAY_TITLE: Record<DisplayMode, string> = {
   addresses: 'Addresses',
   entities: 'Entities',
+  registry: 'Entities only',
   timeline: 'Timeline',
 };
 
@@ -228,17 +231,25 @@ function setUrlParam(name: string, value: string | null) {
   window.history.replaceState(null, '', url);
 }
 
+const LABEL_ORDER: Record<UserLabel['owner']['kind'], number> = { canvas: 0, user: 1, team: 2, global: 3 };
+
+function labelSource(label: UserLabel): string {
+  if (label.owner.kind === 'team') return `team:${label.owner.team_name ?? ''}`;
+  if (label.owner.kind === 'user') return 'you';
+  return label.owner.kind;
+}
+
 function withUserLabels(graph: GraphResponse, fresh: Map<string, UserLabel[]>): GraphResponse {
   return {
     ...graph,
     nodes: graph.nodes.map((node) => {
       const mine = fresh.get(node.address.toLowerCase());
       if (!mine) return node;
-      const ordered = [...mine].sort((a, b) => Number(a.owner.kind === 'team') - Number(b.owner.kind === 'team'));
+      const ordered = [...mine].sort((a, b) => LABEL_ORDER[a.owner.kind] - LABEL_ORDER[b.owner.kind]);
       return {
         ...node,
         labels: [
-          ...ordered.map((label) => ({ value: label.value, source: label.owner.kind === 'team' ? `team:${label.owner.team_name ?? ''}` : 'you' })),
+          ...ordered.map((label) => ({ value: label.value, source: labelSource(label) })),
           ...node.labels.filter((label) => !isUserLabelSource(label.source)),
         ],
       };
@@ -247,6 +258,7 @@ function withUserLabels(graph: GraphResponse, fresh: Map<string, UserLabel[]>): 
 }
 
 const REGISTRY_SOURCE = 'registry:';
+const ENTITY_BATCH = 1000;
 
 function withRegistryLabel(graph: GraphResponse, address: string, info: AddressInfo): GraphResponse {
   const id = address.toLowerCase();
@@ -324,9 +336,15 @@ export default function App() {
 
   const [filterState, setFilterState] = useState<GraphFilters>(DEFAULT_FILTERS);
   const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [selectedLinkId, setSelectedLinkId] = useState<string | null>(null);
+  const [persisted] = useState(readCanvasState);
+  const [selectedId, setSelectedId] = useState<string | null>(() => (persisted.selected.length === 1 ? persisted.selected[0] : null));
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set(persisted.selected));
+  const [selectedLinkIds, setSelectedLinkIds] = useState<Set<string>>(() => new Set(persisted.selectedLinks));
+  const selectedLinkId = selectedLinkIds.size === 1 ? [...selectedLinkIds][0] : null;
+  const setSelectedLinkId = useCallback((id: string | null) => setSelectedLinkIds(id === null ? new Set() : new Set([id])), []);
+  const [marked, setMarked] = useState<{ nodes: Set<string>; links: Set<string> }>(() => ({ nodes: new Set(persisted.markedNodes), links: new Set(persisted.markedLinks) }));
+  const [traceMode, setTraceMode] = useState(persisted.traceMode);
+  const hasMarks = marked.nodes.size > 0 || marked.links.size > 0;
   const [removedNodeIds, setRemovedNodeIds] = useState<Set<string>>(() => new Set());
   const [hiddenTxs, setHiddenTxs] = useState<Set<string>>(() => new Set());
   const [groups, setGroups] = useState<GraphGroup[]>([]);
@@ -351,6 +369,10 @@ export default function App() {
   }, [showEntityOutlines, outlinedEntityIds]);
   const [hiddenEntityIds, setHiddenEntityIds] = useState<Set<string>>(() => new Set());
   const [displayMode, setDisplayMode] = useState<DisplayMode>('addresses');
+  const collapsed = displayMode === 'entities' || displayMode === 'registry';
+  const [linkTool, setLinkTool] = useState(true);
+  const [relating, setRelating] = useState<{ from: EntityRef; to: EntityRef } | null>(null);
+  const [reportMode, setReportMode] = useState<ReportMode | null>(null);
   const [frozen, setFrozen] = useState(false);
   const [openPanels, setOpenPanels] = useState<WorkspacePanel[]>(readOpenPanels);
   const openPanelsRef = useRef(openPanels);
@@ -419,6 +441,13 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [publicView, setPublicView] = useState(false);
+  const contextCanvas = publicView ? null : canvas?.id ?? null;
+  const contextWritable = canvas !== null && canvas.access !== 'view';
+  useEffect(() => {
+    const moved = canvasContext() !== contextCanvas;
+    setCanvasContext(contextCanvas, contextWritable);
+    if (moved) registryChanged();
+  }, [contextCanvas, contextWritable]);
   const [notice, setNotice] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -533,7 +562,7 @@ export default function App() {
   const nodeEntities = useMemo(() => {
     const map = new Map<string, GraphEntity[]>();
     for (const graph of graphEntities.data?.entities ?? []) {
-      if (displayMode === 'entities') {
+      if (collapsed) {
         map.set(entityNodeId(graph.entity.id), [graph]);
         continue;
       }
@@ -551,11 +580,11 @@ export default function App() {
     [addressModel, entityHiddenNodes],
   );
   const model = useMemo(
-    () => (displayMode === 'entities' ? collapseByEntity(shownAddressModel, graphEntities.owner) : shownAddressModel),
-    [shownAddressModel, displayMode, graphEntities.owner],
+    () => (collapsed ? collapseByEntity(shownAddressModel, graphEntities.owner, displayMode === 'registry') : shownAddressModel),
+    [shownAddressModel, collapsed, displayMode, graphEntities.owner],
   );
   const entityGroups = useMemo<GraphGroup[]>(() => {
-    if ((!showEntityOutlines && outlinedEntityIds.size === 0) || displayMode === 'entities' || publicView) return [];
+    if ((!showEntityOutlines && outlinedEntityIds.size === 0) || collapsed || publicView) return [];
     const out: GraphGroup[] = [];
     for (const graph of graphEntities.data?.entities ?? []) {
       if (!showEntityOutlines && !outlinedEntityIds.has(graph.entity.id)) continue;
@@ -594,28 +623,47 @@ export default function App() {
     const addresses = group.nodes.filter((id) => !isEntityNode(id));
     if (addresses.length === 0) return;
     try {
-      const created = await registryApi.createEntity({ scope: { kind: 'user' }, kind: 'unknown_actor', name: group.name });
-      const outcome = await runBulk(addresses, (address) => registryApi.attribute({
+      const provenance = { method: 'manual' as const, confidence: 0.6, evidence: `Canvas group "${group.name}"` };
+      const request = (part: string[]) => part.map((address) => ({ chain: chainId, address, role: 'unknown' as const }));
+      const created = await registryApi.createEntity({
         scope: { kind: 'user' },
-        target: { type: 'address', chain: chainId, address },
-        entity_id: created.id,
-        role: 'unknown',
-        method: 'manual',
-        confidence: 0.6,
-        evidence: `Canvas group "${group.name}"`,
-      }));
+        kind: 'unknown_actor',
+        name: group.name,
+        addresses: request(addresses.slice(0, ENTITY_BATCH)),
+        provenance,
+      });
+      let failed = created.addresses.failed.length;
+      for (let start = ENTITY_BATCH; start < addresses.length; start += ENTITY_BATCH) {
+        const batch = await registryApi.addEntityAddresses(created.id, { addresses: request(addresses.slice(start, start + ENTITY_BATCH)), provenance });
+        failed += batch.failed.length;
+      }
       registryChanged();
-      setNotice(outcome.failed.length > 0
-        ? `Entity ${created.name} created, ${outcome.failed.length} of ${addresses.length} addresses failed`
+      setNotice(failed > 0
+        ? `Entity ${created.name} created, ${failed} of ${addresses.length} addresses failed`
         : `Entity ${created.name} created from ${addresses.length} addresses`);
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : String(cause));
     }
   }, [account.me, chainId]);
+  const entityRefOf = useCallback((nodeId: string): EntityRef | null => {
+    const id = entityIdOf(nodeId) ?? graphEntities.owner.get(nodeId)?.id ?? null;
+    if (!id) return null;
+    return graphEntities.data?.entities.find((graph) => graph.entity.id === id)?.entity ?? null;
+  }, [graphEntities.data, graphEntities.owner]);
+  const connectEntities = useCallback((from: string, to: string) => {
+    const a = entityRefOf(from);
+    const b = entityRefOf(to);
+    if (!a || !b) {
+      setNotice('Both ends of a relation must be entities. Attribute the addresses first.');
+      return;
+    }
+    if (a.id === b.id) return;
+    setRelating({ from: a, to: b });
+  }, [entityRefOf]);
   const canvasEntityLinks = useMemo<CanvasEntityLink[]>(() => {
-    if (!showEntityLinks || publicView || !graphEntities.data) return [];
+    if ((!showEntityLinks && displayMode !== 'registry') || publicView || !graphEntities.data) return [];
     const anchor = (entityId: string): string | null => {
-      if (displayMode === 'entities') {
+      if (collapsed) {
         const id = entityNodeId(entityId);
         return model.byId.has(id) ? id : null;
       }
@@ -650,14 +698,30 @@ export default function App() {
   }, [model]);
 
   useEffect(() => {
+    if (model.nodes.length === 0) return;
     if (selectedId && !model.byId.has(selectedId)) setSelectedId(null);
     setSelectedIds((current) => {
       const next = new Set([...current].filter((id) => model.byId.has(id)));
       return next.size === current.size ? current : next;
     });
-    if (selectedLinkId && !model.links.some((link) => link.id === selectedLinkId)) setSelectedLinkId(null);
+    setSelectedLinkIds((current) => {
+      if (current.size === 0) return current;
+      const live = new Set(model.links.map((link) => link.id));
+      const next = new Set([...current].filter((id) => live.has(id)));
+      return next.size === current.size ? current : next;
+    });
     if (sheetScope && !model.byId.has(sheetScope)) setSheetScope(null);
-  }, [model, selectedId, selectedLinkId, sheetScope]);
+  }, [model, selectedId, sheetScope]);
+
+  useEffect(() => {
+    writeCanvasState({
+      selected: [...selectedIds],
+      selectedLinks: [...selectedLinkIds],
+      markedNodes: [...marked.nodes],
+      markedLinks: [...marked.links],
+      traceMode,
+    });
+  }, [marked, selectedIds, selectedLinkIds, traceMode]);
 
   const searchHits = useMemo(() => searchNodes(model, search), [search, model]);
   const searchMatches = useMemo(() => new Set(searchHits.map((hit) => hit.node.id)), [searchHits]);
@@ -669,11 +733,24 @@ export default function App() {
     searchMatches,
     dimmed,
   }), [dimmed, focus, groups, model, roots, searchMatches, selectedIds]);
-  const selectionResult = useMemo(() => (focusResult ? null : selectionFocus(model, selectedIds)), [focusResult, model, selectedIds]);
+  const selectionResult = useMemo(() => (focusResult ? null : selectionFocus(model, selectedIds, selectedLinkIds)), [focusResult, model, selectedIds, selectedLinkIds]);
   const fade = useMemo(() => {
-    const result = focusResult ?? selectionResult;
-    return result ? { nodes: result.nodes, links: result.links, opacity: focus.opacity, blur: focus.blur } : null;
-  }, [focus.blur, focus.opacity, focusResult, selectionResult]);
+    if (focusResult) return { nodes: focusResult.nodes, links: focusResult.links, opacity: 1 - DIM, blur: 0 };
+    const tracing = traceMode && hasMarks;
+    if (!tracing && !selectionResult) return null;
+    const nodes = new Set<string>(selectionResult?.nodes ?? []);
+    const links = new Set<string>(selectionResult?.links ?? []);
+    if (tracing) {
+      for (const id of marked.nodes) nodes.add(id);
+      for (const id of marked.links) links.add(id);
+      for (const link of model.links) {
+        if (!marked.links.has(link.id)) continue;
+        nodes.add(link.source.id);
+        nodes.add(link.target.id);
+      }
+    }
+    return { nodes, links, opacity: 1 - DIM, blur: 0 };
+  }, [focusResult, hasMarks, marked, model, selectionResult, traceMode]);
 
   const changeFocus = useCallback((next: FocusSettings) => {
     setFocus(next);
@@ -1009,7 +1086,7 @@ export default function App() {
   const selectMany = useCallback((ids: Set<string>, mode: SelectMode = 'replace') => {
     dismissPanels();
     dockStore.dispatch({ type: 'activate', id: 'inspector' });
-    setSelectedLinkId(null);
+    if (mode === 'replace' || mode === 'neighborhood' || mode === 'leaves') setSelectedLinkId(null);
     setSelectedIds((current) => {
       const next = applySelection(current, ids, mode, modelRef.current);
       setSelectedId(next.size === 1 ? [...next][0] : null);
@@ -1030,7 +1107,7 @@ export default function App() {
   const highlightAddresses = useCallback((ids: string[]) => {
     const targets = new Set<string>();
     for (const id of ids) {
-      const owner = displayMode === 'entities' ? graphEntities.owner.get(id) : undefined;
+      const owner = collapsed ? graphEntities.owner.get(id) : undefined;
       const target = owner ? entityNodeId(owner.id) : id;
       if (model.byId.has(target)) targets.add(target);
     }
@@ -1045,7 +1122,7 @@ export default function App() {
   const highlightTargets = useCallback((ids: string[]) => {
     const targets = new Set<string>();
     for (const id of ids) {
-      const owner = displayMode === 'entities' ? graphEntities.owner.get(id) : undefined;
+      const owner = collapsed ? graphEntities.owner.get(id) : undefined;
       const target = owner ? entityNodeId(owner.id) : id;
       if (model.byId.has(target)) targets.add(target);
     }
@@ -1106,9 +1183,20 @@ export default function App() {
     setSelectedLinkId(null);
   }, []);
 
-  const selectLink = useCallback((id: string | null) => {
+  const selectLink = useCallback((id: string | null, mode: SelectMode = 'replace') => {
     if (id === null) {
       select(null);
+      return;
+    }
+    if (mode !== 'replace') {
+      setSelectedLinkIds((current) => {
+        const next = new Set(current);
+        if (mode === 'remove') next.delete(id);
+        else if (mode === 'toggle' && next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+      dockStore.dispatch({ type: 'activate', id: 'inspector' });
       return;
     }
     dismissPanels();
@@ -1117,6 +1205,27 @@ export default function App() {
     setSelectedLinkId(id);
     dockStore.dispatch({ type: 'activate', id: 'inspector' });
   }, [dismissPanels, select]);
+
+  const toggleMark = useCallback(() => {
+    const nodeIds = [...selectedIds].filter((id) => model.byId.has(id));
+    const linkIds = [...selectedLinkIds];
+    if (nodeIds.length === 0 && linkIds.length === 0) return;
+    const unmark = nodeIds.every((id) => marked.nodes.has(id)) && linkIds.every((id) => marked.links.has(id));
+    const nodes = new Set(marked.nodes);
+    const links = new Set(marked.links);
+    for (const id of nodeIds) {
+      if (unmark) nodes.delete(id);
+      else nodes.add(id);
+    }
+    for (const id of linkIds) {
+      if (unmark) links.delete(id);
+      else links.add(id);
+    }
+    setMarked({ nodes, links });
+    setSelectedIds(new Set());
+    setSelectedId(null);
+    setSelectedLinkIds(new Set());
+  }, [marked, model, selectedIds, selectedLinkIds]);
 
   const removeSelected = useCallback(() => {
     if (selectedIds.size === 0) return;
@@ -1349,8 +1458,10 @@ export default function App() {
   }, [account.me, chainId]);
 
   const openCanvas = useCallback(async (id: string, at?: string): Promise<boolean> => {
+    const before = canvasContext();
     try {
       const opened = await canvasApi.open(id, at);
+      setCanvasContext(opened.canvas.id, opened.canvas.access !== 'view');
       const document = parseDocument(opened.document);
       const print = applyDocument(document);
       if (document.graph) {
@@ -1370,6 +1481,7 @@ export default function App() {
       if (account.me) writeLastCanvas(account.me.user.id, opened.canvas.id);
       return true;
     } catch (cause) {
+      setCanvasContext(before);
       setNotice(`Could not open the canvas: ${errorText(cause)}`);
       return false;
     }
@@ -1615,12 +1727,15 @@ export default function App() {
       { id: 'entity-links', group: 'View', title: showEntityLinks ? 'Hide entity data links' : 'Show entity data links', run: () => setShowEntityLinks((value) => !value) },
       { id: 'mode-addresses', group: 'View', title: 'Display: addresses', run: () => setDisplayMode('addresses') },
       { id: 'mode-entities', group: 'View', title: 'Display: one node per entity', run: () => setDisplayMode('entities') },
+      { id: 'mode-registry', group: 'View', title: 'Display: entities only, link them by dragging', run: () => setDisplayMode('registry') },
       { id: 'mode-timeline', group: 'View', title: 'Display: timeline', run: () => setDisplayMode('timeline') },
       { id: 'sweep', group: 'Graph', title: 'Sweep all transactions in the block range', run: sweepBlocks },
       ...(screenerChain ? [{ id: 'screener', group: 'Graph', title: `Import wallet activity from ${screenerChain.screener}`, run: () => setScreenerOpen(true) }] : []),
       ...(hasTaint ? [{ id: 'taint-clear', group: 'Graph', title: 'Clear taint layer', run: clearTaint }] : []),
       { id: 'new-canvas', group: 'Canvas', title: 'New empty canvas', run: newEmptyCanvas },
       { id: 'unpin', group: 'Canvas', title: 'Unpin all nodes', run: () => graph.current?.unpinAll() },
+      { id: 'report', group: 'Canvas', title: 'Report: PDF, HTML, Markdown', run: () => setReportMode('report') },
+      { id: 'export-data', group: 'Canvas', title: 'Export data: CSV, JSON', run: () => setReportMode('data') },
       { id: 'export-png', group: 'Canvas', title: 'Export PNG', run: () => graph.current?.exportPng('ledgerscope.png') },
       { id: 'export-json', group: 'Canvas', title: 'Export JSON', run: exportJson },
       { id: 'search', group: 'Canvas', title: 'Search nodes on canvas', keys: 'Ctrl+F', run: () => setCanvasSearchOpen(true) },
@@ -1878,21 +1993,24 @@ export default function App() {
         'separator',
         { id: 'freeze', label: frozen ? 'Resume layout' : 'Freeze layout', icon: <IconFreeze />, keys: 'Space', active: frozen, disabled: !hasGraph, onClick: () => setFrozen(!frozen) },
         { id: 'unpin', label: 'Unpin dragged nodes', icon: <IconUnpin />, keys: hotkeyLabel('unpin'), disabled: !hasGraph, onClick: () => graph.current?.unpinAll() },
+        { id: 'mark-selection', label: 'Mark selection', icon: <IconPin />, keys: hotkeyLabel('mark-selection'), hint: 'Keep the selected nodes and edges green; marking them again unmarks', disabled: !hasGraph || (selectedIds.size === 0 && selectedLinkIds.size === 0), onClick: toggleMark },
+        { id: 'trace-mode', label: 'Manual trace mode', icon: <IconFocus />, hint: 'Dim everything except the marked nodes and edges', active: traceMode, disabled: !hasGraph, onClick: () => setTraceMode(!traceMode) },
+        { id: 'clear-marks', label: 'Clear marks', icon: <IconUnpin />, disabled: !hasMarks, onClick: () => setMarked({ nodes: new Set(), links: new Set() }) },
         'separator',
         { id: 'flow', label: showFlow ? 'Hide flow animation' : 'Show flow animation', icon: <IconFlow />, keys: hotkeyLabel('flow'), active: showFlow, disabled: !hasGraph, onClick: () => setShowFlow(!showFlow) },
         { id: 'labels', label: labelTitle[labelMode], icon: <IconLabels />, keys: hotkeyLabel('labels'), active: labelMode === 'all', disabled: !hasGraph, onClick: () => setLabelMode(labelCycle[labelMode]) },
         { id: 'transfers', label: showTransfers ? 'Hide money flows' : 'Show money flows', icon: <IconLine />, active: showTransfers, disabled: !hasGraph, onClick: () => setShowTransfers(!showTransfers) },
         ...(accountOn && account.me && !publicView
-          ? [{ id: 'entity-outlines', label: showEntityOutlines ? 'Hide entity outlines' : 'Outline entities', icon: <IconGroups />, active: showEntityOutlines, disabled: !hasGraph || displayMode === 'entities', onClick: () => setShowEntityOutlines(!showEntityOutlines) } as RailEntry,
+          ? [{ id: 'entity-outlines', label: showEntityOutlines ? 'Hide entity outlines' : 'Outline entities', icon: <IconGroups />, active: showEntityOutlines, disabled: !hasGraph || collapsed, onClick: () => setShowEntityOutlines(!showEntityOutlines) } as RailEntry,
             { id: 'entity-links', label: showEntityLinks ? 'Hide entity data links' : 'Show entity data links', icon: <IconUsers />, active: showEntityLinks, disabled: !hasGraph, onClick: () => setShowEntityLinks(!showEntityLinks) } as RailEntry]
           : []),
         'separator',
-        ...(['addresses', 'entities', 'timeline'] as DisplayMode[])
-          .filter((mode) => mode !== 'entities' || (accountOn && !!account.me && !publicView))
+        ...(['addresses', 'entities', 'registry', 'timeline'] as DisplayMode[])
+          .filter((mode) => (mode !== 'entities' && mode !== 'registry') || (accountOn && !!account.me && !publicView))
           .map((mode): RailEntry => ({
             id: `mode-${mode}`,
             label: `Display: ${DISPLAY_TITLE[mode].toLowerCase()}`,
-            icon: mode === 'timeline' ? <IconTimeline /> : mode === 'entities' ? <IconBuilding /> : <IconPointer />,
+            icon: mode === 'timeline' ? <IconTimeline /> : mode === 'entities' ? <IconBuilding /> : mode === 'registry' ? <IconUsers /> : <IconPointer />,
             active: displayMode === mode,
             disabled: !hasGraph,
             onClick: () => setDisplayMode(mode),
@@ -1931,8 +2049,10 @@ export default function App() {
       label: 'Export',
       icon: <IconDownload />,
       items: [
-        { id: 'png', label: 'Export PNG', icon: <IconDownload />, keys: hotkeyLabel('export-png'), disabled: !hasGraph, onClick: () => graph.current?.exportPng('ledgerscope.png') },
-        { id: 'json', label: 'Export JSON', icon: <IconJson />, keys: hotkeyLabel('export-json'), disabled: !hasGraph, onClick: exportJson },
+        { id: 'report', label: 'Report… PDF, HTML, Markdown', icon: <IconOverview />, disabled: !hasGraph, onClick: () => setReportMode('report') },
+        { id: 'data', label: 'Export data… CSV, JSON', icon: <IconJson />, disabled: !hasGraph, onClick: () => setReportMode('data') },
+        { id: 'png', label: 'Picture of the graph, PNG', icon: <IconDownload />, keys: hotkeyLabel('export-png'), disabled: !hasGraph, onClick: () => graph.current?.exportPng('ledgerscope.png') },
+        { id: 'json', label: 'Whole canvas as JSON', icon: <IconJson />, keys: hotkeyLabel('export-json'), disabled: !hasGraph, onClick: exportJson },
       ],
     },
     ...(accountOn && (account.me || publicView)
@@ -2070,7 +2190,7 @@ export default function App() {
           valueAddresses={valueAddresses}
           onOpen={openEntity}
           onCenter={(id) => {
-            const target = displayMode === 'entities' ? graphEntities.owner.get(id) : null;
+            const target = collapsed ? graphEntities.owner.get(id) : null;
             graph.current?.centerOn(target ? entityNodeId(target.id) : id);
           }}
         />
@@ -2089,6 +2209,7 @@ export default function App() {
           key={entityTarget ?? 'list'}
           me={account.me}
           chains={chains}
+          defaultChain={chainId}
           initialEntity={entityTarget}
           onFocusAddress={focusRegistryAddress}
           canvas={{ valueAddresses, isHighlighted, onHighlight: highlightAddresses, onUnhighlight: unhighlightAddresses, selectedEntities }}
@@ -2259,7 +2380,7 @@ export default function App() {
           actionsSlot={(
             <div className="mt-2 grid gap-1.5 border-t border-hairline pt-2">
               <GroupPicker groups={groups} onPick={(target) => groupItems(target, [selectedNode.id], [])} />
-              <Button variant="ghost" className="px-2" title="Ctrl+Click on the canvas does the same" onClick={() => select(selectedNode.id, 'neighborhood')}>
+              <Button variant="ghost" className="px-2" title="Alt+Shift+Click on the canvas does the same" onClick={() => select(selectedNode.id, 'neighborhoodAdd')}>
                 Select with its counterparties
               </Button>
               <div className="grid grid-cols-2 gap-1.5">
@@ -2370,6 +2491,7 @@ export default function App() {
     ['zoom-in', hasGraph ? () => graph.current?.zoomBy(1.35) : undefined],
     ['zoom-out', hasGraph ? () => graph.current?.zoomBy(1 / 1.35) : undefined],
     ['unpin', hasGraph ? () => graph.current?.unpinAll() : undefined],
+    ['mark-selection', hasGraph && (selectedIds.size > 0 || selectedLinkIds.size > 0) ? toggleMark : undefined],
     ['flow', hasGraph ? () => setShowFlow(!showFlow) : undefined],
     ['labels', hasGraph ? cycleLabels : undefined],
     ['theme', () => setTheme(theme === 'dark' ? 'light' : 'dark')],
@@ -2432,7 +2554,8 @@ export default function App() {
           palette={palette}
           selectedId={selectedId}
           selectedIds={selectedIds}
-          selectedLinkId={selectedLinkId}
+          selectedLinkIds={selectedLinkIds}
+          marked={hasMarks ? marked : null}
           nodeLabels={nodeLabels}
           annotationTool={annotationTool}
           annotations={annotations}
@@ -2456,8 +2579,40 @@ export default function App() {
           onSelect={select}
           onSelectLink={selectLink}
           onSelectMany={selectMany}
+          onConnect={account.me && !publicView && displayMode !== 'timeline' ? connectEntities : undefined}
+          connectMode={displayMode === 'registry' && linkTool}
           handle={graph}
         />
+
+        {reportMode && (
+          <ReportDialog
+            mode={reportMode}
+            model={shownAddressModel}
+            chain={chain}
+            span={selection}
+            canvasTitle={canvas?.title ?? null}
+            selected={[...selectedIds]}
+            entities={publicView ? [] : graphEntities.data?.entities ?? []}
+            owner={publicView ? new Map() : graphEntities.owner}
+            groups={groups}
+            links={publicView ? [] : graphEntities.data?.links ?? []}
+            author={account.me?.user.name ?? ''}
+            snapshot={(addresses, entities) => graph.current?.snapshot((id) => addresses.has(id) || (isEntityNode(id) && entities.has(entityIdOf(id) ?? ''))) ?? null}
+            onClose={() => setReportMode(null)}
+          />
+        )}
+
+        {relating && account.me && (
+          <Modal title="New relation" subtitle={`${relating.from.name} → ${relating.to.name}`} onClose={() => setRelating(null)}>
+            <RelateEntities
+              me={account.me}
+              entities={[relating.from, relating.to]}
+              startOpen
+              onDone={(text) => { setRelating(null); setNotice(text); }}
+              onCancel={() => setRelating(null)}
+            />
+          </Modal>
+        )}
 
         {(hasTaint || displayMode !== 'addresses' || !showTransfers) && (
           <Panel
@@ -2468,6 +2623,20 @@ export default function App() {
               <Button variant="ghost" className="h-7 px-2" title="Back to addresses" onClick={() => setDisplayMode('addresses')}>
                 {DISPLAY_TITLE[displayMode]} view ×
               </Button>
+            )}
+            {displayMode === 'registry' && (
+              <>
+                <Button
+                  variant="ghost"
+                  className={cx('h-7 px-2', linkTool && 'text-accent')}
+                  aria-pressed={linkTool}
+                  title={linkTool ? 'Dragging an entity onto another relates them. Turn off to move entities.' : 'Dragging moves entities. Hold Alt and drag to relate them.'}
+                  onClick={() => setLinkTool(!linkTool)}
+                >
+                  {linkTool ? 'Drag to relate: on' : 'Drag to relate: off'}
+                </Button>
+                {model.nodes.length === 0 && <span className="px-2">No entities among these addresses yet</span>}
+              </>
             )}
             {!showTransfers && (
               <Button variant="ghost" className="h-7 px-2" onClick={() => setShowTransfers(true)}>Transfers hidden ×</Button>

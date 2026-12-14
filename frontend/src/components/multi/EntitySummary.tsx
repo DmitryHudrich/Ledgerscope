@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { Me } from '../../api/account';
-import { KIND_TITLE, registryApi, type AddressInfo, type EntityRef } from '../../api/registry';
+import {
+  KIND_TITLE,
+  RELATION_KINDS,
+  RELATION_TITLE,
+  registryApi,
+  scopeRequest,
+  type AddressInfo,
+  type EntityRef,
+  type ProvenanceRequest,
+  type RelationKind,
+} from '../../api/registry';
 import { chunked, outcomeText, runBulk } from '../../lib/bulk';
 import { formatCount } from '../../lib/format';
 import { errorText } from '../Modal';
 import { BulkRegistry } from '../registry/BulkRegistry';
-import { RiskBadge } from '../registry/common';
+import { BasisFactsPicker, DEFAULT_PROVENANCE, ProvenanceFields, RiskBadge, ScopePicker, Select, useBasisFacts } from '../registry/common';
 import { Button, PanelSection, PanelTitle, cx, focusRing } from '../ui';
 
 interface Props {
@@ -43,6 +53,7 @@ export function EntitySummary({ me, chainId, addresses, readOnly, onOpenEntity, 
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
   const addressKey = useMemo(() => addresses.join('|'), [addresses]);
 
   const load = useCallback(async (): Promise<Map<string, AddressInfo>> => {
@@ -110,6 +121,11 @@ export function EntitySummary({ me, chainId, addresses, readOnly, onOpenEntity, 
 
   if (readOnly || !me || chainId === null) return null;
 
+  const pickedRefs = picked
+    .map((id) => groups.find((group) => group.entity.id === id)?.entity)
+    .filter((entity): entity is EntityRef => entity !== undefined);
+  const togglePick = (id: string) => setPicked((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+
   const merge = (address: string, info: AddressInfo) => {
     setInfos((current) => new Map(current).set(address, info));
     onChanged(address, info);
@@ -154,6 +170,13 @@ export function EntitySummary({ me, chainId, addresses, readOnly, onOpenEntity, 
             return (
               <div key={group.entity.id} className="grid grid-cols-[minmax(0,1fr)] gap-1.5 rounded-ui-sm border border-hairline px-2 py-1.5">
                 <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    className={cx('m-0 size-[14px] shrink-0 cursor-pointer accent-accent', focusRing)}
+                    aria-label={`Pick ${group.entity.name} for a relation`}
+                    checked={picked.includes(group.entity.id)}
+                    onChange={() => togglePick(group.entity.id)}
+                  />
                   <button
                     type="button"
                     className={cx('min-w-0 flex-1 cursor-pointer truncate text-left text-[13px] font-semibold hover:text-accent', focusRing)}
@@ -213,6 +236,17 @@ export function EntitySummary({ me, chainId, addresses, readOnly, onOpenEntity, 
               </Button>
             </div>
           )}
+          {pickedRefs.length === 1 && (
+            <p className="m-0 text-[11px] text-text-muted">Pick one more entity to relate them.</p>
+          )}
+          {pickedRefs.length >= 2 && (
+            <RelateEntities
+              me={me}
+              entities={pickedRefs}
+              onDone={(text) => { setStatus(text); setPicked([]); }}
+              onCancel={() => setPicked([])}
+            />
+          )}
           {status && <p className="m-0 text-[11px] text-text-secondary" role="status">{status}</p>}
           {error && <p className="m-0 text-[11px] text-critical" role="alert">{error}</p>}
         </div>
@@ -229,5 +263,81 @@ export function EntitySummary({ me, chainId, addresses, readOnly, onOpenEntity, 
         onChanged={merge}
       />
     </>
+  );
+}
+
+export function RelateEntities({ me, entities, onDone, onCancel, startOpen = false }: {
+  me: Me;
+  entities: EntityRef[];
+  onDone: (status: string) => void;
+  onCancel: () => void;
+  startOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(startOpen);
+  const [kind, setKind] = useState<RelationKind>('associated_with');
+  const [target, setTarget] = useState<string | null>(null);
+  const [scope, setScope] = useState('user');
+  const [provenance, setProvenance] = useState<ProvenanceRequest>(DEFAULT_PROVENANCE);
+  const [basis, setBasis] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { facts: known } = useBasisFacts(entities);
+
+  const to = entities.find((entity) => entity.id === target) ?? entities[entities.length - 1];
+  const sources = entities.filter((entity) => entity.id !== to.id);
+  const names = sources.map((entity) => entity.name).join(', ');
+
+  if (!open) {
+    return (
+      <Button variant="primary" className="h-7 justify-self-start px-2 text-xs" onClick={() => setOpen(true)}>
+        Create relation · {entities.length} entities
+      </Button>
+    );
+  }
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const request = scopeRequest(scope);
+      const outcome = await runBulk(sources.map((entity) => entity.id), (from) =>
+        registryApi.addRelation(from, {
+          scope: request,
+          to_entity_id: to.id,
+          kind,
+          fact_ids: basis.filter((id) => known.some((fact) => fact.id === id && (fact.entityId === from || fact.entityId === to.id))),
+          ...provenance,
+        }));
+      if (outcome.failed.length > 0) setError(outcomeText(outcome, 'related'));
+      else onDone(`${names} ${RELATION_TITLE[kind]} ${to.name}`);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 rounded-ui-sm border border-accent px-2 py-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <span className="min-w-0 max-w-full truncate text-text-secondary" title={names}>{names}</span>
+        <Select className="h-7 text-xs" aria-label="Relation" value={kind} onChange={(event) => setKind(event.target.value as RelationKind)}>
+          {RELATION_KINDS.map((item) => <option key={item} value={item}>{RELATION_TITLE[item]}</option>)}
+        </Select>
+        <Select className="h-7 max-w-[12rem] text-xs" aria-label="Related to" value={to.id} onChange={(event) => setTarget(event.target.value)}>
+          {entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
+        </Select>
+      </div>
+      <BasisFactsPicker entities={entities} value={basis} onChange={setBasis} />
+      <ProvenanceFields value={provenance} onChange={setProvenance} />
+      <div className="flex flex-wrap items-center gap-1.5">
+        <ScopePicker me={me} value={scope} onChange={setScope} label="Who sees the relation" />
+        <Button variant="primary" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void submit()}>
+          {busy ? 'Relating…' : sources.length === 1 ? 'Create relation' : `Create ${sources.length} relations`}
+        </Button>
+        <Button variant="ghost" className="h-7 px-2 text-xs" disabled={busy} onClick={onCancel}>Cancel</Button>
+      </div>
+      {error && <p className="m-0 text-[11px] text-critical" role="alert">{error}</p>}
+    </div>
   );
 }

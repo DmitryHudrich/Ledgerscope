@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { labelApi, ownerName, type Me, type UserLabel } from '../../api/account';
+import { labelApi, labelOwnerName, type Me, type UserLabel } from '../../api/account';
 import { chunked } from '../../lib/bulk';
 import { formatCount, shortAddress } from '../../lib/format';
 import { BulkLabels } from '../account/BulkLabels';
@@ -114,7 +114,7 @@ export function MultiLabels({ me, chainId, addresses, readOnly, onSignIn, onChan
                     ) : (
                       <div className="flex items-center gap-2">
                         <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{label.value}</span>
-                        <span className="text-[10px] uppercase tracking-[0.06em] text-text-muted">{ownerName(label.owner)}</span>
+                        <span className="text-[10px] uppercase tracking-[0.06em] text-text-muted">{labelOwnerName(label)}</span>
                         {label.writable && (
                           <span className="flex gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                             <Button variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => { setEditing(label.id); setEditValue(label.value); }}>Edit</Button>

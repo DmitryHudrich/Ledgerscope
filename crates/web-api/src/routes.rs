@@ -96,7 +96,7 @@ pub struct ErrorResponse {
     code: &'static str,
 }
 
-fn error_code(status: StatusCode) -> &'static str {
+pub(crate) fn error_code(status: StatusCode) -> &'static str {
     match status {
         StatusCode::BAD_REQUEST => "invalid",
         StatusCode::UNAUTHORIZED => "unauthenticated",
@@ -120,6 +120,14 @@ pub struct ApiError {
 }
 
 impl ApiError {
+    pub fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
     pub(crate) fn new(status: StatusCode, message: impl Into<String>) -> Self {
         Self {
             status,

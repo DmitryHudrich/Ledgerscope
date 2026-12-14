@@ -4,19 +4,21 @@ use time::OffsetDateTime;
 
 use domain::{
     account::{
-        CanvasId, CanvasOpening, CanvasTitle, CanvasVersionId, DisplayName, Email, LabelId,
-        LabelValue, LinkId, RpcNodeId, ShareAccess, TeamId, TeamName, TeamRole, UserId,
-        VersionKind,
+        CanvasId, CanvasOpening, CanvasTitle, CanvasVersionId, DisplayName, Email, LabelId, LinkId,
+        RpcNodeId, ShareAccess, TeamId, TeamName, TeamRole, UserId, VersionKind,
     },
     eth::EthAddress,
 };
 
-use crate::account::{
-    StoreError,
-    model::{
-        Canvas, CanvasRecord, CanvasShare, CanvasSummary, CanvasVersion, Credentials, Member,
-        Membership, PublicLink, RpcNode, Team, User, UserLabel,
+use crate::{
+    account::{
+        StoreError,
+        model::{
+            Canvas, CanvasRecord, CanvasShare, CanvasSummary, CanvasVersion, Credentials, Member,
+            Membership, PublicLink, RpcNode, Team, User, UserLabel,
+        },
     },
+    registry::Visibility,
 };
 
 #[async_trait::async_trait]
@@ -57,6 +59,8 @@ pub trait TeamStore: Send + Sync {
     async fn insert(&self, team: &Team, owner: UserId) -> Result<(), StoreError>;
 
     async fn memberships(&self, user: UserId) -> Result<Vec<Membership>, io::Error>;
+
+    async fn directory(&self) -> Result<Vec<Team>, io::Error>;
 
     async fn membership(&self, team: TeamId, user: UserId)
     -> Result<Option<Membership>, io::Error>;
@@ -170,22 +174,22 @@ pub trait CanvasStore: Send + Sync {
 pub trait LabelStore: Send + Sync {
     async fn visible(
         &self,
-        viewer: UserId,
+        visible: &Visibility,
         chain_id: Option<u64>,
         addresses: Option<&[EthAddress]>,
     ) -> Result<Vec<UserLabel>, io::Error>;
 
-    async fn label(&self, id: LabelId, viewer: UserId) -> Result<Option<UserLabel>, io::Error>;
+    async fn label(
+        &self,
+        id: LabelId,
+        visible: &Visibility,
+    ) -> Result<Option<UserLabel>, io::Error>;
+
+    async fn team_name(&self, team: TeamId) -> Result<Option<String>, io::Error>;
 
     async fn insert(&self, label: &UserLabel) -> Result<(), StoreError>;
 
-    async fn update(
-        &self,
-        id: LabelId,
-        value: &LabelValue,
-        note: &str,
-        now: OffsetDateTime,
-    ) -> Result<(), StoreError>;
+    async fn update(&self, label: &UserLabel) -> Result<(), StoreError>;
 
     async fn delete(&self, id: LabelId) -> Result<(), io::Error>;
 }

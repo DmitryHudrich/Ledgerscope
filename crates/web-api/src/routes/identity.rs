@@ -2,7 +2,7 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
 };
 
 use application::registry::{FieldPatch, NewField};
@@ -13,8 +13,9 @@ use crate::{
     dto::{
         account::parse_id,
         registry::{
-            ClaimPage, ClaimResponse, ClaimsQuery, CreateFieldRequest, DecideClaimRequest,
-            FieldResponse, PageQuery, SubmitClaimRequest, UpdateFieldRequest,
+            AdoptUnknownRequest, AdoptedResponse, ClaimPage, ClaimResponse, ClaimsQuery,
+            CreateFieldRequest, DecideClaimRequest, FieldResponse, PageQuery, RetiredResponse,
+            SubmitClaimRequest, UnknownFieldResponse, UpdateFieldRequest,
         },
     },
     routes::{ApiError, ErrorResponse},
@@ -28,6 +29,9 @@ pub fn router() -> Router<AppState> {
             "/identity/fields/{field_id}",
             patch(update_field).delete(retire_field),
         )
+        .route("/identity/unknown-fields", get(unknown_fields))
+        .route("/identity/unknown-fields/{key}", delete(retire_unknown))
+        .route("/identity/unknown-fields/{key}/adopt", post(adopt_unknown))
         .route("/identity/claims", get(claims).post(submit_claim))
         .route("/identity/claims/{claim_id}/accept", post(accept_claim))
         .route("/identity/claims/{claim_id}/reject", post(reject_claim))
@@ -49,6 +53,74 @@ pub(crate) async fn fields(
         .fields(&current.actor)
         .await?;
     Ok(Json(fields.iter().map(FieldResponse::from).collect()))
+}
+
+#[utoipa::path(
+    get,
+    path = "/identity/unknown-fields",
+    tag = "identity",
+    responses((status = OK, description = "Fact keys that have live facts but no live field: sent by api clients before the field existed, or left behind by a retired field. Grouped by key and scope; sample values are hidden where you only read", body = Vec<UnknownFieldResponse>)),
+)]
+pub(crate) async fn unknown_fields(
+    State(state): State<AppState>,
+    current: CurrentUser,
+) -> Result<Json<Vec<UnknownFieldResponse>>, ApiError> {
+    let found = accounts(&state)?
+        .registry
+        .identity
+        .unknown_fields(&current.actor)
+        .await?;
+    Ok(Json(found.iter().map(UnknownFieldResponse::from).collect()))
+}
+
+#[utoipa::path(
+    post,
+    path = "/identity/unknown-fields/{key}/adopt",
+    tag = "identity",
+    params(("key" = String, Path, description = "The unknown fact key")),
+    request_body = AdoptUnknownRequest,
+    responses(
+        (status = OK, description = "Facts with that key now belong to the field; values the field rejects and scopes you cannot write stay unknown", body = AdoptedResponse),
+        (status = BAD_REQUEST, description = "The field has another key", body = ErrorResponse),
+        (status = NOT_FOUND, description = "No such live field", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn adopt_unknown(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(key): Path<String>,
+    Json(request): Json<AdoptUnknownRequest>,
+) -> Result<Json<AdoptedResponse>, ApiError> {
+    let field: FieldId = parse_id(&request.field_id, "field")?;
+    let adopted = accounts(&state)?
+        .registry
+        .identity
+        .adopt_unknown(&current.actor, &key, field)
+        .await?;
+    Ok(Json(AdoptedResponse {
+        adopted: adopted.adopted,
+        left: adopted.left,
+    }))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/identity/unknown-fields/{key}",
+    tag = "identity",
+    params(("key" = String, Path, description = "The unknown fact key")),
+    responses((status = OK, description = "Live facts with that key in scopes you write are retired, they stay in storage", body = RetiredResponse)),
+)]
+pub(crate) async fn retire_unknown(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(key): Path<String>,
+) -> Result<Json<RetiredResponse>, ApiError> {
+    let retired = accounts(&state)?
+        .registry
+        .identity
+        .retire_unknown(&current.actor, &key)
+        .await?;
+    Ok(Json(RetiredResponse { retired }))
 }
 
 #[utoipa::path(

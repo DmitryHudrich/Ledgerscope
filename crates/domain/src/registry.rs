@@ -3,7 +3,7 @@ pub mod ids;
 pub mod kinds;
 pub mod values;
 
-pub use access::{Scope, entity_risk, registry_access};
+pub use access::{Scope, ScopeRights, entity_risk, registry_access};
 pub use ids::{
     ApiKeyId, AttributionId, CategoryId, ClaimId, ClusterId, DismissalId, EntityId, FactId,
     FieldId, MemberId, OperationId, RelationId,

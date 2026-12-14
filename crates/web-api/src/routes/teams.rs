@@ -10,8 +10,8 @@ use domain::account::{TeamId, UserId};
 use crate::{
     auth::{CurrentUser, accounts},
     dto::account::{
-        AddMemberRequest, MemberResponse, RoleRequest, TeamDetailResponse, TeamRequest,
-        TeamResponse, parse_id,
+        AddMemberRequest, MemberResponse, RoleRequest, SharedTeamResponse, TeamDetailResponse,
+        TeamRequest, TeamResponse, parse_id, shared_response,
     },
     routes::{ApiError, ErrorResponse},
     state::AppState,
@@ -20,6 +20,7 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/teams", get(teams).post(create_team))
+        .route("/teams/directory", get(directory))
         .route(
             "/teams/{team_id}",
             get(team).patch(rename_team).delete(delete_team),
@@ -46,6 +47,23 @@ pub(crate) async fn teams(
 ) -> Result<Json<Vec<TeamResponse>>, ApiError> {
     let teams = accounts(&state)?.teams.list(&current.user).await?;
     Ok(Json(teams.iter().map(TeamResponse::from).collect()))
+}
+
+#[utoipa::path(
+    get,
+    path = "/teams/directory",
+    tag = "teams",
+    responses(
+        (status = OK, description = "Every team on the server, to share entities and labels with", body = Vec<SharedTeamResponse>),
+        (status = UNAUTHORIZED, description = "Not signed in", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn directory(
+    State(state): State<AppState>,
+    _current: CurrentUser,
+) -> Result<Json<Vec<SharedTeamResponse>>, ApiError> {
+    let teams = accounts(&state)?.registry.gate.directory().await?;
+    Ok(Json(shared_response(&teams)))
 }
 
 #[utoipa::path(

@@ -3,7 +3,7 @@ use std::{collections::HashSet, sync::Arc};
 use time::OffsetDateTime;
 
 use domain::{
-    account::LabelAccess,
+    account::{LabelAccess, TeamId},
     registry::{
         Alias, Description, EntityId, EntityKind, EntityName, FieldKind, Risk, normalize_fact,
     },
@@ -36,6 +36,7 @@ pub struct NewEntity {
     pub website: Option<String>,
     pub description: String,
     pub risk_override: Option<Risk>,
+    pub share_with: Vec<TeamId>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -49,6 +50,7 @@ pub struct EntityPatch {
     pub website: Option<Option<String>>,
     pub description: Option<String>,
     pub risk_override: Option<Option<Risk>>,
+    pub share_with: Option<Vec<TeamId>>,
 }
 
 pub struct EntityService {
@@ -103,7 +105,10 @@ impl EntityService {
             .map(|fact| redact(&viewer, fact))
             .collect();
         let relations = self.identity.relations(id, &visible).await?;
-        let access = viewer.access(entity.scope).unwrap_or(LabelAccess::Read);
+        let shared: Vec<TeamId> = entity.shared_with.iter().map(|team| team.id).collect();
+        let access = viewer
+            .access_shared(entity.scope, &shared)
+            .unwrap_or(LabelAccess::Read);
         Ok(EntityDetail {
             entity,
             children,
@@ -145,8 +150,7 @@ impl EntityService {
     }
 
     pub async fn create(&self, actor: &Actor, new: NewEntity) -> Result<Entity, AccountError> {
-        let viewer = self.gate.viewer(actor).await?;
-        let scope = viewer.scope(&new.scope)?;
+        let (viewer, scope) = self.gate.scoped(actor, &new.scope).await?;
         viewer.writable(scope)?;
 
         let parent = match new.parent {
@@ -163,9 +167,11 @@ impl EntityService {
         };
 
         let now = OffsetDateTime::now_utc();
+        let shared_with = self.gate.shares(scope, &new.share_with).await?;
         let entity = Entity {
             id: EntityId::new(),
             scope,
+            shared_with,
             kind: new.kind,
             name: EntityName::parse(&new.name)?.into_inner(),
             aliases: aliases(new.aliases)?,
@@ -191,7 +197,8 @@ impl EntityService {
     ) -> Result<Entity, AccountError> {
         let viewer = self.gate.viewer(actor).await?;
         let mut entity = self.visible(&viewer, id).await?;
-        viewer.writable(entity.scope)?;
+        let shared: Vec<TeamId> = entity.shared_with.iter().map(|team| team.id).collect();
+        viewer.writable_shared(entity.scope, &shared)?;
 
         if let Some(kind) = patch.kind {
             entity.kind = kind;
@@ -235,6 +242,9 @@ impl EntityService {
         }
         if let Some(risk) = patch.risk_override {
             entity.risk_override = risk;
+        }
+        if let Some(teams) = patch.share_with {
+            entity.shared_with = self.gate.shares(entity.scope, &teams).await?;
         }
         entity.updated_at = OffsetDateTime::now_utc();
         self.entities.update_entity(&entity).await?;

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
-import { canEditTeam, labelApi, ownerName, type Me, type UserLabel } from '../../api/account';
+import { labelApi, labelOwnerName, type Me, type UserLabel } from '../../api/account';
+import { scopeRequest } from '../../api/registry';
+import { ScopePicker, ShareTeams } from '../registry/common';
 import { errorText } from '../Modal';
 import { Button, Input, PanelSection, PanelTitle, cx, focusRing } from '../ui';
 
@@ -18,6 +20,7 @@ export function NodeLabels({ me, chainId, address, readOnly, onSignIn, onChanged
   const [value, setValue] = useState('');
   const [note, setNote] = useState('');
   const [owner, setOwner] = useState('user');
+  const [shared, setShared] = useState<string[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -66,13 +69,11 @@ export function NodeLabels({ me, chainId, address, readOnly, onSignIn, onChanged
     );
   }
 
-  const teams = me.teams.filter((team) => canEditTeam(team.role));
-
   const add = (event: FormEvent) => {
     event.preventDefault();
     if (chainId === null) return;
     void attempt(async () => {
-      await labelApi.create(chainId, address, value, note, owner === 'user' ? { kind: 'user' } : { kind: 'team', team_id: owner });
+      await labelApi.create(chainId, address, value, note, scopeRequest(owner), shared);
       setValue('');
       setNote('');
     });
@@ -80,7 +81,7 @@ export function NodeLabels({ me, chainId, address, readOnly, onSignIn, onChanged
 
   return (
     <PanelSection>
-      <PanelTitle>Your labels</PanelTitle>
+      <PanelTitle>Labels</PanelTitle>
       <div className="grid gap-1.5">
         {labels.map((label) => (
           <div key={label.id} className="group grid gap-0.5 rounded-ui-sm border border-hairline px-2 py-1.5">
@@ -101,7 +102,7 @@ export function NodeLabels({ me, chainId, address, readOnly, onSignIn, onChanged
             ) : (
               <div className="flex items-center gap-2">
                 <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{label.value}</span>
-                <span className="text-[10px] uppercase tracking-[0.06em] text-text-muted">{ownerName(label.owner)}</span>
+                <span className="text-[10px] uppercase tracking-[0.06em] text-text-muted">{labelOwnerName(label)}</span>
                 {label.writable && (
                   <span className="flex gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
                     <Button variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => { setEditing(label.id); setEditValue(label.value); }}>Edit</Button>
@@ -121,17 +122,8 @@ export function NodeLabels({ me, chainId, address, readOnly, onSignIn, onChanged
           {value.trim() && (
             <>
               <Input className="h-8 text-xs" placeholder="Note, optional" maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} />
-              {teams.length > 0 && (
-                <select
-                  className={cx('h-8 cursor-pointer rounded-ui-sm border border-hairline bg-plane px-2 text-xs hover:border-hairline-strong', focusRing)}
-                  value={owner}
-                  aria-label="Who sees this label"
-                  onChange={(event) => setOwner(event.target.value)}
-                >
-                  <option value="user">Only me</option>
-                  {teams.map((team) => <option key={team.id} value={team.id}>Team · {team.name}</option>)}
-                </select>
-              )}
+              <ScopePicker me={me} value={owner} onChange={setOwner} label="Who sees this label" />
+              <ShareTeams scope={owner} value={shared} onChange={setShared} />
             </>
           )}
         </form>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { CopyAddress } from '../CopyAddress';
 
 import type { ChainInfo } from '../../api/types';
-import { labelApi, ownerName, type UserLabel } from '../../api/account';
+import { labelApi, labelOwnerName, type UserLabel } from '../../api/account';
 import { displayAddress } from '../../lib/chain';
 import { formatRelative, shortAddress } from '../../lib/format';
 import { FormError, Modal, errorText } from '../Modal';
@@ -135,7 +135,7 @@ export function LabelsDialog({ chains, chainId, onFocusAddress, onChanged, onClo
                     {label.note && <div className="text-[11px] text-text-secondary">{label.note}</div>}
                   </div>
                   <div className="grid justify-items-end text-[11px] text-text-muted">
-                    <span>{ownerName(label.owner)}</span>
+                    <span>{labelOwnerName(label)}</span>
                     <span>{chainName(label.chain_id)} · {formatRelative(Date.parse(label.updated_at) / 1000)}</span>
                   </div>
                   {label.writable && (

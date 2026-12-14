@@ -12,6 +12,9 @@ import {
   humanize,
   registryApi,
   scopeRequest,
+  ROLES,
+  type AddressBatch,
+  type AddressRole,
   type Attribution,
   type Category,
   type Entity,
@@ -35,13 +38,15 @@ import {
   EntityPicker,
   ProvenanceFields,
   RiskBadge,
+  BasisFactsPicker,
   ScopePicker,
+  ShareTeams,
+  SharedTags,
   ScopeTag,
   Select,
   scopeValue,
   percent,
   useDebounced,
-  writableScopes,
 } from './common';
 
 export interface CanvasBridge {
@@ -55,6 +60,7 @@ export interface CanvasBridge {
 interface Props {
   me: Me;
   chains: ChainInfo[];
+  defaultChain: number | null;
   initialEntity: string | null;
   onFocusAddress: (chainId: number, address: string) => void;
   canvas?: CanvasBridge;
@@ -62,7 +68,7 @@ interface Props {
 
 type View = { kind: 'list' } | { kind: 'entity'; id: string } | { kind: 'new'; name: string };
 
-export function EntityRegistryPanel({ me, chains, initialEntity, onFocusAddress, canvas }: Props) {
+export function EntityRegistryPanel({ me, chains, defaultChain, initialEntity, onFocusAddress, canvas }: Props) {
   const [view, setView] = useState<View>(initialEntity ? { kind: 'entity', id: initialEntity } : { kind: 'list' });
   const [trail, setTrail] = useState<View[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -95,6 +101,8 @@ export function EntityRegistryPanel({ me, chains, initialEntity, onFocusAddress,
       {view.kind === 'new' && (
         <EntityForm
           me={me}
+          chains={chains}
+          defaultChain={defaultChain}
           categories={categories}
           initialName={view.name}
           onSaved={(entity) => setView({ kind: 'entity', id: entity.id })}
@@ -107,6 +115,8 @@ export function EntityRegistryPanel({ me, chains, initialEntity, onFocusAddress,
           id={view.id}
           categories={categories}
           fields={fields}
+          chains={chains}
+          defaultChain={defaultChain}
           chainName={chainName}
           onOpen={(id) => go({ kind: 'entity', id })}
           onFocusAddress={onFocusAddress}
@@ -220,11 +230,13 @@ interface Draft {
   website: string;
   description: string;
   risk_override: Risk | '';
+  shared: string[];
 }
 
 function draftOf(entity: Entity | null, name = ''): Draft {
   return {
-    scope: 'user',
+    scope: entity ? scopeValue(entity.scope) : 'user',
+    shared: entity?.shared_with.map((team) => team.id) ?? [],
     kind: entity?.kind ?? 'organization',
     name: entity?.name ?? name,
     aliases: entity?.aliases.join(', ') ?? '',
@@ -237,8 +249,134 @@ function draftOf(entity: Entity | null, name = ''): Draft {
   };
 }
 
-function EntityForm({ me, categories, entity, initialName, onSaved, onCancel }: {
+export interface AddressDraft {
+  chain: string;
+  text: string;
+  role: AddressRole;
+}
+
+export function startChain(chains: ChainInfo[], preferred: number | null): string {
+  const chosen = chains.find((chain) => chain.chain_id === preferred) ?? chains[0];
+  return String(chosen?.chain_id ?? preferred ?? 1);
+}
+
+export function parseAddressList(text: string): string[] {
+  return [...new Set(text.split(/[\s,;]+/).map((item) => item.trim()).filter(Boolean))];
+}
+
+export function batchSummary(batch: AddressBatch): string | null {
+  const parts = [
+    batch.attributed.length > 0 ? `${batch.attributed.length} added` : null,
+    batch.already.length > 0 ? `${batch.already.length} already there` : null,
+    batch.failed.length > 0 ? `${batch.failed.length} failed` : null,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+export function AddressListInput({ chains, value, onChange, id }: {
+  chains: ChainInfo[];
+  value: AddressDraft;
+  onChange: (value: AddressDraft) => void;
+  id?: string;
+}) {
+  const count = parseAddressList(value.text).length;
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+      <textarea
+        id={id}
+        className={cx('min-h-16 rounded-ui-sm border border-hairline bg-plane px-2.5 py-1.5 font-mono-ui text-[11px] hover:border-hairline-strong focus:border-accent focus:outline-none', focusRing)}
+        placeholder="One address per line, or separated by commas"
+        value={value.text}
+        onChange={(event) => onChange({ ...value, text: event.target.value })}
+      />
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Select className="h-7 text-xs" aria-label="Chain" value={value.chain} onChange={(event) => onChange({ ...value, chain: event.target.value })}>
+          {chains.map((chain) => <option key={chain.chain_id} value={String(chain.chain_id)}>{chain.name}</option>)}
+        </Select>
+        <Select className="h-7 text-xs" aria-label="Role" value={value.role} onChange={(event) => onChange({ ...value, role: event.target.value as AddressRole })}>
+          {ROLES.map((role) => <option key={role} value={role}>{role === 'unknown' ? 'Any role' : humanize(role)}</option>)}
+        </Select>
+        {count > 0 && <span className="text-[11px] text-text-muted tabular-nums">{count} address{count === 1 ? '' : 'es'}</span>}
+      </div>
+    </div>
+  );
+}
+
+export function addressRequests(draft: AddressDraft) {
+  return parseAddressList(draft.text).map((address) => ({
+    chain: Number(draft.chain),
+    address,
+    role: draft.role,
+  }));
+}
+
+function BatchFailures({ batch }: { batch: AddressBatch | null }) {
+  if (!batch) return null;
+  const summary = batchSummary(batch);
+  return (
+    <div className="grid gap-0.5 text-[11px]">
+      {summary && <span className="text-text-secondary">{summary}</span>}
+      {batch.failed.map((item) => (
+        <span key={`${item.chain_id}:${item.address}`} className="text-critical [overflow-wrap:anywhere]">
+          {shortAddress(item.address, 8, 6)}: {item.error}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function AddAddresses({ chains, defaultChain, entityId, onChanged }: {
+  chains: ChainInfo[];
+  defaultChain: number | null;
+  entityId: string;
+  onChanged: () => void;
+}) {
+  const [draft, setDraft] = useState<AddressDraft>(() => ({ chain: startChain(chains, defaultChain), text: '', role: 'unknown' }));
+  const [provenance, setProvenance] = useState<ProvenanceRequest>({ method: 'manual', confidence: 1, evidence: '' });
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [batch, setBatch] = useState<AddressBatch | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!open) {
+    return (
+      <Button variant="ghost" className="h-7 justify-self-start px-2 text-xs" onClick={() => setOpen(true)}>Add addresses</Button>
+    );
+  }
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await registryApi.addEntityAddresses(entityId, { addresses: addressRequests(draft), provenance });
+      setBatch(result);
+      if (result.failed.length === 0) setDraft((current) => ({ ...current, text: '' }));
+      onChanged();
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 rounded-ui-sm border border-hairline p-2">
+      <AddressListInput chains={chains} value={draft} onChange={setDraft} />
+      <ProvenanceFields value={provenance} onChange={setProvenance} />
+      <div className="flex gap-1.5">
+        <Button variant="primary" className="h-7 text-xs" disabled={busy || parseAddressList(draft.text).length === 0} onClick={() => void submit()}>Attribute</Button>
+        <Button variant="ghost" className="h-7 text-xs" onClick={() => { setOpen(false); setBatch(null); }}>Close</Button>
+      </div>
+      <BatchFailures batch={batch} />
+      <FormError message={error} />
+    </div>
+  );
+}
+
+function EntityForm({ me, chains, defaultChain, categories, entity, initialName, onSaved, onCancel }: {
   me: Me;
+  chains: ChainInfo[];
+  defaultChain: number | null;
   categories: Category[];
   entity?: Entity;
   initialName?: string;
@@ -246,6 +384,9 @@ function EntityForm({ me, categories, entity, initialName, onSaved, onCancel }: 
   onCancel?: () => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(entity ?? null, initialName));
+  const [addresses, setAddresses] = useState<AddressDraft>(() => ({ chain: startChain(chains, defaultChain), text: '', role: 'unknown' }));
+  const [batch, setBatch] = useState<AddressBatch | null>(null);
+  const [created, setCreated] = useState<Entity | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const flat = useMemo(() => flattenCategories(categories), [categories]);
@@ -265,11 +406,28 @@ function EntityForm({ me, categories, entity, initialName, onSaved, onCancel }: 
       website: draft.website.trim() || null,
       description: draft.description,
       risk_override: draft.risk_override || null,
+      share_with: draft.shared,
     };
     try {
-      onSaved(entity
-        ? await registryApi.updateEntity(entity.id, body)
-        : await registryApi.createEntity({ ...body, scope: scopeRequest(draft.scope), kind: draft.kind, name: draft.name }));
+      if (entity) {
+        onSaved(await registryApi.updateEntity(entity.id, body));
+        return;
+      }
+      const created = await registryApi.createEntity({
+        ...body,
+        scope: scopeRequest(draft.scope),
+        kind: draft.kind,
+        name: draft.name,
+        addresses: addressRequests(addresses),
+        provenance: { method: 'manual', confidence: 1, evidence: '' },
+      });
+      if (created.addresses.failed.length > 0) {
+        setBatch(created.addresses);
+        setCreated(created);
+        setError('The entity is created, but some addresses were not added. Open it to retry them.');
+        return;
+      }
+      onSaved(created);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -295,10 +453,17 @@ function EntityForm({ me, categories, entity, initialName, onSaved, onCancel }: 
           </Select>
         </FormField>
       </div>
-      {!entity && writableScopes(me).length > 1 && (
+      {!entity && (
         <FormField>
           <FieldLabel>Who sees it</FieldLabel>
           <ScopePicker me={me} value={draft.scope} onChange={(value) => set('scope', value)} />
+        </FormField>
+      )}
+      <ShareTeams scope={draft.scope} value={draft.shared} onChange={(teams) => set('shared', teams)} />
+      {!entity && (
+        <FormField>
+          <FieldLabel htmlFor="entity-addresses">Addresses, optional</FieldLabel>
+          <AddressListInput id="entity-addresses" chains={chains} value={addresses} onChange={setAddresses} />
         </FormField>
       )}
       <FormField>
@@ -363,19 +528,24 @@ function EntityForm({ me, categories, entity, initialName, onSaved, onCancel }: 
         </Select>
       </FormField>
       <FormError message={error} />
+      <BatchFailures batch={batch} />
       <div className="flex gap-2">
-        <Button type="submit" variant="primary" disabled={busy || !draft.name.trim()}>{entity ? 'Save' : 'Create'}</Button>
+        {created
+          ? <Button variant="primary" onClick={() => onSaved(created)}>Open the entity</Button>
+          : <Button type="submit" variant="primary" disabled={busy || !draft.name.trim()}>{entity ? 'Save' : 'Create'}</Button>}
         {onCancel && <Button onClick={onCancel}>Cancel</Button>}
       </div>
     </form>
   );
 }
 
-function EntityCard({ me, id, categories, fields, chainName, onOpen, onFocusAddress, canvas }: {
+function EntityCard({ me, id, categories, fields, chains, defaultChain, chainName, onOpen, onFocusAddress, canvas }: {
   me: Me;
   id: string;
   categories: Category[];
   fields: Field[];
+  chains: ChainInfo[];
+  defaultChain: number | null;
   chainName: (id: number) => string;
   onOpen: (id: string) => void;
   onFocusAddress: (chainId: number, address: string) => void;
@@ -407,6 +577,8 @@ function EntityCard({ me, id, categories, fields, chainName, onOpen, onFocusAddr
     return (
       <EntityForm
         me={me}
+        chains={chains}
+        defaultChain={defaultChain}
         categories={categories}
         entity={entity}
         onSaved={() => { setEditing(false); void reload(); }}
@@ -427,7 +599,7 @@ function EntityCard({ me, id, categories, fields, chainName, onOpen, onFocusAddr
           <dt>Kind</dt>
           <dd>{KIND_TITLE[entity.kind]}</dd>
           <dt>Visible to</dt>
-          <dd><ScopeTag scope={entity.scope} me={me} /></dd>
+          <dd className="flex flex-wrap items-center gap-1.5"><ScopeTag scope={entity.scope} me={me} /><SharedTags teams={entity.shared_with} /></dd>
           {entity.parent && (
             <>
               <dt>Part of</dt>
@@ -487,8 +659,9 @@ function EntityCard({ me, id, categories, fields, chainName, onOpen, onFocusAddr
       <section className="@container grid grid-cols-[minmax(0,1fr)] gap-1">
         <h4 className="m-0 text-[11px] uppercase tracking-[0.07em] text-text-muted">Addresses{attributions.length > 0 && <span className="ml-1.5 tabular-nums">{attributions.length}</span>}</h4>
         {attributions.length === 0 && (
-          <p className="m-0 text-xs text-text-muted">No addresses yet. Attribute one from the graph.</p>
+          <p className="m-0 text-xs text-text-muted">No addresses yet. Add them here or attribute one from the graph.</p>
         )}
+        {detail.access === 'write' && <AddAddresses chains={chains} defaultChain={defaultChain} entityId={entity.id} onChanged={() => void reload()} />}
         <div className="grid grid-cols-1 gap-x-5 @[26rem]:grid-cols-[repeat(auto-fill,minmax(24rem,1fr))]">
           {attributions.filter((item) => item.target.type === 'address').map((item) => (
             <div key={item.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 border-t border-hairline py-0.5 text-xs @[26rem]:grid-cols-[auto_minmax(0,1fr)_auto]">
@@ -637,7 +810,7 @@ function IdentitySection({ me, entity, facts, fields, canvas, onChanged }: {
         .map((row) => (
           <div key={row.key} className="group/row grid grid-cols-1 gap-0 border-t border-hairline pt-0.5 text-xs @[17rem]:grid-cols-[84px_minmax(0,1fr)] @[17rem]:gap-x-2">
             <div className="flex items-start justify-between gap-1">
-              <span className="text-[11px] leading-4 text-text-muted [overflow-wrap:anywhere]">{row.label}{row.field?.sensitive && <span className="ml-1 inline-flex align-middle text-text-muted" title="Private: only people with write access can see these values" aria-label="Private"><IconLock size={9} /></span>}</span>
+              <span className="text-[11px] leading-4 text-text-muted [overflow-wrap:anywhere]">{row.label}{!row.field && <span className="ml-1 text-[10px] text-series-token" title="No live field describes this key. Registry settings → Identity fields lists it under unknown fields.">unknown</span>}{row.field?.sensitive && <span className="ml-1 inline-flex align-middle text-text-muted" title="Private: only people with write access can see these values" aria-label="Private"><IconLock size={9} /></span>}</span>
               {row.field && row.field.multiple && adding !== row.key && (
                 <Button variant="ghost" icon className="size-4 shrink-0 text-[13px] leading-none text-text-muted opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100" aria-label={`Add ${row.label}`} title={`Add another ${row.label}`} onClick={() => setAdding(row.key)}>+</Button>
               )}
@@ -850,6 +1023,7 @@ function RelationsSection({ me, detail, canvas, onOpen, onChanged }: {
   const [error, setError] = useState<string | null>(null);
   const [fromSelection, setFromSelection] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  const [basis, setBasis] = useState<string[]>([]);
   const { entity } = detail;
   const selected = canvas?.selectedEntities ?? [];
   const pairs = useMemo(() => {
@@ -888,9 +1062,10 @@ function RelationsSection({ me, detail, canvas, onOpen, onChanged }: {
     }
     if (!target) return;
     try {
-      await registryApi.addRelation(entity.id, { scope: scopeRequest(scope), to_entity_id: target.id, kind, ...provenance });
+      await registryApi.addRelation(entity.id, { scope: scopeRequest(scope), to_entity_id: target.id, kind, fact_ids: basis, ...provenance });
       setAdding(false);
       setTarget(null);
+      setBasis([]);
       onChanged();
     } catch (cause) {
       setError(errorText(cause));
@@ -925,7 +1100,7 @@ function RelationsSection({ me, detail, canvas, onOpen, onChanged }: {
             <span className="text-[10px] text-text-muted">{KIND_TITLE[other.kind]}</span>
             <span className="flex-1" />
             <span className="text-[10px] text-text-muted" title={relation.provenance.evidence || undefined}>
-              {humanize(relation.provenance.method)} · {percent(relation.provenance.confidence)} · {formatRelative(Date.parse(relation.created_at) / 1000)}
+              {humanize(relation.provenance.method)} · {percent(relation.provenance.confidence)}{relation.fact_ids.length > 0 ? ` · ${relation.fact_ids.length} ${relation.fact_ids.length === 1 ? 'fact' : 'facts'}` : ''} · {formatRelative(Date.parse(relation.created_at) / 1000)}
             </span>
             <ScopeTag scope={relation.scope} me={me} />
             <Button variant="ghost" icon className="size-4 opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label="Edit relation" title="Edit relation" onClick={() => setEditing(relation.id)}>
@@ -978,6 +1153,9 @@ function RelationsSection({ me, detail, canvas, onOpen, onChanged }: {
                 </Button>
               )}
             </div>
+          )}
+          {!fromSelection && target && (
+            <BasisFactsPicker entities={[{ id: entity.id, name: entity.name }, { id: target.id, name: target.name }]} value={basis} onChange={setBasis} />
           )}
           <div className="flex justify-end"><ScopePicker me={me} value={scope} onChange={setScope} /></div>
           <ProvenanceFields value={provenance} onChange={setProvenance} />

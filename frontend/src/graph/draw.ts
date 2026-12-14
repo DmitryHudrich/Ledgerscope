@@ -23,7 +23,8 @@ export interface Scene {
   activeId: string | null;
   selectedId: string | null;
   selectedIds?: Set<string>;
-  selectedLinkId?: string | null;
+  selectedLinkIds?: Set<string> | null;
+  marked?: { nodes: Set<string>; links: Set<string> } | null;
   nodeLabels?: Map<string, string>;
   highlightNodes: Set<string> | null;
   highlightLinks: Set<string> | null;
@@ -77,7 +78,8 @@ export interface SceneGroup {
   links: GraphLink[];
 }
 
-const DIM = 0.86;
+export const DIM = 0.86;
+export const MARK_COLOR = '#3fd17a';
 const MAX_LABELS = 90;
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
@@ -161,11 +163,11 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
   const lit: GraphLink[] = [];
   for (const link of model.links) {
     if (!linkInView(link, view)) continue;
-    if (fade && !fade.links.has(link.id) && link.id !== scene.selectedLinkId) {
+    if (fade && !fade.links.has(link.id) && !scene.selectedLinkIds?.has(link.id) && !highlightLinks?.has(link.id)) {
       fadedLinks.push(link);
       continue;
     }
-    if ((highlightLinks && highlightLinks.has(link.id)) || link.id === scene.selectedLinkId) lit.push(link);
+    if ((highlightLinks && highlightLinks.has(link.id)) || scene.selectedLinkIds?.has(link.id)) lit.push(link);
     else dimmed.push(link);
   }
 
@@ -180,7 +182,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
       continue;
     }
     const pinned = node.id === scene.activeId;
-    if (fade && !fade.nodes.has(node.id) && !pinned) {
+    if (fade && !fade.nodes.has(node.id) && !pinned && !scene.highlightNodes?.has(node.id)) {
       fadedNodes.push(node);
       continue;
     }
@@ -474,11 +476,12 @@ function drawLinks(
   const heads = new Map<string, Path2D>();
 
   for (const link of links) {
-    const color = linkColor(link, palette, lit);
+    const marked = scene.marked?.links.has(link.id) === true;
+    const color = marked ? MARK_COLOR : linkColor(link, palette, lit);
     const tinted = !lit && (link.tone === 'token' || link.tone === 'mixed' || link.tone === 'swap');
-    const strength = link.taint > 0 ? 0.35 + 0.6 * link.taint : lit ? 0.92 : tinted ? 0.52 : 0.62;
+    const strength = marked ? 0.95 : link.taint > 0 ? 0.35 + 0.6 * link.taint : lit ? 0.92 : tinted ? 0.52 : 0.62;
     const style = withAlpha(color, alpha * (lit ? Math.max(strength, 0.92) : strength));
-    const width = Math.round(Math.max(link.width, lit ? 1.6 : 1) * 2) / 2;
+    const width = Math.round(Math.max(link.width, lit || marked ? 1.6 : 1) * 2) / 2;
     const pattern = link.tone === 'call' ? 'dash' : link.tone === 'swap' ? 'dot' : 'solid';
     const key = `${style}|${width}|${pattern}`;
     let batch = strokes.get(key);
@@ -562,7 +565,7 @@ function drawNode(
 ): void {
   if (alpha <= 0.02) return;
   const { palette, transform: t } = scene;
-  const color = nodeColor(node, palette);
+  const color = scene.marked?.nodes.has(node.id) ? MARK_COLOR : nodeColor(node, palette);
   const isActive = node.id === scene.activeId;
   const isSelected = scene.selectedIds?.has(node.id) ?? node.id === scene.selectedId;
   const matched = scene.searchMatches.has(node.id);
@@ -649,13 +652,15 @@ function drawNodes(
   const borders = new Path2D();
   let bordered = false;
   const special: GraphNode[] = [];
+  const mask = alpha < 1 ? new Path2D() : null;
 
   for (const node of nodes) {
+    if (mask) addNodeShape(mask, node);
     if (!plainNode(node, scene)) {
       special.push(node);
       continue;
     }
-    const fill = withAlpha(nodeColor(node, palette), alpha);
+    const fill = withAlpha(scene.marked?.nodes.has(node.id) ? MARK_COLOR : nodeColor(node, palette), alpha);
     let path = fills.get(fill);
     if (!path) {
       path = new Path2D();
@@ -668,6 +673,10 @@ function drawNodes(
     }
   }
 
+  if (mask) {
+    ctx.fillStyle = palette.plane;
+    ctx.fill(mask);
+  }
   for (const [fill, path] of fills) {
     ctx.fillStyle = fill;
     ctx.fill(path);

@@ -16,8 +16,8 @@ use crate::{
     registry::{
         gate::{Gate, Viewer},
         model::{
-            Actor, Attribution, NewAttribution, Operation, ScopeInput, Target, TargetInput,
-            Visibility,
+            Actor, Attribution, NewAttribution, Operation, ProvenanceInput, ScopeInput, Target,
+            TargetInput, Visibility,
         },
         origin::{Origin, check_period},
         ports::{AttributionStore, ClusterStore, EntityStore},
@@ -26,12 +26,34 @@ use crate::{
 };
 
 pub const MAX_LOOKUP: usize = 1_000;
+pub const MAX_BATCH: usize = 1_000;
 pub const REGISTRY_SOURCE: &str = "registry";
 
 #[derive(Clone, Debug)]
 pub struct Created {
     pub attribution: Attribution,
     pub operation: Operation,
+}
+
+#[derive(Clone, Debug)]
+pub struct AddressItem {
+    pub chain_id: u64,
+    pub address: EthAddress,
+    pub role: Option<AddressRole>,
+}
+
+#[derive(Debug)]
+pub enum BatchOutcome {
+    Attributed(Box<Created>),
+    AlreadyThere(AttributionId),
+    Failed(AccountError),
+}
+
+#[derive(Debug)]
+pub struct BatchItem {
+    pub chain_id: u64,
+    pub address: EthAddress,
+    pub outcome: BatchOutcome,
 }
 
 pub struct AttributionService {
@@ -131,9 +153,8 @@ impl AttributionService {
         scope: &ScopeInput,
         new: NewAttribution,
     ) -> Result<Created, AccountError> {
-        let viewer = self.gate.viewer(actor).await?;
+        let (viewer, scope) = self.gate.scoped(actor, scope).await?;
         let visible = viewer.visibility();
-        let scope = viewer.scope(scope)?;
         viewer.writable(scope)?;
         let provenance = origin.provenance(&new.provenance)?;
         check_period(new.valid_from, new.valid_to)?;
@@ -222,6 +243,81 @@ impl AttributionService {
             attribution,
             operation,
         })
+    }
+
+    pub async fn attribute_many(
+        &self,
+        actor: &Actor,
+        scope: &ScopeInput,
+        entity: EntityId,
+        items: Vec<AddressItem>,
+        provenance: &ProvenanceInput,
+    ) -> Result<Vec<BatchItem>, AccountError> {
+        if items.len() > MAX_BATCH {
+            return Err(AccountError::invalid(format!(
+                "at most {MAX_BATCH} addresses at a time"
+            )));
+        }
+        let (viewer, resolved) = self.gate.scoped(actor, scope).await?;
+        viewer.writable(resolved)?;
+        let mut seen = HashSet::new();
+        let items: Vec<AddressItem> = items
+            .into_iter()
+            .filter(|item| seen.insert((item.chain_id, item.address)))
+            .collect();
+        let keys: Vec<(u64, EthAddress)> = items
+            .iter()
+            .map(|item| (item.chain_id, item.address))
+            .collect();
+        let mut held: HashMap<(u64, EthAddress), AttributionId> = HashMap::new();
+        for chunk in keys.chunks(MAX_LOOKUP) {
+            for attribution in self
+                .attributions
+                .attributions_on(&viewer.visibility(), chunk, &[])
+                .await?
+            {
+                if let Target::Address(address) = attribution.target
+                    && attribution.entity == entity
+                    && attribution.scope == resolved
+                {
+                    held.insert((attribution.chain_id, address), attribution.id);
+                }
+            }
+        }
+
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let outcome = match held.get(&(item.chain_id, item.address)) {
+                Some(id) => BatchOutcome::AlreadyThere(*id),
+                None => match self
+                    .create(
+                        actor,
+                        scope,
+                        NewAttribution {
+                            target: TargetInput::Address {
+                                chain_id: item.chain_id,
+                                address: item.address.to_string(),
+                            },
+                            entity_id: entity,
+                            role: item.role,
+                            provenance: provenance.clone(),
+                            valid_from: None,
+                            valid_to: None,
+                        },
+                    )
+                    .await
+                {
+                    Ok(created) => BatchOutcome::Attributed(Box::new(created)),
+                    Err(error) => BatchOutcome::Failed(error),
+                },
+            };
+            out.push(BatchItem {
+                chain_id: item.chain_id,
+                address: item.address,
+                outcome,
+            });
+        }
+        Ok(out)
     }
 
     pub async fn retire(
@@ -328,9 +424,5 @@ impl AttributionService {
 }
 
 pub fn scope_label(scope: Scope) -> &'static str {
-    match scope {
-        Scope::Global => "global",
-        Scope::Owned(domain::account::Owner::User(_)) => "user",
-        Scope::Owned(domain::account::Owner::Team(_)) => "team",
-    }
+    scope.as_str()
 }

@@ -1,5 +1,5 @@
 use crate::{
-    account::{LabelAccess, Owner, TeamRole, UserId, label_access},
+    account::{CanvasAccess, CanvasId, LabelAccess, Owner, TeamRole, UserId, label_access},
     registry::Risk,
 };
 
@@ -7,6 +7,7 @@ use crate::{
 pub enum Scope {
     Global,
     Owned(Owner),
+    Canvas(CanvasId),
 }
 
 impl Scope {
@@ -14,21 +15,43 @@ impl Scope {
         matches!(self, Self::Global)
     }
 
+    pub fn is_canvas(self) -> bool {
+        matches!(self, Self::Canvas(_))
+    }
+
     pub fn can_reference(self, other: Scope) -> bool {
         other == Scope::Global || other == self
     }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Owned(Owner::User(_)) => "user",
+            Self::Owned(Owner::Team(_)) => "team",
+            Self::Canvas(_) => "canvas",
+        }
+    }
 }
 
-pub fn registry_access(
-    viewer: UserId,
-    scope: Scope,
-    team_role: Option<TeamRole>,
-    curator: bool,
-) -> Option<LabelAccess> {
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScopeRights {
+    pub team_role: Option<TeamRole>,
+    pub canvas: Option<CanvasAccess>,
+    pub curator: bool,
+}
+
+pub fn registry_access(viewer: UserId, scope: Scope, rights: ScopeRights) -> Option<LabelAccess> {
     match scope {
-        Scope::Global if curator => Some(LabelAccess::Write),
+        Scope::Global if rights.curator => Some(LabelAccess::Write),
         Scope::Global => Some(LabelAccess::Read),
-        Scope::Owned(owner) => label_access(viewer, owner, team_role),
+        Scope::Owned(owner) => label_access(viewer, owner, rights.team_role),
+        Scope::Canvas(_) => rights.canvas.map(|access| {
+            if access.can_edit() {
+                LabelAccess::Write
+            } else {
+                LabelAccess::Read
+            }
+        }),
     }
 }
 
@@ -41,16 +64,28 @@ mod tests {
     use super::*;
     use crate::account::TeamId;
 
+    fn rights(
+        team_role: Option<TeamRole>,
+        canvas: Option<CanvasAccess>,
+        curator: bool,
+    ) -> ScopeRights {
+        ScopeRights {
+            team_role,
+            canvas,
+            curator,
+        }
+    }
+
     #[test]
     fn the_global_registry_is_read_by_all_and_written_by_curators() {
         let me = UserId::new();
 
         assert_eq!(
-            registry_access(me, Scope::Global, None, false),
+            registry_access(me, Scope::Global, rights(None, None, false)),
             Some(LabelAccess::Read)
         );
         assert_eq!(
-            registry_access(me, Scope::Global, None, true),
+            registry_access(me, Scope::Global, rights(None, None, true)),
             Some(LabelAccess::Write)
         );
     }
@@ -61,14 +96,41 @@ mod tests {
         let team = Scope::Owned(Owner::Team(TeamId::new()));
 
         assert_eq!(
-            registry_access(me, team, Some(TeamRole::Viewer), true),
+            registry_access(me, team, rights(Some(TeamRole::Viewer), None, true)),
             Some(LabelAccess::Read)
         );
         assert_eq!(
-            registry_access(me, team, Some(TeamRole::Editor), false),
+            registry_access(me, team, rights(Some(TeamRole::Editor), None, false)),
             Some(LabelAccess::Write)
         );
-        assert_eq!(registry_access(me, team, None, true), None);
+        assert_eq!(registry_access(me, team, rights(None, None, true)), None);
+    }
+
+    #[test]
+    fn a_canvas_layer_follows_the_canvas_access() {
+        let me = UserId::new();
+        let canvas = Scope::Canvas(CanvasId::new());
+
+        assert_eq!(
+            registry_access(me, canvas, rights(None, Some(CanvasAccess::View), true)),
+            Some(LabelAccess::Read)
+        );
+        assert_eq!(
+            registry_access(me, canvas, rights(None, Some(CanvasAccess::Edit), false)),
+            Some(LabelAccess::Write)
+        );
+        assert_eq!(registry_access(me, canvas, rights(None, None, true)), None);
+    }
+
+    #[test]
+    fn a_canvas_layer_leans_on_the_global_registry_only() {
+        let canvas = Scope::Canvas(CanvasId::new());
+        let mine = Scope::Owned(Owner::User(UserId::new()));
+
+        assert!(canvas.can_reference(Scope::Global));
+        assert!(canvas.can_reference(canvas));
+        assert!(!canvas.can_reference(mine));
+        assert!(!mine.can_reference(canvas));
     }
 
     #[test]

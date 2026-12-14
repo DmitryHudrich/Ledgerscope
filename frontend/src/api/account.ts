@@ -1,4 +1,5 @@
 import { call, failure } from './client';
+import type { ScopeRequest } from './registry';
 
 export type TeamRole = 'owner' | 'admin' | 'editor' | 'viewer';
 export type ShareAccess = 'view' | 'edit';
@@ -104,13 +105,32 @@ export interface PublicLink {
   revoked_at: string | null;
 }
 
+export interface LabelOwner {
+  kind: 'global' | 'user' | 'team' | 'canvas';
+  id: string | null;
+  team_name: string | null;
+}
+
+export interface LabelFailure {
+  address: string;
+  code: string;
+  error: string;
+}
+
+export interface LabelBatch {
+  created: UserLabel[];
+  failed: LabelFailure[];
+}
+
 export interface UserLabel {
   id: string;
   chain_id: number;
   address: string;
   value: string;
   note: string;
-  owner: Owner;
+  owner: LabelOwner;
+  shared_with: SharedTeam[];
+  shared_via: string | null;
   writable: boolean;
   created_by: string;
   created_at: string;
@@ -161,8 +181,14 @@ export const accountApi = {
   changePassword: (current: string, next: string) => post<Me>('/auth/password', { current, next }),
 };
 
+export interface SharedTeam {
+  id: string;
+  name: string;
+}
+
 export const teamApi = {
   list: () => get<Team[]>('/teams'),
+  directory: () => get<SharedTeam[]>('/teams/directory'),
   create: (name: string) => post<Team>('/teams', { name }),
   detail: (id: string) => get<TeamDetail>(`/teams/${id}`),
   rename: (id: string, name: string) => patch<Team>(`/teams/${id}`, { name }),
@@ -205,9 +231,12 @@ export const labelApi = {
     const suffix = params.size > 0 ? `?${params}` : '';
     return get<UserLabel[]>(`/labels${suffix}`);
   },
-  create: (chainId: number, address: string, value: string, note: string, owner: OwnerRequest) =>
-    post<UserLabel>('/labels', { chain_id: chainId, address, value, note, owner }),
-  update: (id: string, value: string, note: string) => patch<UserLabel>(`/labels/${id}`, { value, note }),
+  create: (chainId: number, address: string, value: string, note: string, scope: ScopeRequest, shareWith: string[] = []) =>
+    post<UserLabel>('/labels', { chain_id: chainId, address, value, note, scope, share_with: shareWith }),
+  createMany: (chainId: number, addresses: string[], value: string, note: string, scope: ScopeRequest, shareWith: string[] = []) =>
+    post<LabelBatch>('/labels/batch', { chain_id: chainId, addresses, value, note, scope, share_with: shareWith }),
+  update: (id: string, value: string, note: string, shareWith?: string[]) =>
+    patch<UserLabel>(`/labels/${id}`, shareWith === undefined ? { value, note } : { value, note, share_with: shareWith }),
   delete: (id: string) => remove(`/labels/${id}`),
 };
 
@@ -217,8 +246,14 @@ export const rpcNodeApi = {
   delete: (id: string) => remove(`/rpc-nodes/${id}`),
 };
 
-export function ownerName(owner: Owner): string {
+export function ownerName(owner: Owner | LabelOwner): string {
+  if (owner.kind === 'global') return 'Global';
+  if (owner.kind === 'canvas') return 'This canvas';
   return owner.kind === 'team' ? (owner.team_name ?? 'Team') : 'Personal';
+}
+
+export function labelOwnerName(label: UserLabel): string {
+  return label.shared_via ? `Shared · ${label.shared_via}` : ownerName(label.owner);
 }
 
 export function canManageTeam(role: TeamRole): boolean {
@@ -230,5 +265,5 @@ export function canEditTeam(role: TeamRole): boolean {
 }
 
 export function isUserLabelSource(source: string): boolean {
-  return source === 'you' || source.startsWith('team:');
+  return source === 'you' || source === 'global' || source === 'canvas' || source.startsWith('team:');
 }

@@ -101,8 +101,9 @@ function toneOf(a: LinkTone, b: LinkTone): LinkTone {
   return 'mixed';
 }
 
-export function collapseByEntity(model: GraphModel, owner: Map<string, Owner>): GraphModel {
-  if (owner.size === 0 || model.nodes.length === 0) return model;
+export function collapseByEntity(model: GraphModel, owner: Map<string, Owner>, only = false): GraphModel {
+  if (model.nodes.length === 0) return model;
+  if (owner.size === 0 && !only) return model;
 
   const groups = new Map<string, { owner: Owner; members: GraphNode[] }>();
   for (const node of model.nodes) {
@@ -112,13 +113,13 @@ export function collapseByEntity(model: GraphModel, owner: Map<string, Owner>): 
     if (group) group.members.push(node);
     else groups.set(who.id, { owner: who, members: [node] });
   }
-  if (groups.size === 0) return model;
+  if (groups.size === 0 && !only) return model;
 
   const mapped = new Map<string, GraphNode>();
   const nodes: GraphNode[] = [];
   const supers = new Set<GraphNode>();
   for (const node of model.nodes) {
-    if (owner.has(node.id)) continue;
+    if (owner.has(node.id) || only) continue;
     const copy: GraphNode = {
       ...node,
       inCount: 0,

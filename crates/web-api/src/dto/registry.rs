@@ -12,12 +12,13 @@ use uuid::Uuid;
 
 use adapters::eth::tron;
 use application::registry::{
-    ApiKey, Attribution, Category, CategoryRef, Claim, ClaimPayload, Cluster, Effective, Entity,
-    EntityDetail, EntityRef, Fact, Field, Member, Operation, Page, Paged, Path, Provenance,
-    ProvenanceInput, Relation, Resolved, ScopeInput, Target, scope_label,
+    ApiKey, Attribution, BatchItem, BatchOutcome, Category, CategoryRef, Claim, ClaimPayload,
+    Cluster, Effective, Entity, EntityDetail, EntityRef, Fact, Field, Member, Operation, Page,
+    Paged, Path, Provenance, ProvenanceInput, Relation, Resolved, ScopeInput, Target, UnknownField,
+    scope_label,
 };
 use domain::{
-    account::{LabelAccess, Owner, TeamId},
+    account::{CanvasId, LabelAccess, Owner, TeamId},
     eth::{EthAddress, SourceKind},
     registry::{
         AddressRole, ClaimStatus, EntityKind, FieldKind, Heuristic, KeyScope, Method, Names,
@@ -25,7 +26,11 @@ use domain::{
     },
 };
 
-use crate::{dto::account::parse_id, routes::ApiError, state::AppState};
+use crate::{
+    dto::account::{SharedTeamResponse, parse_id, shared_response},
+    routes::ApiError,
+    state::AppState,
+};
 
 pub fn kind_schema<K: Names>() -> Object {
     ObjectBuilder::new()
@@ -111,6 +116,7 @@ pub enum ScopeDto {
     Global,
     User,
     Team { team_id: String },
+    Canvas { canvas_id: String },
 }
 
 impl ScopeDto {
@@ -120,6 +126,9 @@ impl ScopeDto {
             Self::User => ScopeInput::User,
             Self::Team { team_id } => ScopeInput::Team {
                 team_id: parse_id::<TeamId>(team_id, "team")?,
+            },
+            Self::Canvas { canvas_id } => ScopeInput::Canvas {
+                canvas_id: parse_id::<CanvasId>(canvas_id, "canvas")?,
             },
         })
     }
@@ -138,6 +147,7 @@ impl From<Scope> for ScopeResponse {
             Scope::Global => None,
             Scope::Owned(Owner::User(user)) => Some(user.to_string()),
             Scope::Owned(Owner::Team(team)) => Some(team.to_string()),
+            Scope::Canvas(canvas) => Some(canvas.to_string()),
         };
         Self {
             kind: scope_label(scope),
@@ -391,6 +401,7 @@ impl From<&EntityRef> for EntityRefResponse {
 pub struct EntityResponse {
     id: String,
     scope: ScopeResponse,
+    shared_with: Vec<SharedTeamResponse>,
     #[schema(schema_with = kind_schema::<EntityKind>)]
     kind: EntityKind,
     name: String,
@@ -414,6 +425,7 @@ impl From<&Entity> for EntityResponse {
         Self {
             id: entity.id.to_string(),
             scope: entity.scope.into(),
+            shared_with: shared_response(&entity.shared_with),
             kind: entity.kind,
             name: entity.name.clone(),
             aliases: entity.aliases.clone(),
@@ -489,6 +501,134 @@ pub struct CreateEntityRequest {
     #[serde(default)]
     #[schema(schema_with = kind_schema::<Risk>)]
     pub risk_override: Option<Risk>,
+    #[serde(default)]
+    pub addresses: Vec<EntityAddressRequest>,
+    #[serde(default)]
+    pub provenance: Option<ProvenanceRequest>,
+    #[serde(default)]
+    pub share_with: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct EntityAddressRequest {
+    pub chain: ChainRef,
+    pub address: String,
+    #[serde(default)]
+    #[schema(schema_with = kind_schema::<AddressRole>)]
+    pub role: Option<AddressRole>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct AddEntityAddressesRequest {
+    #[serde(default)]
+    pub scope: Option<ScopeDto>,
+    pub addresses: Vec<EntityAddressRequest>,
+    #[serde(default)]
+    pub provenance: Option<ProvenanceRequest>,
+}
+
+pub fn address_provenance(request: Option<ProvenanceRequest>) -> ProvenanceInput {
+    request.map_or_else(
+        || ProvenanceInput {
+            method: Method::Manual,
+            source_name: None,
+            confidence: 1.0,
+            evidence: String::new(),
+        },
+        ProvenanceInput::from,
+    )
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AddressFailure {
+    pub chain_id: u64,
+    pub address: String,
+    #[schema(example = "conflict")]
+    pub code: &'static str,
+    pub error: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AddressBatchResponse {
+    pub attributed: Vec<AttributionResponse>,
+    pub already: Vec<String>,
+    pub failed: Vec<AddressFailure>,
+}
+
+impl AddressBatchResponse {
+    pub fn new(items: Vec<BatchItem>) -> Self {
+        let mut out = Self {
+            attributed: Vec::new(),
+            already: Vec::new(),
+            failed: Vec::new(),
+        };
+        for item in items {
+            match item.outcome {
+                BatchOutcome::Attributed(created) => {
+                    out.attributed.push((&created.attribution).into());
+                }
+                BatchOutcome::AlreadyThere(id) => out.already.push(id.to_string()),
+                BatchOutcome::Failed(error) => {
+                    let error = ApiError::from(error);
+                    out.failed.push(AddressFailure {
+                        chain_id: item.chain_id,
+                        address: display_address(item.chain_id, &item.address),
+                        code: crate::routes::error_code(error.status()),
+                        error: error.message().to_owned(),
+                    });
+                }
+            }
+        }
+        out
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CreatedEntityResponse {
+    #[serde(flatten)]
+    pub entity: EntityResponse,
+    pub addresses: AddressBatchResponse,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct UnknownFieldResponse {
+    key: String,
+    scope: ScopeResponse,
+    facts: u64,
+    entities: u64,
+    retired_field: bool,
+    samples: Vec<String>,
+    last_seen: String,
+}
+
+impl From<&UnknownField> for UnknownFieldResponse {
+    fn from(unknown: &UnknownField) -> Self {
+        Self {
+            key: unknown.key.clone(),
+            scope: unknown.scope.into(),
+            facts: unknown.facts,
+            entities: unknown.entities,
+            retired_field: unknown.retired_field,
+            samples: unknown.samples.clone(),
+            last_seen: stamp(unknown.last_seen),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct AdoptUnknownRequest {
+    pub field_id: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AdoptedResponse {
+    pub adopted: u64,
+    pub left: u64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RetiredResponse {
+    pub retired: u64,
 }
 
 #[derive(Debug, Default, Deserialize, ToSchema)]
@@ -516,6 +656,8 @@ pub struct UpdateEntityRequest {
     #[serde(default, deserialize_with = "double")]
     #[schema(schema_with = kind_schema::<Risk>)]
     pub risk_override: Option<Option<Risk>>,
+    #[serde(default)]
+    pub share_with: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -989,6 +1131,7 @@ pub struct FactResponse {
     id: String,
     scope: ScopeResponse,
     field: String,
+    known: bool,
     value: Option<String>,
     redacted: bool,
     provenance: ProvenanceResponse,
@@ -1003,6 +1146,7 @@ impl From<&Fact> for FactResponse {
             id: fact.id.to_string(),
             scope: fact.scope.into(),
             field: fact.field_key.clone(),
+            known: fact.known,
             value: fact.value.clone(),
             redacted: fact.value.is_none(),
             provenance: (&fact.provenance).into(),
@@ -1033,6 +1177,7 @@ pub struct RelationResponse {
     #[schema(schema_with = kind_schema::<RelationKind>)]
     kind: RelationKind,
     provenance: ProvenanceResponse,
+    fact_ids: Vec<String>,
     valid_from: Option<String>,
     valid_to: Option<String>,
     created_by: String,
@@ -1048,6 +1193,7 @@ impl From<&Relation> for RelationResponse {
             to: (&relation.to).into(),
             kind: relation.kind,
             provenance: (&relation.provenance).into(),
+            fact_ids: relation.facts.iter().map(ToString::to_string).collect(),
             valid_from: stamp_opt(relation.valid_from),
             valid_to: stamp_opt(relation.valid_to),
             created_by: relation.created_by.to_string(),
@@ -1064,6 +1210,8 @@ pub struct CreateRelationRequest {
     pub kind: RelationKind,
     #[serde(flatten)]
     pub provenance: ProvenanceRequest,
+    #[serde(default)]
+    pub fact_ids: Vec<String>,
     #[serde(default)]
     pub valid_from: Option<String>,
     #[serde(default)]

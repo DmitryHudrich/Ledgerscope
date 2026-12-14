@@ -17,6 +17,7 @@ use application::{
     account::{AccountError, User},
     registry::{Actor, ApiKeyService, Via},
 };
+use domain::account::CanvasId;
 
 use crate::{
     routes::ApiError,
@@ -24,6 +25,7 @@ use crate::{
 };
 
 pub const SESSION_COOKIE: &str = "ledgerscope_session";
+pub const CANVAS_HEADER: &str = "x-canvas-id";
 
 const THROTTLE_WINDOW: Duration = Duration::from_secs(15 * 60);
 const THROTTLE_ATTEMPTS: u32 = 10;
@@ -45,6 +47,25 @@ pub fn api_key(headers: &HeaderMap) -> Option<String> {
     let raw = headers.get(AUTHORIZATION)?.to_str().ok()?;
     let token = raw.strip_prefix("Bearer ")?.trim();
     ApiKeyService::looks_like_key(token).then(|| token.to_owned())
+}
+
+pub fn canvas_context(headers: &HeaderMap) -> Result<Option<CanvasId>, ApiError> {
+    let Some(raw) = headers.get(CANVAS_HEADER) else {
+        return Ok(None);
+    };
+    let raw = raw
+        .to_str()
+        .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "X-Canvas-Id is not text"))?
+        .trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    raw.parse::<CanvasId>().map(Some).map_err(|_| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            format!("X-Canvas-Id {raw} is not a canvas id"),
+        )
+    })
 }
 
 fn reads_only(parts: &Parts) -> bool {
@@ -106,8 +127,9 @@ impl FromRequestParts<AppState> for CurrentUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let accounts = accounts(state)?;
+        let canvas = canvas_context(&parts.headers)?;
         if let Some(token) = api_key(&parts.headers) {
-            let actor = key_actor(accounts, &token).await?;
+            let actor = key_actor(accounts, &token).await?.on_canvas(canvas);
             if !actor.can_write() && !reads_only(parts) {
                 return Err(ApiError::new(
                     StatusCode::FORBIDDEN,
@@ -126,7 +148,7 @@ impl FromRequestParts<AppState> for CurrentUser {
             .await?
             .ok_or(AccountError::Unauthenticated)?;
         Ok(Self {
-            actor: Actor::session(user.clone()),
+            actor: Actor::session(user.clone()).on_canvas(canvas),
             user,
         })
     }
@@ -208,6 +230,22 @@ impl LoginThrottle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_canvas_context_comes_from_its_header() {
+        let mut headers = HeaderMap::new();
+        assert!(matches!(canvas_context(&headers), Ok(None)));
+
+        let id = CanvasId::new();
+        headers.insert(
+            CANVAS_HEADER,
+            HeaderValue::from_str(&id.to_string()).unwrap(),
+        );
+        assert_eq!(canvas_context(&headers).ok().flatten(), Some(id));
+
+        headers.insert(CANVAS_HEADER, HeaderValue::from_static("nope"));
+        assert!(canvas_context(&headers).is_err());
+    }
 
     #[test]
     fn the_session_cookie_is_found_among_others() {

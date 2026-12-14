@@ -1,12 +1,15 @@
 use time::OffsetDateTime;
 
+use crate::registry::SharedTeam;
+
 use domain::{
     account::{
         CanvasAccess, CanvasId, CanvasOpening, CanvasTitle, CanvasVersionId, DisplayName, Email,
-        LabelAccess, LabelId, LabelValue, LinkId, Owner, RpcNodeId, ShareAccess, TeamId, TeamName,
-        TeamRole, UserId, VersionKind,
+        LabelId, LabelValue, LinkId, Owner, RpcNodeId, ShareAccess, TeamId, TeamName, TeamRole,
+        UserId, VersionKind,
     },
     eth::EthAddress,
+    registry::Scope,
 };
 
 #[derive(Clone, Debug)]
@@ -117,9 +120,9 @@ pub struct PublicLink {
 #[derive(Clone, Debug)]
 pub struct UserLabel {
     pub id: LabelId,
-    pub owner: Owner,
+    pub scope: Scope,
     pub team_name: Option<String>,
-    pub team_role: Option<TeamRole>,
+    pub shared_with: Vec<SharedTeam>,
     pub chain_id: u64,
     pub address: EthAddress,
     pub value: LabelValue,
@@ -127,12 +130,6 @@ pub struct UserLabel {
     pub created_by: UserId,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
-}
-
-impl UserLabel {
-    pub fn access(&self, viewer: UserId) -> Option<LabelAccess> {
-        domain::account::label_access(viewer, self.owner, self.team_role)
-    }
 }
 
 #[derive(Clone, Debug)]

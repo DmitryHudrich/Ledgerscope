@@ -235,6 +235,7 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
   const [sort, setSort] = useState<SortKey>(readSort);
   const [active, setActive] = useState<number | null>(null);
   const [visible, setVisible] = useState<Set<string>>(readEcosystems);
+  const [anchor, setAnchor] = useState({ left: 0, top: 0, pad: 4 });
 
   const needle = query.trim().toLowerCase();
   const { placements, ecosystems } = useMemo(() => classify(chains, defaultChain), [chains, defaultChain]);
@@ -262,8 +263,15 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
     const onPointerDown = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
+    const onPointerOver = (event: PointerEvent) => {
+      if ((event.target as Element).closest?.('nav[aria-label="Tools"]')) setOpen(false);
+    };
     document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
+    document.addEventListener('pointerover', onPointerOver);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('pointerover', onPointerOver);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -286,6 +294,13 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
     if (!open) {
       onOpen();
       setQuery('');
+      const element = root.current;
+      if (element) {
+        const header = element.closest('header');
+        const box = element.getBoundingClientRect();
+        const edge = header ? header.getBoundingClientRect().bottom : box.bottom + 4;
+        setAnchor({ left: Math.round(box.left), top: Math.round(box.bottom), pad: Math.max(0, Math.round(edge - box.bottom)) });
+      }
     }
     setOpen(!open);
   };
@@ -342,7 +357,7 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
       <button
         type="button"
         className={cx(
-          'flex h-6 items-center gap-1.5 rounded-ui-sm px-1.5 text-xs font-medium text-text-secondary [transition:background_120ms_ease]',
+          'flex h-6 items-center gap-1.5 whitespace-nowrap rounded-ui-sm border-0 bg-transparent px-1.5 text-xs font-medium text-text-secondary',
           selectable && 'cursor-pointer hover:bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] hover:text-text-primary',
           open && 'bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] text-text-primary',
           focusRing,
@@ -369,8 +384,9 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
       </button>
 
       {open && (
+        <div className="fixed z-50" style={{ left: anchor.left, top: anchor.top, paddingTop: anchor.pad }}>
         <Panel
-          className="absolute left-0 top-[calc(100%+4px)] z-30 flex max-h-[min(480px,calc(100vh-56px))] w-[min(340px,calc(100vw-16px))] flex-col overflow-hidden bg-surface-1 shadow-pop"
+          className="flex max-h-[min(480px,calc(100vh-56px))] w-[min(340px,calc(100vw-16px))] flex-col overflow-hidden rounded-t-none! border-t-0! bg-surface-1! shadow-pop backdrop-blur-none!"
           onKeyDown={onKeyDown}
         >
           <div className="flex flex-col gap-1.5 border-b border-hairline p-2">
@@ -497,6 +513,7 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
             ))}
           </div>
         </Panel>
+        </div>
       )}
     </div>
   );

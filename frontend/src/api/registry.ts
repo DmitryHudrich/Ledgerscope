@@ -1,5 +1,5 @@
-import { call, failure } from './client';
-import type { UserLabel } from './account';
+import { call, canvasContext, failure } from './client';
+import type { SharedTeam, UserLabel } from './account';
 import { registryChanged } from '../lib/registryEvents';
 
 export type Risk = 'none' | 'low' | 'medium' | 'high' | 'severe';
@@ -13,10 +13,16 @@ export type KeyScope = 'read' | 'write';
 export type ClaimStatus = 'pending' | 'accepted' | 'rejected';
 export type AttributionPath = 'direct' | 'cluster' | 'propagation';
 
-export type ScopeRequest = { kind: 'global' } | { kind: 'user' } | { kind: 'team'; team_id: string };
+export type ScopeRequest =
+  | { kind: 'global' }
+  | { kind: 'user' }
+  | { kind: 'team'; team_id: string }
+  | { kind: 'canvas'; canvas_id: string };
+
+export type ScopeKind = 'global' | 'user' | 'team' | 'canvas';
 
 export interface ScopeInfo {
-  kind: 'global' | 'user' | 'team';
+  kind: ScopeKind;
   id: string | null;
 }
 
@@ -58,6 +64,7 @@ export interface Category extends CategoryRef {
 export interface Entity {
   id: string;
   scope: ScopeInfo;
+  shared_with: SharedTeam[];
   kind: EntityKind;
   name: string;
   aliases: string[];
@@ -77,6 +84,7 @@ export interface Fact {
   id: string;
   scope: ScopeInfo;
   field: string;
+  known: boolean;
   value: string | null;
   redacted: boolean;
   provenance: Provenance;
@@ -92,6 +100,7 @@ export interface Relation {
   to: EntityRef;
   kind: RelationKind;
   provenance: Provenance;
+  fact_ids: string[];
   valid_from: string | null;
   valid_to: string | null;
   created_by: string;
@@ -225,9 +234,48 @@ export interface NewEntity {
   website?: string | null;
   description?: string;
   risk_override?: Risk | null;
+  share_with?: string[];
+}
+
+export interface EntityAddress {
+  chain: number | string;
+  address: string;
+  role?: AddressRole;
+}
+
+export interface NewEntityWithAddresses extends NewEntity {
+  addresses?: EntityAddress[];
+  provenance?: ProvenanceRequest;
 }
 
 export type EntityPatch = Partial<Omit<NewEntity, 'scope'>>;
+
+export interface AddressFailure {
+  chain_id: number;
+  address: string;
+  code: string;
+  error: string;
+}
+
+export interface AddressBatch {
+  attributed: Attribution[];
+  already: string[];
+  failed: AddressFailure[];
+}
+
+export interface CreatedEntity extends Entity {
+  addresses: AddressBatch;
+}
+
+export interface UnknownField {
+  key: string;
+  scope: ScopeInfo;
+  facts: number;
+  entities: number;
+  retired_field: boolean;
+  samples: string[];
+  last_seen: string;
+}
 
 export interface NewAttribution extends ProvenanceRequest {
   scope: ScopeRequest;
@@ -377,12 +425,18 @@ export function humanize(value: string): string {
 export function scopeTitle(scope: ScopeInfo, teams: Array<{ id: string; name: string }>): string {
   if (scope.kind === 'global') return 'Global';
   if (scope.kind === 'user') return 'Only me';
+  if (scope.kind === 'canvas') return 'This canvas';
   return `Team · ${teams.find((team) => team.id === scope.id)?.name ?? 'team'}`;
 }
 
 export function scopeRequest(value: string): ScopeRequest {
   if (value === 'global') return { kind: 'global' };
   if (value === 'user') return { kind: 'user' };
+  if (value === 'canvas') {
+    const canvas = canvasContext();
+    if (!canvas) throw new Error('Open a saved canvas to keep things on it.');
+    return { kind: 'canvas', canvas_id: canvas };
+  }
   return { kind: 'team', team_id: value };
 }
 
@@ -427,14 +481,16 @@ export const registryApi = {
   entities: (filter: { search?: string; category?: string; kind?: string; cursor?: string | null; limit?: number }) =>
     get<Page<Entity>>(`/entities${query(filter)}`),
   entity: (id: string) => get<EntityDetail>(`/entities/${id}`),
-  createEntity: (entity: NewEntity) => post<Entity>('/entities', entity),
+  createEntity: (entity: NewEntityWithAddresses) => post<CreatedEntity>('/entities', entity),
+  addEntityAddresses: (id: string, request: { scope?: ScopeRequest; addresses: EntityAddress[]; provenance?: ProvenanceRequest }) =>
+    post<AddressBatch>(`/entities/${id}/addresses`, request),
   updateEntity: (id: string, change: EntityPatch) => patch<Entity>(`/entities/${id}`, change),
   entityAttributions: (id: string, cursor?: string | null) =>
     get<Page<Attribution>>(`/entities/${id}/attributions${query({ cursor })}`),
   addFact: (entityId: string, fact: { scope: ScopeRequest; field: string; value: string; observed_at?: string | null } & ProvenanceRequest) =>
     post<Fact>(`/entities/${entityId}/facts`, fact),
   retireFact: (entityId: string, factId: string) => remove(`/entities/${entityId}/facts/${factId}`),
-  addRelation: (entityId: string, relation: { scope: ScopeRequest; to_entity_id: string; kind: RelationKind } & ProvenanceRequest) =>
+  addRelation: (entityId: string, relation: { scope: ScopeRequest; to_entity_id: string; kind: RelationKind; fact_ids?: string[] } & ProvenanceRequest) =>
     post<Relation>(`/entities/${entityId}/relations`, relation),
   retireRelation: (entityId: string, relationId: string) => remove(`/entities/${entityId}/relations/${relationId}`),
 
@@ -454,6 +510,10 @@ export const registryApi = {
   createField: (field: NewField) => post<Field>('/identity/fields', field),
   updateField: (id: string, change: FieldPatch) => patch<Field>(`/identity/fields/${id}`, change),
   retireField: (id: string) => remove(`/identity/fields/${id}`),
+  unknownFields: () => get<UnknownField[]>('/identity/unknown-fields'),
+  adoptUnknown: (key: string, fieldId: string) =>
+    post<{ adopted: number; left: number }>(`/identity/unknown-fields/${encodeURIComponent(key)}/adopt`, { field_id: fieldId }),
+  retireUnknown: (key: string) => remove<{ retired: number }>(`/identity/unknown-fields/${encodeURIComponent(key)}`),
 
   claims: (status?: ClaimStatus, cursor?: string | null) => get<Page<Claim>>(`/identity/claims${query({ status, cursor })}`),
   acceptClaim: (id: string, note: string) =>

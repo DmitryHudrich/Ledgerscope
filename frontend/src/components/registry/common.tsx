@@ -1,6 +1,8 @@
-import { useEffect, useState, type SelectHTMLAttributes } from 'react';
+import { useEffect, useMemo, useState, type SelectHTMLAttributes } from 'react';
 
-import { canEditTeam, type Me } from '../../api/account';
+import { canEditTeam, teamApi, type Me, type SharedTeam } from '../../api/account';
+import type { CanvasContext } from '../../api/client';
+import { useCanvasContext } from '../../lib/useCanvasContext';
 import {
   KIND_TITLE,
   METHODS,
@@ -45,15 +47,33 @@ export function ScopeTag({ scope, me }: { scope: ScopeInfo; me: Me }) {
     ? 'Global'
     : scope.kind === 'user'
       ? 'Only me'
-      : me.teams.find((team) => team.id === scope.id)?.name ?? 'Team';
+      : scope.kind === 'canvas'
+        ? 'This canvas'
+        : me.teams.find((team) => team.id === scope.id)?.name ?? 'Team';
   return <span className="text-[10px] uppercase tracking-[0.06em] text-text-muted">{text}</span>;
 }
 
-export function writableScopes(me: Me): Array<{ value: string; title: string }> {
+export interface ScopeOption {
+  value: string;
+  title: string;
+  disabled?: string;
+}
+
+export function writableScopes(me: Me, canvas: CanvasContext | null = null): ScopeOption[] {
+  return scopeOptions(me, canvas).filter((option) => !option.disabled);
+}
+
+export function scopeOptions(me: Me, canvas: CanvasContext | null = null): ScopeOption[] {
+  const teams = me.teams.filter((team) => canEditTeam(team.role));
   return [
+    canvas
+      ? { value: 'canvas', title: 'This canvas only', disabled: canvas.writable ? undefined : 'you only view this canvas' }
+      : { value: 'canvas', title: 'This canvas only', disabled: 'save the canvas first' },
     { value: 'user', title: 'Only me' },
-    ...me.teams.filter((team) => canEditTeam(team.role)).map((team) => ({ value: team.id, title: `Team · ${team.name}` })),
-    ...(me.registry_curator ? [{ value: 'global', title: 'Global registry' }] : []),
+    ...(teams.length > 0
+      ? teams.map((team) => ({ value: team.id, title: `Team · ${team.name}` }))
+      : [{ value: 'team', title: 'Team', disabled: me.teams.length > 0 ? 'you only view your teams' : 'join or create a team' }]),
+    { value: 'global', title: 'Global · all teams', disabled: me.registry_curator ? undefined : 'registry curators only' },
   ];
 }
 
@@ -61,18 +81,124 @@ export function scopeValue(scope: ScopeInfo): string {
   return scope.kind === 'team' ? (scope.id ?? 'user') : scope.kind;
 }
 
-export function ScopePicker({ me, value, onChange, label = 'Who sees it' }: {
+export function useWritableScopes(me: Me | null): ScopeOption[] {
+  const canvas = useCanvasContext();
+  return useMemo(() => (me ? writableScopes(me, canvas) : []), [me, canvas]);
+}
+
+export function ScopePicker({ me, value, onChange, label = 'Who sees it', noCanvas = false }: {
   me: Me;
   value: string;
   onChange: (value: string) => void;
   label?: string;
+  noCanvas?: boolean;
 }) {
-  const scopes = writableScopes(me);
-  if (scopes.length < 2) return null;
+  const canvas = useCanvasContext();
+  const options = useMemo(
+    () => scopeOptions(me, canvas).filter((option) => !noCanvas || option.value !== 'canvas'),
+    [me, canvas, noCanvas],
+  );
+  useEffect(() => {
+    if (!options.some((option) => option.value === value && !option.disabled)) onChange('user');
+  }, [options, value, onChange]);
   return (
     <Select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>
-      {scopes.map((scope) => <option key={scope.value} value={scope.value}>{scope.title}</option>)}
+      {options.map((option) => (
+        <option key={option.value} value={option.value} disabled={!!option.disabled}>
+          {option.disabled ? `${option.title} — ${option.disabled}` : option.title}
+        </option>
+      ))}
     </Select>
+  );
+}
+
+let directoryLoad: Promise<SharedTeam[]> | null = null;
+
+export function loadTeamDirectory(fresh = false): Promise<SharedTeam[]> {
+  if (!directoryLoad || fresh) {
+    directoryLoad = teamApi.directory().catch((cause: unknown) => {
+      directoryLoad = null;
+      throw cause;
+    });
+  }
+  return directoryLoad;
+}
+
+export function useTeamDirectory(): { teams: SharedTeam[] | null; error: string | null } {
+  const [teams, setTeams] = useState<SharedTeam[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    loadTeamDirectory(true)
+      .then((found) => { if (alive) setTeams(found); })
+      .catch((cause: unknown) => { if (alive) setError(errorText(cause)); });
+    return () => { alive = false; };
+  }, []);
+  return { teams, error };
+}
+
+export function shareable(scope: string): boolean {
+  return scope !== 'canvas' && scope !== 'global';
+}
+
+export function ShareTeams({ scope, value, onChange, label = 'Also visible to teams' }: {
+  scope: string;
+  value: string[];
+  onChange: (teams: string[]) => void;
+  label?: string;
+}) {
+  const { teams, error } = useTeamDirectory();
+  const open = shareable(scope);
+  useEffect(() => {
+    if (!open && value.length > 0) onChange([]);
+  }, [open, value, onChange]);
+  if (!open) return null;
+  const chosen = value.map((id) => teams?.find((team) => team.id === id) ?? { id, name: 'Team' });
+  const rest = (teams ?? []).filter((team) => team.id !== scope && !value.includes(team.id));
+  return (
+    <div className="grid gap-1">
+      <span className="text-[11px] text-text-secondary">{label}</span>
+      <div className="flex flex-wrap items-center gap-1">
+        {chosen.map((team) => (
+          <span key={team.id} className="inline-flex items-center gap-1 rounded-full border border-hairline px-2 py-px text-[11px]">
+            {team.name}
+            <button
+              type="button"
+              className={cx('cursor-pointer text-text-muted hover:text-critical', focusRing)}
+              aria-label={`Stop sharing with ${team.name}`}
+              onClick={() => onChange(value.filter((id) => id !== team.id))}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        {teams === null && !error && <span className="text-[11px] text-text-muted">Loading teams…</span>}
+        {error && <span className="text-[11px] text-critical">{error}</span>}
+        {teams !== null && rest.length > 0 && (
+          <Select
+            className="h-7 text-xs"
+            aria-label="Share with a team"
+            value=""
+            onChange={(event) => { if (event.target.value) onChange([...value, event.target.value]); }}
+          >
+            <option value="">{chosen.length > 0 ? 'Add a team…' : 'Share with a team…'}</option>
+            {rest.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+          </Select>
+        )}
+        {teams !== null && rest.length === 0 && chosen.length === 0 && (
+          <span className="text-[11px] text-text-muted">No other teams on the server yet</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function SharedTags({ teams }: { teams: SharedTeam[] }) {
+  if (teams.length === 0) return null;
+  return (
+    <span className="text-[11px] text-text-muted" title={teams.map((team) => team.name).join(', ')}>
+      Shared with {teams.length === 1 ? teams[0].name : `${teams.length} teams`}
+    </span>
   );
 }
 
@@ -184,4 +310,93 @@ export function EntityPicker({ placeholder = 'Find an entity', exclude, onPick, 
 
 export function percent(value: number): string {
   return `${Math.round(value * 100)}%`;
+}
+
+export interface BasisFact {
+  id: string;
+  entityId: string;
+  entityName: string;
+  field: string;
+  label: string;
+  value: string;
+  matches: boolean;
+}
+
+export function useBasisFacts(entities: Array<{ id: string; name: string }>): { facts: BasisFact[]; loading: boolean } {
+  const key = entities.map((entity) => entity.id).join('|');
+  const [state, setState] = useState<{ key: string; facts: BasisFact[] }>({ key: '', facts: [] });
+  useEffect(() => {
+    let alive = true;
+    const list = key ? key.split('|') : [];
+    const names = new Map(entities.map((entity) => [entity.id, entity.name] as const));
+    Promise.all([
+      registryApi.fields().catch(() => []),
+      ...list.map((id) => registryApi.entity(id).then((detail) => detail.facts.map((fact) => ({ fact, id })), () => [])),
+    ]).then(([fields, ...groups]) => {
+      if (!alive) return;
+      const labels = new Map((fields as Array<{ key: string; label: string }>).map((field) => [field.key, field.label] as const));
+      const flat = (groups as Array<Array<{ fact: { id: string; field: string; value: string | null; redacted: boolean }; id: string }>>).flat();
+      const owners = new Map<string, Set<string>>();
+      for (const { fact, id } of flat) {
+        if (fact.value === null) continue;
+        const valueKey = `${fact.field}|${fact.value.trim().toLowerCase()}`;
+        owners.set(valueKey, new Set([...(owners.get(valueKey) ?? []), id]));
+      }
+      setState({
+        key,
+        facts: flat.map(({ fact, id }) => ({
+          id: fact.id,
+          entityId: id,
+          entityName: names.get(id) ?? id,
+          field: fact.field,
+          label: labels.get(fact.field) ?? fact.field,
+          value: fact.redacted || fact.value === null ? 'hidden from you' : fact.value,
+          matches: fact.value !== null && (owners.get(`${fact.field}|${fact.value.trim().toLowerCase()}`)?.size ?? 0) > 1,
+        })),
+      });
+    });
+    return () => { alive = false; };
+  }, [key]);
+  return { facts: state.key === key ? state.facts : [], loading: state.key !== key };
+}
+
+export function BasisFactsPicker({ entities, value, onChange }: {
+  entities: Array<{ id: string; name: string }>;
+  value: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const { facts, loading } = useBasisFacts(entities);
+  const matching = facts.filter((fact) => fact.matches).map((fact) => fact.id);
+  return (
+    <div className="grid gap-1 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-text-secondary">Based on facts</span>
+        {matching.length > 0 && (
+          <button type="button" className={cx('cursor-pointer text-[11px] text-accent hover:underline', focusRing)} onClick={() => onChange([...new Set([...value, ...matching])])}>
+            Pick the {matching.length} matching
+          </button>
+        )}
+      </div>
+      {loading && <span className="text-[11px] text-text-muted">Loading facts…</span>}
+      {!loading && facts.length === 0 && <span className="text-[11px] text-text-muted">These entities have no facts yet. Describe the basis in the evidence field.</span>}
+      {!loading && facts.length > 0 && (
+        <div className="grid max-h-[160px] gap-0.5 overflow-y-auto">
+          {facts.map((fact) => (
+            <label key={fact.id} className="flex cursor-pointer items-center gap-1.5 text-[11px]">
+              <input
+                type="checkbox"
+                className={cx('m-0 size-[13px] accent-accent', focusRing)}
+                checked={value.includes(fact.id)}
+                onChange={(event) => onChange(event.target.checked ? [...value, fact.id] : value.filter((id) => id !== fact.id))}
+              />
+              <span className="text-text-muted">{fact.entityName}</span>
+              <span>{fact.label}:</span>
+              <span className="min-w-0 truncate font-medium">{fact.value}</span>
+              {fact.matches && <span className="rounded-full border border-accent px-1.5 text-[10px] text-accent">same value</span>}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }

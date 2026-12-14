@@ -5,18 +5,22 @@ use axum::{
     routing::{delete, get, post},
 };
 
-use application::registry::{EntityFilter, EntityPatch, NewEntity, NewFact, NewRelation};
+use application::registry::{
+    AddressItem, EntityFilter, EntityPatch, NewEntity, NewFact, NewRelation, ScopeInput,
+};
 use domain::registry::{CategorySlug, EntityId, EntityKind, FactId, RelationId};
 
 use crate::{
     auth::{CurrentUser, accounts},
     dto::{
-        account::parse_id,
+        account::{parse_id, team_ids},
+        parse_address,
         registry::{
-            AttributionPage, ChainQuery, ClusterResponse, CreateEntityRequest, CreateFactRequest,
-            CreateRelationRequest, EntitiesQuery, EntityDetailResponse, EntityPage, EntityResponse,
-            FactResponse, PageQuery, RelationResponse, UpdateEntityRequest, parse_time,
-            resolve_chain,
+            AddEntityAddressesRequest, AddressBatchResponse, AttributionPage, ChainQuery,
+            ClusterResponse, CreateEntityRequest, CreateFactRequest, CreateRelationRequest,
+            CreatedEntityResponse, EntitiesQuery, EntityAddressRequest, EntityDetailResponse,
+            EntityPage, EntityResponse, FactResponse, PageQuery, RelationResponse,
+            UpdateEntityRequest, address_provenance, parse_time, resolve_chain,
         },
     },
     routes::{ApiError, ErrorResponse},
@@ -28,6 +32,7 @@ pub fn router() -> Router<AppState> {
         .route("/entities", get(entities).post(create_entity))
         .route("/entities/{entity_id}", get(entity).patch(update_entity))
         .route("/entities/{entity_id}/clusters", get(entity_clusters))
+        .route("/entities/{entity_id}/addresses", post(add_addresses))
         .route(
             "/entities/{entity_id}/attributions",
             get(entity_attributions),
@@ -43,6 +48,28 @@ pub fn router() -> Router<AppState> {
 
 fn bad(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, message)
+}
+
+fn address_items(
+    state: &AppState,
+    requests: &[EntityAddressRequest],
+) -> Result<Vec<AddressItem>, ApiError> {
+    if requests.len() > application::registry::MAX_BATCH {
+        return Err(bad(format!(
+            "at most {} addresses at a time",
+            application::registry::MAX_BATCH
+        )));
+    }
+    requests
+        .iter()
+        .map(|request| {
+            Ok(AddressItem {
+                chain_id: request.chain.resolve(state)?,
+                address: parse_address(&request.address).map_err(bad)?,
+                role: request.role,
+            })
+        })
+        .collect()
 }
 
 #[utoipa::path(
@@ -98,15 +125,18 @@ pub(crate) async fn entities(
     tag = "entities",
     request_body = CreateEntityRequest,
     responses(
-        (status = CREATED, description = "The new entity", body = EntityResponse),
-        (status = FORBIDDEN, description = "Only curators write the global registry", body = ErrorResponse),
+        (status = CREATED, description = "The new entity, with or without addresses; given addresses are attributed to it in its own scope, each with its own outcome", body = CreatedEntityResponse),
+        (status = BAD_REQUEST, description = "A broken field or address, or more than 1000 addresses", body = ErrorResponse),
+        (status = FORBIDDEN, description = "Only curators write the global registry, only canvas editors write a canvas", body = ErrorResponse),
     ),
 )]
 pub(crate) async fn create_entity(
     State(state): State<AppState>,
     current: CurrentUser,
     Json(request): Json<CreateEntityRequest>,
-) -> Result<(StatusCode, Json<EntityResponse>), ApiError> {
+) -> Result<(StatusCode, Json<CreatedEntityResponse>), ApiError> {
+    let items = address_items(&state, &request.addresses)?;
+    let provenance = address_provenance(request.provenance);
     let new = NewEntity {
         scope: request.scope.input()?,
         kind: request.kind,
@@ -122,13 +152,67 @@ pub(crate) async fn create_entity(
         website: request.website,
         description: request.description,
         risk_override: request.risk_override,
+        share_with: team_ids(&request.share_with)?,
     };
-    let entity = accounts(&state)?
-        .registry
-        .entities
-        .create(&current.actor, new)
+    let registry = &accounts(&state)?.registry;
+    let entity = registry.entities.create(&current.actor, new).await?;
+    let outcome = if items.is_empty() {
+        Vec::new()
+    } else {
+        registry
+            .attributions
+            .attribute_many(
+                &current.actor,
+                &ScopeInput::of(entity.scope),
+                entity.id,
+                items,
+                &provenance,
+            )
+            .await?
+    };
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedEntityResponse {
+            entity: (&entity).into(),
+            addresses: AddressBatchResponse::new(outcome),
+        }),
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/entities/{entity_id}/addresses",
+    tag = "entities",
+    params(("entity_id" = String, Path, description = "Entity id")),
+    request_body = AddEntityAddressesRequest,
+    responses(
+        (status = OK, description = "Addresses attributed to the entity, in the given scope or the entity's own; ones it already holds are reported, not doubled", body = AddressBatchResponse),
+        (status = BAD_REQUEST, description = "A broken address or more than 1000 of them", body = ErrorResponse),
+        (status = NOT_FOUND, description = "No such entity among visible ones", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn add_addresses(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(raw): Path<String>,
+    Json(request): Json<AddEntityAddressesRequest>,
+) -> Result<Json<AddressBatchResponse>, ApiError> {
+    let id: EntityId = parse_id(&raw, "entity")?;
+    let items = address_items(&state, &request.addresses)?;
+    let provenance = address_provenance(request.provenance);
+    let registry = &accounts(&state)?.registry;
+    let scope = match request.scope {
+        Some(scope) => scope.input()?,
+        None => {
+            let detail = registry.entities.get(&current.actor, id).await?;
+            ScopeInput::of(detail.entity.scope)
+        }
+    };
+    let outcome = registry
+        .attributions
+        .attribute_many(&current.actor, &scope, id, items, &provenance)
         .await?;
-    Ok((StatusCode::CREATED, Json((&entity).into())))
+    Ok(Json(AddressBatchResponse::new(outcome)))
 }
 
 #[utoipa::path(
@@ -185,6 +269,7 @@ pub(crate) async fn update_entity(
         website: request.website,
         description: request.description,
         risk_override: request.risk_override,
+        share_with: request.share_with.as_deref().map(team_ids).transpose()?,
     };
     let entity = accounts(&state)?
         .registry
@@ -320,6 +405,11 @@ pub(crate) async fn add_relation(
         to_entity: parse_id(&request.to_entity_id, "entity")?,
         kind: request.kind,
         provenance: request.provenance.into(),
+        facts: request
+            .fact_ids
+            .iter()
+            .map(|raw| parse_id(raw, "fact"))
+            .collect::<Result<_, _>>()?,
         valid_from: parse_time(request.valid_from.as_deref(), "valid_from")?,
         valid_to: parse_time(request.valid_to.as_deref(), "valid_to")?,
     };

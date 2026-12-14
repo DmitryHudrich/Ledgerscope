@@ -116,6 +116,7 @@ impl ApiKeyService {
                 scope: key.scope,
                 source_kind: key.source_kind,
             }),
+            canvas: None,
         }))
     }
 }

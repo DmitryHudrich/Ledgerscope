@@ -3,15 +3,42 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use utoipa::ToSchema;
 
 use application::account::{
-    CanvasShare, CanvasVersion, Member, Membership, Opened, PublicLink, RpcNode, User,
-    VisibleCanvas, VisibleLabel,
+    CanvasShare, CanvasVersion, LabelBatchItem, Member, Membership, Opened, PublicLink, RpcNode,
+    User, VisibleCanvas, VisibleLabel,
 };
-use domain::account::{CanvasOpening, LabelAccess, Owner, ShareAccess, TeamId, TeamRole};
+use application::registry::SharedTeam;
+use domain::{
+    account::{CanvasOpening, LabelAccess, Owner, ShareAccess, TeamId, TeamRole},
+    registry::Scope,
+};
 
-use crate::routes::ApiError;
+use crate::{dto::registry::ScopeDto, routes::ApiError};
 
 fn stamp(at: OffsetDateTime) -> String {
     at.format(&Rfc3339).unwrap_or_default()
+}
+
+pub fn team_ids(raw: &[String]) -> Result<Vec<TeamId>, ApiError> {
+    raw.iter().map(|id| parse_id(id, "team")).collect()
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SharedTeamResponse {
+    pub id: String,
+    pub name: String,
+}
+
+impl From<&SharedTeam> for SharedTeamResponse {
+    fn from(team: &SharedTeam) -> Self {
+        Self {
+            id: team.id.to_string(),
+            name: team.name.clone(),
+        }
+    }
+}
+
+pub fn shared_response(teams: &[SharedTeam]) -> Vec<SharedTeamResponse> {
+    teams.iter().map(SharedTeamResponse::from).collect()
 }
 
 pub fn parse_id<T: std::str::FromStr>(raw: &str, what: &str) -> Result<T, ApiError> {
@@ -454,7 +481,86 @@ pub struct CreateLabelRequest {
     pub value: String,
     #[serde(default)]
     pub note: String,
-    pub owner: OwnerDto,
+    #[serde(alias = "owner")]
+    pub scope: ScopeDto,
+    #[serde(default)]
+    pub share_with: Vec<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct CreateLabelsRequest {
+    pub chain_id: u64,
+    pub addresses: Vec<String>,
+    pub value: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(alias = "owner")]
+    pub scope: ScopeDto,
+    #[serde(default)]
+    pub share_with: Vec<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LabelFailure {
+    pub address: String,
+    #[schema(example = "conflict")]
+    pub code: &'static str,
+    pub error: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LabelBatchResponse {
+    pub created: Vec<UserLabelResponse>,
+    pub failed: Vec<LabelFailure>,
+}
+
+impl LabelBatchResponse {
+    pub fn new(items: Vec<LabelBatchItem>) -> Self {
+        let mut out = Self {
+            created: Vec::new(),
+            failed: Vec::new(),
+        };
+        for item in items {
+            match item.outcome {
+                Ok(label) => out.created.push((&label).into()),
+                Err(error) => {
+                    let error = ApiError::from(error);
+                    out.failed.push(LabelFailure {
+                        address: item.address.to_string(),
+                        code: crate::routes::error_code(error.status()),
+                        error: error.message().to_owned(),
+                    });
+                }
+            }
+        }
+        out
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LabelScopeResponse {
+    #[schema(example = "team")]
+    kind: &'static str,
+    id: Option<String>,
+    team_name: Option<String>,
+}
+
+impl LabelScopeResponse {
+    fn new(scope: Scope, team_name: Option<String>) -> Self {
+        let id = match scope {
+            Scope::Global => None,
+            Scope::Owned(Owner::User(user)) => Some(user.to_string()),
+            Scope::Owned(Owner::Team(team)) => Some(team.to_string()),
+            Scope::Canvas(canvas) => Some(canvas.to_string()),
+        };
+        Self {
+            kind: scope.as_str(),
+            id,
+            team_name: matches!(scope, Scope::Owned(Owner::Team(_)))
+                .then_some(team_name)
+                .flatten(),
+        }
+    }
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -462,6 +568,8 @@ pub struct UpdateLabelRequest {
     pub value: String,
     #[serde(default)]
     pub note: String,
+    #[serde(default)]
+    pub share_with: Option<Vec<String>>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -471,7 +579,9 @@ pub struct UserLabelResponse {
     address: String,
     value: String,
     note: String,
-    owner: OwnerResponse,
+    owner: LabelScopeResponse,
+    shared_with: Vec<SharedTeamResponse>,
+    shared_via: Option<String>,
     writable: bool,
     created_by: String,
     created_at: String,
@@ -487,7 +597,9 @@ impl From<&VisibleLabel> for UserLabelResponse {
             address: label.address.to_string(),
             value: label.value.to_string(),
             note: label.note.clone(),
-            owner: OwnerResponse::new(label.owner, label.team_name.clone()),
+            owner: LabelScopeResponse::new(label.scope, label.team_name.clone()),
+            shared_with: shared_response(&label.shared_with),
+            shared_via: visible.via.clone(),
             writable: visible.access == LabelAccess::Write,
             created_by: label.created_by.to_string(),
             created_at: stamp(label.created_at),

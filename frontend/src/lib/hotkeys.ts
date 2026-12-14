@@ -1,6 +1,6 @@
 export type HotkeyId =
   | 'palette' | 'find' | 'filters-search' | 'help'
-  | 'fit' | 'freeze' | 'zoom-in' | 'zoom-out' | 'labels' | 'flow' | 'unpin' | 'theme' | 'panels-toggle'
+  | 'fit' | 'freeze' | 'zoom-in' | 'zoom-out' | 'labels' | 'flow' | 'unpin' | 'mark-selection' | 'theme' | 'panels-toggle'
   | 'tool-select' | 'tool-text' | 'tool-arrow' | 'tool-rectangle' | 'tool-ellipse' | 'tool-pencil'
   | 'panel-addresses' | 'panel-advanced' | 'panel-timeline' | 'panel-filters' | 'panel-groups' | 'panel-legend'
   | 'panel-stats' | 'panel-tls' | 'panel-focus' | 'panel-draw'
@@ -29,6 +29,7 @@ export const HOTKEYS: Hotkey[] = [
   { id: 'zoom-out', combo: '-', title: 'Zoom out', group: 'View' },
   { id: 'freeze', combo: 'Space', title: 'Freeze or resume layout', group: 'View' },
   { id: 'unpin', combo: 'U', title: 'Unpin dragged nodes', group: 'View' },
+  { id: 'mark-selection', combo: 'Shift+H', title: 'Mark or unmark the selection (manual trace)', group: 'View' },
   { id: 'flow', combo: 'W', title: 'Flow animation', group: 'View' },
   { id: 'labels', combo: 'L', title: 'Cycle label mode', group: 'View' },
 

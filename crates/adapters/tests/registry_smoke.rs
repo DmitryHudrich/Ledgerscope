@@ -63,6 +63,7 @@ impl Harness {
         let tokens = Arc::new(RandomTokens);
         let gate = Arc::new(Gate::new(
             accounts.clone(),
+            accounts.clone(),
             ["alice@example.com".to_owned()],
         ));
         let attributions = Arc::new(AttributionService::new(
@@ -165,6 +166,7 @@ fn entity(scope: ScopeInput, kind: EntityKind, name: &str, categories: &[&str]) 
         website: None,
         description: String::new(),
         risk_override: None,
+        share_with: Vec::new(),
     }
 }
 

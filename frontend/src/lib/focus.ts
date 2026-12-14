@@ -10,8 +10,6 @@ export interface FocusSettings {
   rules: FocusRule[];
   connectedMin: number;
   sharedMin: number;
-  opacity: number;
-  blur: number;
   links: LinkRule;
 }
 
@@ -21,8 +19,6 @@ export const DEFAULT_FOCUS: FocusSettings = {
   rules: ['roots', 'connected'],
   connectedMin: 2,
   sharedMin: 2,
-  opacity: 0.18,
-  blur: 0,
   links: 'both',
 };
 
@@ -128,9 +124,16 @@ export function writeFocus(settings: FocusSettings) {
   }
 }
 
-export function selectionFocus(model: GraphModel, selected: Set<string>): FocusResult | null {
+export function selectionFocus(model: GraphModel, selected: Set<string>, selectedLinks: Set<string> = new Set()): FocusResult | null {
   const bright = new Set<string>();
   for (const id of selected) if (model.byId.has(id)) bright.add(id);
+  const links = bright.size > 0 ? brightLinks(model, bright, 'either') : new Set<string>();
+  for (const link of model.links) {
+    if (!selectedLinks.has(link.id)) continue;
+    links.add(link.id);
+    bright.add(link.source.id);
+    bright.add(link.target.id);
+  }
   if (bright.size === 0) return null;
-  return { nodes: bright, links: brightLinks(model, bright, 'either') };
+  return { nodes: bright, links };
 }

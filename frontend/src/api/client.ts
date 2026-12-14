@@ -31,10 +31,43 @@ export class RpcConfirmationRequired extends Error {
 }
 
 const UNREACHABLE = 'Backend unreachable. Start `cargo run -p ledgerscope-web-api`.';
+export const CANVAS_HEADER = 'x-canvas-id';
+
+export interface CanvasContext {
+  id: string;
+  writable: boolean;
+}
+
+let openCanvas: CanvasContext | null = null;
+const canvasListeners = new Set<(context: CanvasContext | null) => void>();
+
+export function setCanvasContext(id: string | null, writable = true): void {
+  const next = id ? { id, writable } : null;
+  if (openCanvas?.id === next?.id && openCanvas?.writable === next?.writable) return;
+  openCanvas = next;
+  for (const listener of canvasListeners) listener(next);
+}
+
+export function canvasContext(): string | null {
+  return openCanvas?.id ?? null;
+}
+
+export function currentCanvasContext(): CanvasContext | null {
+  return openCanvas;
+}
+
+export function onCanvasContext(listener: (context: CanvasContext | null) => void): () => void {
+  canvasListeners.add(listener);
+  return () => {
+    canvasListeners.delete(listener);
+  };
+}
 
 export async function call(path: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (openCanvas && !headers.has(CANVAS_HEADER)) headers.set(CANVAS_HEADER, openCanvas.id);
   try {
-    return await fetch(`${API_BASE}${path}`, { ...init, signal });
+    return await fetch(`${API_BASE}${path}`, { ...init, headers, signal });
   } catch (cause) {
     if (signal?.aborted) throw cause;
     throw new ApiError(UNREACHABLE);

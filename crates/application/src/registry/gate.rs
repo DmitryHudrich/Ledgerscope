@@ -4,24 +4,37 @@ use std::{
 };
 
 use domain::{
-    account::{LabelAccess, Owner, TeamId, TeamRole, UserId},
-    registry::{Scope, registry_access},
+    account::{
+        CanvasAccess, CanvasId, LabelAccess, Owner, TeamId, TeamRole, UserId, canvas_access,
+    },
+    registry::{Scope, ScopeRights, registry_access},
 };
 
 use crate::{
-    account::{AccountError, User, ports::TeamStore},
-    registry::model::{Actor, ScopeInput, Visibility},
+    account::{
+        AccountError, User,
+        ports::{CanvasStore, TeamStore},
+    },
+    registry::model::{Actor, ScopeInput, SharedTeam, Visibility},
 };
+
+pub const MAX_SHARES: usize = 50;
 
 pub struct Gate {
     teams: Arc<dyn TeamStore>,
+    canvases: Arc<dyn CanvasStore>,
     curators: HashSet<String>,
 }
 
 impl Gate {
-    pub fn new(teams: Arc<dyn TeamStore>, curators: impl IntoIterator<Item = String>) -> Self {
+    pub fn new(
+        teams: Arc<dyn TeamStore>,
+        canvases: Arc<dyn CanvasStore>,
+        curators: impl IntoIterator<Item = String>,
+    ) -> Self {
         Self {
             teams,
+            canvases,
             curators: curators
                 .into_iter()
                 .map(|email| email.trim().to_lowercase())
@@ -42,12 +55,99 @@ impl Gate {
             .into_iter()
             .map(|membership| (membership.team.id, membership.role))
             .collect();
+        let canvas = match actor.canvas {
+            Some(id) => self
+                .canvas_access(actor.user.id, id)
+                .await?
+                .map(|access| (id, access)),
+            None => None,
+        };
         Ok(Viewer {
             user: actor.user.id,
             teams,
+            canvas,
             curator: self.is_curator(&actor.user),
             writes: actor.can_write(),
         })
+    }
+
+    pub async fn scoped(
+        &self,
+        actor: &Actor,
+        input: &ScopeInput,
+    ) -> Result<(Viewer, Scope), AccountError> {
+        let viewer = match input {
+            ScopeInput::Canvas { canvas_id } if actor.canvas != Some(*canvas_id) => {
+                self.viewer(&actor.clone().on_canvas(Some(*canvas_id)))
+                    .await?
+            }
+            _ => self.viewer(actor).await?,
+        };
+        let scope = viewer.scope(input)?;
+        Ok((viewer, scope))
+    }
+
+    pub async fn directory(&self) -> Result<Vec<SharedTeam>, AccountError> {
+        Ok(self
+            .teams
+            .directory()
+            .await?
+            .into_iter()
+            .map(|team| SharedTeam {
+                id: team.id,
+                name: team.name.as_str().to_owned(),
+            })
+            .collect())
+    }
+
+    pub async fn shares(
+        &self,
+        scope: Scope,
+        wanted: &[TeamId],
+    ) -> Result<Vec<SharedTeam>, AccountError> {
+        let owner_team = match scope {
+            Scope::Owned(Owner::Team(team)) => Some(team),
+            Scope::Owned(Owner::User(_)) => None,
+            _ if wanted.is_empty() => return Ok(Vec::new()),
+            _ => {
+                return Err(AccountError::invalid(
+                    "only personal and team records are shared with other teams",
+                ));
+            }
+        };
+        let wanted: HashSet<TeamId> = wanted
+            .iter()
+            .copied()
+            .filter(|team| Some(*team) != owner_team)
+            .collect();
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        if wanted.len() > MAX_SHARES {
+            return Err(AccountError::invalid(format!(
+                "a record is shared with at most {MAX_SHARES} teams"
+            )));
+        }
+        let found: Vec<SharedTeam> = self
+            .directory()
+            .await?
+            .into_iter()
+            .filter(|team| wanted.contains(&team.id))
+            .collect();
+        if found.len() != wanted.len() {
+            return Err(AccountError::NotFound("team"));
+        }
+        Ok(found)
+    }
+
+    async fn canvas_access(
+        &self,
+        user: UserId,
+        id: CanvasId,
+    ) -> Result<Option<CanvasAccess>, AccountError> {
+        Ok(self.canvases.record(id, user).await?.and_then(|record| {
+            canvas_access(user, record.summary.owner, record.team_role, record.share)
+        }))
     }
 }
 
@@ -55,6 +155,7 @@ impl Gate {
 pub struct Viewer {
     pub user: UserId,
     teams: HashMap<TeamId, TeamRole>,
+    canvas: Option<(CanvasId, CanvasAccess)>,
     curator: bool,
     writes: bool,
 }
@@ -66,6 +167,7 @@ impl Viewer {
         Visibility {
             user: Some(self.user),
             teams,
+            canvas: self.canvas.map(|(id, _)| id),
         }
     }
 
@@ -74,16 +176,48 @@ impl Viewer {
     }
 
     pub fn access(&self, scope: Scope) -> Option<LabelAccess> {
-        let role = match scope {
-            Scope::Owned(Owner::Team(team)) => self.teams.get(&team).copied(),
-            _ => None,
+        let rights = ScopeRights {
+            team_role: match scope {
+                Scope::Owned(Owner::Team(team)) => self.teams.get(&team).copied(),
+                _ => None,
+            },
+            canvas: match (scope, self.canvas) {
+                (Scope::Canvas(wanted), Some((open, access))) if wanted == open => Some(access),
+                _ => None,
+            },
+            curator: self.curator,
         };
-        let access = registry_access(self.user, scope, role, self.curator)?;
+        let access = registry_access(self.user, scope, rights)?;
         Some(if self.writes {
             access
         } else {
             LabelAccess::Read
         })
+    }
+
+    pub fn member_of(&self, team: TeamId) -> bool {
+        self.teams.contains_key(&team)
+    }
+
+    pub fn access_shared(&self, scope: Scope, shared: &[TeamId]) -> Option<LabelAccess> {
+        self.access(scope).or_else(|| {
+            shared
+                .iter()
+                .any(|team| self.teams.contains_key(team))
+                .then_some(LabelAccess::Read)
+        })
+    }
+
+    pub fn writable_shared(&self, scope: Scope, shared: &[TeamId]) -> Result<(), AccountError> {
+        if self.writes
+            && self.access(scope).is_none()
+            && shared.iter().any(|team| self.member_of(*team))
+        {
+            return Err(AccountError::forbidden(
+                "this record is shared with your team for reading only",
+            ));
+        }
+        self.writable(scope)
     }
 
     pub fn writable(&self, scope: Scope) -> Result<(), AccountError> {
@@ -94,6 +228,9 @@ impl Viewer {
             Some(LabelAccess::Write) => Ok(()),
             Some(LabelAccess::Read) if scope.is_global() => Err(AccountError::forbidden(
                 "only registry curators change the global registry",
+            )),
+            Some(LabelAccess::Read) if scope.is_canvas() => Err(AccountError::forbidden(
+                "this canvas is open to you for viewing only",
             )),
             Some(LabelAccess::Read) => Err(AccountError::forbidden(
                 "team viewers cannot change the registry",
@@ -110,6 +247,12 @@ impl Viewer {
                 Ok(Scope::Owned(Owner::Team(*team_id)))
             }
             ScopeInput::Team { .. } => Err(AccountError::NotFound("team")),
+            ScopeInput::Canvas { canvas_id }
+                if self.canvas.is_some_and(|(open, _)| open == *canvas_id) =>
+            {
+                Ok(Scope::Canvas(*canvas_id))
+            }
+            ScopeInput::Canvas { .. } => Err(AccountError::NotFound("canvas")),
         }
     }
 
@@ -127,6 +270,7 @@ pub(crate) fn viewer_for_tests(
     Viewer {
         user,
         teams: teams.iter().copied().collect(),
+        canvas: None,
         curator,
         writes: true,
     }
@@ -174,5 +318,29 @@ mod tests {
         assert!(!editor.redacts(scope, true));
         assert!(!viewer.redacts(scope, false));
         assert!(viewer.redacts(Scope::Global, true));
+    }
+
+    #[test]
+    fn a_canvas_scope_opens_only_on_that_canvas() {
+        let canvas = CanvasId::new();
+        let mut viewer = viewer_for_tests(UserId::new(), &[], false);
+
+        assert!(matches!(
+            viewer.scope(&ScopeInput::Canvas { canvas_id: canvas }),
+            Err(AccountError::NotFound(_))
+        ));
+
+        viewer.canvas = Some((canvas, CanvasAccess::View));
+        let scope = viewer.scope(&ScopeInput::Canvas { canvas_id: canvas }).ok();
+        assert_eq!(scope, Some(Scope::Canvas(canvas)));
+        assert!(matches!(
+            viewer.writable(Scope::Canvas(canvas)),
+            Err(AccountError::Forbidden(_))
+        ));
+        assert_eq!(viewer.access(Scope::Canvas(CanvasId::new())), None);
+
+        viewer.canvas = Some((canvas, CanvasAccess::Edit));
+        assert!(viewer.writable(Scope::Canvas(canvas)).is_ok());
+        assert_eq!(viewer.visibility().canvas, Some(canvas));
     }
 }
