@@ -1,8 +1,9 @@
-import { t as translated } from '../i18n';
+import type { GraphEdge } from '../api/types';
+import { locale, t as translated } from '../i18n';
 import { shortAddress } from '../lib/format';
 import { withAlpha, type VizPalette } from '../lib/theme';
 import type { GraphLink, GraphModel, GraphNode } from './model';
-import type { TimeScale } from './timeScale';
+import { slotKey, TX_STEP, type TimeScale, type TimeSlot } from './timeScale';
 
 export interface Transform {
   x: number;
@@ -44,6 +45,9 @@ export interface Scene {
   showTransfers?: boolean;
   entityLinks?: SceneEntityLink[];
   timeAxis?: TimeScale | null;
+  blockStripes?: boolean;
+  blockNumbers?: boolean;
+  blockFull?: boolean;
 }
 
 export interface SceneEntityLink {
@@ -124,6 +128,181 @@ export function pointOnLink(link: GraphLink, t: number): { x: number; y: number 
   };
 }
 
+interface Column {
+  x: Map<GraphEdge, number>;
+  links: Map<GraphLink, { min: number; max: number }>;
+  nodes: Map<GraphNode, { min: number; max: number }>;
+}
+
+const columns = new WeakMap<GraphModel, { axis: TimeScale; links: number; column: Column }>();
+
+function timelineColumn(model: GraphModel, axis: TimeScale): Column {
+  const known = columns.get(model);
+  if (known && known.axis === axis && known.links === model.links.length) return known.column;
+
+  const bySlot = new Map<TimeSlot, GraphEdge[]>();
+  for (const link of model.links) {
+    for (const edge of link.txs) {
+      if (!edge.timestamp) continue;
+      const slot = axis.slotOf(slotKey(edge.block_number, edge.timestamp));
+      if (!slot) continue;
+      const list = bySlot.get(slot);
+      if (list) list.push(edge);
+      else bySlot.set(slot, [edge]);
+    }
+  }
+  const x = new Map<GraphEdge, number>();
+  for (const [slot, edges] of bySlot) {
+    edges.sort((p, q) => (p.tx_hash < q.tx_hash ? -1 : p.tx_hash > q.tx_hash ? 1 : 0));
+    edges.forEach((edge, position) => x.set(edge, slot.x + (position - (edges.length - 1) / 2) * TX_STEP));
+  }
+
+  const links = new Map<GraphLink, { min: number; max: number }>();
+  const nodes = new Map<GraphNode, { min: number; max: number }>();
+  const widen = (node: GraphNode, value: number) => {
+    const span = nodes.get(node);
+    if (span) {
+      if (value < span.min) span.min = value;
+      if (value > span.max) span.max = value;
+    } else {
+      nodes.set(node, { min: Math.min(node.x, value), max: Math.max(node.x, value) });
+    }
+  };
+  for (const node of model.nodes) nodes.set(node, { min: node.x, max: node.x });
+  for (const link of model.links) {
+    let min = Math.min(link.source.x, link.target.x);
+    let max = Math.max(link.source.x, link.target.x);
+    for (const edge of link.txs) {
+      const value = x.get(edge);
+      if (value === undefined) continue;
+      if (value < min) min = value;
+      if (value > max) max = value;
+      widen(link.source, value);
+      widen(link.target, value);
+    }
+    links.set(link, { min, max });
+  }
+
+  const column = { x, links, nodes };
+  columns.set(model, { axis, links: model.links.length, column });
+  return column;
+}
+
+function txColumn(column: Column, link: GraphLink, edge: GraphEdge): number {
+  return column.x.get(edge) ?? Math.max(link.source.x, link.target.x);
+}
+
+const BAND_H = 10;
+const BAND_MIN = 14;
+
+interface LaneTag {
+  band?: boolean;
+  node: GraphNode;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const laneTags = new WeakMap<GraphModel, LaneTag[]>();
+
+function drawBlockStripes(ctx: CanvasRenderingContext2D, scene: Scene, axis: TimeScale, view: { minX: number; minY: number; maxX: number; maxY: number }): void {
+  const { palette, transform: t } = scene;
+  ctx.save();
+  ctx.fillStyle = withAlpha(palette.inkMuted, 0.12);
+  axis.slots.forEach((slot, index) => {
+    if (index % 2 === 1) return;
+    if (slot.right < view.minX || slot.left > view.maxX) return;
+    if ((slot.right - slot.left) * t.k < 2) return;
+    ctx.fillRect(slot.left, view.minY, slot.right - slot.left, view.maxY - view.minY);
+  });
+  ctx.restore();
+}
+
+const blockTails = new WeakMap<TimeScale, number>();
+
+function blockPrefix(axis: TimeScale): number {
+  const known = blockTails.get(axis);
+  if (known !== undefined) return known;
+  const digits = axis.slots.filter((slot) => slot.block > 0).map((slot) => String(slot.block));
+  let cut = 0;
+  if (digits.length > 1) {
+    const first = digits[0];
+    const limit = Math.min(...digits.map((value) => value.length)) - 2;
+    while (cut < limit && digits.every((value) => value[cut] === first[cut])) cut += 1;
+  }
+  blockTails.set(axis, cut);
+  return cut;
+}
+
+function drawBlockNumbers(ctx: CanvasRenderingContext2D, scene: Scene, axis: TimeScale): void {
+  const { transform: t, palette, width, height, dpr } = scene;
+  const cut = scene.blockFull ? 0 : blockPrefix(axis);
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = withAlpha(palette.ink, 0.1);
+  for (const slot of axis.slots) {
+    if (slot.block <= 0) continue;
+    const sx = slot.x * t.k + t.x;
+    const room = (slot.right - slot.left) * t.k;
+    if (sx + room / 2 < 0 || sx - room / 2 > width) continue;
+    const text = cut > 0 ? String(slot.block).slice(cut) : slot.block.toLocaleString(locale());
+    const size = Math.min(48, (room - 8) / (text.length * 0.62));
+    if (size < 9) continue;
+    ctx.font = `700 ${size}px ${FONT}`;
+    ctx.fillText(text, sx, height / 2);
+  }
+  ctx.restore();
+}
+
+function drawLanes(ctx: CanvasRenderingContext2D, nodes: GraphNode[], scene: Scene, axis: TimeScale, alpha: number, tags: LaneTag[]): void {
+  if (nodes.length === 0) return;
+  const { transform: t, palette, model } = scene;
+  const column = timelineColumn(model, axis);
+  const fontPx = 11;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.lineWidth = 1 / t.k;
+  ctx.font = `500 ${fontPx / t.k}px ${FONT}`;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  for (const node of nodes) {
+    const span = column.nodes.get(node);
+    if (!span) continue;
+    const chosen = node.id === scene.selectedId || scene.selectedIds?.has(node.id) === true;
+    const matched = chosen || scene.searchMatches.has(node.id) || scene.highlightNodes?.has(node.id) === true;
+    const left = Math.min(span.min, span.max - BAND_MIN);
+    const right = Math.max(span.max, span.min + BAND_MIN);
+    const active = node.id === scene.activeId;
+    const base = scene.marked?.nodes.has(node.id) ? MARK_COLOR : nodeColor(node, palette);
+    ctx.beginPath();
+    ctx.roundRect(left - BAND_H / 2, node.y - BAND_H / 2, right - left + BAND_H, BAND_H, BAND_H / 2);
+    ctx.fillStyle = base;
+    ctx.fill();
+    ctx.strokeStyle = chosen ? palette.ink : active ? palette.inkSecondary : withAlpha(palette.surface, 0.9);
+    ctx.lineWidth = (chosen || active ? 1.6 : 1) / t.k;
+    ctx.stroke();
+    tags.push({ node, x: left - BAND_H / 2, y: node.y - BAND_H / 2, w: right - left + BAND_H, h: BAND_H, band: true });
+    if (scene.labelMode === 'none' && !matched) continue;
+    if (t.k < 0.4 && !matched) continue;
+    const text = scene.nodeLabels?.get(node.id) ?? shortAddress(node.id, 6, 4);
+    const x = span.min - 8 / t.k;
+    const w = ctx.measureText(text).width;
+    ctx.strokeStyle = withAlpha(palette.plane, 0.9);
+    ctx.lineWidth = 3 / t.k;
+    ctx.strokeText(text, x, node.y);
+    ctx.lineWidth = 1 / t.k;
+    ctx.fillStyle = chosen ? palette.ink : palette.inkSecondary;
+    ctx.fillText(text, x, node.y);
+    tags.push({ node, x: x - w, y: node.y - fontPx / 2 / t.k, w: w + 10 / t.k, h: fontPx / t.k });
+    ctx.lineWidth = 1 / t.k;
+  }
+  ctx.restore();
+}
+
 function loopGeometry(node: GraphNode): { cx: number; cy: number; r: number } {
   const r = node.r * 0.95 + 7;
   return { cx: node.x, cy: node.y - node.r - r * 0.55, r };
@@ -154,16 +333,27 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
   };
 
   if (scene.groups && scene.groups.length > 0) drawGroups(ctx, scene.groups, scene);
-
+  if (scene.timeAxis && scene.blockStripes) drawBlockStripes(ctx, scene, scene.timeAxis, view);
   const fade = scene.fade ?? null;
+  const laneTagList: LaneTag[] = [];
+  const lanes: GraphNode[] = [];
+  const fadedLanes: GraphNode[] = [];
+  if (scene.timeAxis) {
+    for (const node of model.nodes) {
+      if (node.y + node.r < view.minY || node.y - node.r > view.maxY) continue;
+      const faded = fade && !fade.nodes.has(node.id) && node.id !== scene.activeId && !scene.highlightNodes?.has(node.id);
+      (faded ? fadedLanes : lanes).push(node);
+    }
+  }
   const fadedLinks: GraphLink[] = [];
   const fadedNodes: GraphNode[] = [];
 
+  const laneColumn = scene.timeAxis ? timelineColumn(model, scene.timeAxis) : null;
   const highlightLinks = scene.highlightLinks;
   const dimmed: GraphLink[] = [];
   const lit: GraphLink[] = [];
   for (const link of model.links) {
-    if (!linkInView(link, view)) continue;
+    if (!linkInView(link, view, laneColumn?.links.get(link))) continue;
     if (fade && !fade.links.has(link.id) && !scene.selectedLinkIds?.has(link.id) && !highlightLinks?.has(link.id)) {
       fadedLinks.push(link);
       continue;
@@ -190,13 +380,14 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
     visible.push(node);
   }
 
-  if (fade && (fadedLinks.length > 0 || fadedNodes.length > 0) && fade.opacity > 0.001) {
+  if (fade && (fadedLinks.length > 0 || fadedNodes.length > 0 || fadedLanes.length > 0) && fade.opacity > 0.001) {
     const layer = layerFor(Math.round(width * dpr), Math.round(height * dpr));
     if (layer) {
       layer.setTransform(1, 0, 0, 1, 0, 0);
       layer.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
       layer.setTransform(dpr * t.k, 0, 0, dpr * t.k, dpr * t.x, dpr * t.y);
       layer.lineCap = 'round';
+      if (scene.timeAxis) drawLanes(layer, fadedLanes, scene, scene.timeAxis, 1, laneTagList);
       drawLinks(layer, fadedLinks, scene, 1, false);
       drawNodes(layer, fadedNodes, scene, 1);
 
@@ -210,6 +401,16 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
   }
 
   const contextAlpha = 1 - DIM * scene.focusMix;
+  if (scene.timeAxis) {
+    const lit = scene.highlightNodes;
+    if (lit) {
+      drawLanes(ctx, lanes.filter((node) => !lit.has(node.id)), scene, scene.timeAxis, contextAlpha, laneTagList);
+      drawLanes(ctx, lanes.filter((node) => lit.has(node.id)), scene, scene.timeAxis, 1, laneTagList);
+    } else {
+      drawLanes(ctx, lanes, scene, scene.timeAxis, 1, laneTagList);
+    }
+    laneTags.set(model, laneTagList);
+  }
   const transfers = scene.showTransfers !== false;
   if (transfers) {
     drawLinks(ctx, dimmed, scene, contextAlpha, false);
@@ -234,6 +435,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
   ctx.restore();
 
   if (scene.timeAxis) drawTimeAxis(ctx, scene.timeAxis, scene);
+  if (scene.timeAxis && scene.blockNumbers) drawBlockNumbers(ctx, scene, scene.timeAxis);
 }
 
 const ENTITY_LINK_LINES = 3;
@@ -284,7 +486,8 @@ function drawEntityLinks(ctx: CanvasRenderingContext2D, links: SceneEntityLink[]
 
 function drawTimeAxis(ctx: CanvasRenderingContext2D, axis: TimeScale, scene: Scene): void {
   const { transform: t, palette, width, height, dpr } = scene;
-  const band = 22;
+  const band = axis.ticks.some((tick) => tick.block) ? 24 : 14;
+  const rows = band > 14 ? 2 : 1;
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = withAlpha(palette.surface, 0.86);
@@ -296,10 +499,11 @@ function drawTimeAxis(ctx: CanvasRenderingContext2D, axis: TimeScale, scene: Sce
   ctx.lineTo(width, band + 0.5);
   ctx.stroke();
 
-  ctx.font = `500 10px ${FONT}`;
+  ctx.font = `500 9px ${FONT}`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
   let lastRight = -Infinity;
+  let lastBlockRight = -Infinity;
   for (const tick of axis.ticks) {
     const sx = tick.x * t.k + t.x;
     if (sx < -40 || sx > width + 40) continue;
@@ -311,16 +515,26 @@ function drawTimeAxis(ctx: CanvasRenderingContext2D, axis: TimeScale, scene: Sce
     ctx.stroke();
     ctx.setLineDash([]);
     const w = ctx.measureText(tick.label).width;
-    if (sx - w / 2 < lastRight + 8) continue;
-    ctx.fillStyle = palette.inkSecondary;
-    ctx.fillText(tick.label, sx, band / 2);
-    lastRight = sx + w / 2;
+    const rowY = rows === 2 ? 7 : band / 2;
+    if (sx - w / 2 >= lastRight + 8) {
+      ctx.fillStyle = palette.inkSecondary;
+      ctx.fillText(tick.label, sx, rowY);
+      lastRight = sx + w / 2;
+    }
+    if (rows === 2 && tick.block) {
+      const bw = ctx.measureText(tick.block).width;
+      if (sx - bw / 2 >= lastBlockRight + 8) {
+        ctx.fillStyle = palette.inkMuted;
+        ctx.fillText(tick.block, sx, 18);
+        lastBlockRight = sx + bw / 2;
+      }
+    }
   }
   ctx.fillStyle = withAlpha(palette.inkMuted, 0.9);
   for (const gap of axis.breaks) {
     const sx = gap.x * t.k + t.x;
     if (sx < 0 || sx > width) continue;
-    ctx.fillText(`⋯ ${gap.label}`, sx, band + 10);
+    ctx.fillText(`⋯ ${gap.label}`, sx, band + 8);
   }
   ctx.restore();
 }
@@ -420,9 +634,10 @@ function drawGroups(ctx: CanvasRenderingContext2D, groups: SceneGroup[], scene: 
 function linkInView(
   link: GraphLink,
   view: { minX: number; minY: number; maxX: number; maxY: number },
+  span?: { min: number; max: number },
 ): boolean {
-  const minX = Math.min(link.source.x, link.target.x);
-  const maxX = Math.max(link.source.x, link.target.x);
+  const minX = span ? span.min : Math.min(link.source.x, link.target.x);
+  const maxX = span ? span.max : Math.max(link.source.x, link.target.x);
   const minY = Math.min(link.source.y, link.target.y);
   const maxY = Math.max(link.source.y, link.target.y);
   return !(maxX < view.minX || minX > view.maxX || maxY < view.minY || minY > view.maxY);
@@ -498,10 +713,41 @@ function drawLinks(
       continue;
     }
 
+    if (scene.timeAxis) {
+      const column = timelineColumn(scene.model, scene.timeAxis);
+      const from = link.source.y;
+      const to = link.target.y;
+      const span = Math.abs(to - from);
+      if (span < 1) continue;
+      const down = to > from ? 1 : -1;
+      const draw = lit || span * t.k >= MIN_ARROW_SCREEN_LENGTH;
+      const fill = withAlpha(color, alpha * (lit ? 0.95 : 0.6));
+      let head = heads.get(fill);
+      if (!head) {
+        head = new Path2D();
+        heads.set(fill, head);
+      }
+      const size = Math.min(9, 4.5 + link.width) / t.k;
+      const dot = 2.4 / t.k;
+      for (const edge of link.txs) {
+        const x = txColumn(column, link, edge);
+        batch.path.moveTo(x, from);
+        batch.path.lineTo(x, to);
+        head.moveTo(x + dot, from);
+        head.arc(x, from, dot, 0, Math.PI * 2);
+        if (!draw) continue;
+        const tipY = to - down * 3 / t.k;
+        head.moveTo(x, tipY);
+        head.lineTo(x - size * 0.52, tipY - down * size);
+        head.lineTo(x + size * 0.52, tipY - down * size);
+        head.closePath();
+      }
+      continue;
+    }
+
     const { cx, cy } = controlPoint(link);
     batch.path.moveTo(link.source.x, link.source.y);
     batch.path.quadraticCurveTo(cx, cy, link.target.x, link.target.y);
-
     let dx = link.target.x - cx;
     let dy = link.target.y - cy;
     const len = Math.hypot(dx, dy);
@@ -541,7 +787,7 @@ function drawLinks(
 }
 
 function drawFlow(ctx: CanvasRenderingContext2D, link: GraphLink, scene: Scene): void {
-  if (link.selfLoop) return;
+  if (link.selfLoop || scene.timeAxis) return;
   const { transform: t, palette } = scene;
   const count = Math.min(3, 1 + Math.floor(link.count / 3));
   const period = 2100;
@@ -647,7 +893,7 @@ function drawNodes(
   scene: Scene,
   alpha: number,
 ): void {
-  if (alpha <= 0.02 || nodes.length === 0) return;
+  if (alpha <= 0.02 || nodes.length === 0 || scene.timeAxis) return;
   const { palette, transform: t } = scene;
   const fills = new Map<string, Path2D>();
   const borders = new Path2D();
@@ -723,7 +969,7 @@ function drawLabels(
   visible: GraphNode[],
   scene: Scene,
 ): void {
-  if (scene.labelMode === 'none') return;
+  if (scene.labelMode === 'none' || scene.timeAxis) return;
   const { transform: t, palette } = scene;
   const fontPx = 11;
   const highlight = scene.highlightNodes;
@@ -794,8 +1040,22 @@ export function findNodeAt(
   model: GraphModel,
   world: { x: number; y: number },
   scale: number,
+  axis: TimeScale | null = null,
 ): GraphNode | null {
   const slack = 5 / scale;
+  if (axis) {
+    const tags = laneTags.get(model) ?? [];
+    for (const tag of tags) {
+      if (tag.band) continue;
+      if (world.x >= tag.x - slack && world.x <= tag.x + tag.w + slack && world.y >= tag.y - slack && world.y <= tag.y + tag.h + slack) return tag.node;
+    }
+    if (findLinkAt(model, world, scale, axis)) return null;
+    for (const tag of tags) {
+      if (!tag.band) continue;
+      if (world.x >= tag.x - slack && world.x <= tag.x + tag.w + slack && world.y >= tag.y - slack && world.y <= tag.y + tag.h + slack) return tag.node;
+    }
+    return null;
+  }
   let best: GraphNode | null = null;
   let bestDistance = Infinity;
   for (const node of model.nodes) {
@@ -817,11 +1077,31 @@ export function findLinkAt(
   model: GraphModel,
   world: { x: number; y: number },
   scale: number,
+  axis: TimeScale | null = null,
 ): GraphLink | null {
   const tolerance = 6 / scale;
   let best: GraphLink | null = null;
   let bestDistance = tolerance * tolerance;
+  const column = axis ? timelineColumn(model, axis) : null;
   for (const link of model.links) {
+    if (axis && column && !link.selfLoop) {
+      const span = column.links.get(link);
+      if (!span) continue;
+      if (
+        world.x < span.min - tolerance
+        || world.x > span.max + tolerance
+        || world.y < Math.min(link.source.y, link.target.y) - tolerance
+        || world.y > Math.max(link.source.y, link.target.y) + tolerance
+      ) continue;
+      for (const edge of link.txs) {
+        const d = Math.abs(world.x - txColumn(column, link, edge));
+        if (d * d < bestDistance) {
+          best = link;
+          bestDistance = d * d;
+        }
+      }
+      continue;
+    }
     const reach = tolerance + LOOP_REACH + link.source.r * 3
       + Math.abs(link.curve) * Math.hypot(link.target.x - link.source.x, link.target.y - link.source.y);
     if (

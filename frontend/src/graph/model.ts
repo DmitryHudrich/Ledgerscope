@@ -787,6 +787,27 @@ function taintIndex(response: GraphResponse): TaintIndex | null {
 }
 
 /** Hides nodes only in the current canvas; API data and investigation roots stay untouched. */
+export function detachedModel(model: GraphModel, previous?: ReadonlyMap<string, GraphNode>): GraphModel {
+  const byId = new Map<string, GraphNode>();
+  const nodes = model.nodes.map((node) => {
+    const before = previous?.get(node.id);
+    const copy: GraphNode = before
+      ? { ...node, x: before.x, y: before.y, vx: 0, vy: 0, fx: before.fx ?? null, fy: before.fy ?? null }
+      : { ...node, vx: 0, vy: 0, fx: null, fy: null };
+    byId.set(copy.id, copy);
+    return copy;
+  });
+  const copies = new Map<GraphLink, GraphLink>();
+  const links = model.links.map((link) => {
+    const copy: GraphLink = { ...link, source: byId.get(link.source.id) ?? link.source, target: byId.get(link.target.id) ?? link.target };
+    copies.set(link, copy);
+    return copy;
+  });
+  const linksByNode = new Map<string, GraphLink[]>();
+  for (const [id, list] of model.linksByNode) linksByNode.set(id, list.map((link) => copies.get(link) ?? link));
+  return { ...model, nodes, links, byId, linksByNode };
+}
+
 export function withoutNodes(model: GraphModel, removed: Set<string>): GraphModel {
   if (removed.size === 0) return model;
   const nodes = model.nodes.filter((node) => !removed.has(node.id));

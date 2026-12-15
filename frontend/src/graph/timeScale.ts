@@ -1,6 +1,24 @@
+import { locale } from '../i18n';
+
 export interface TimeTick {
   x: number;
   label: string;
+  block?: string;
+}
+
+export interface SlotInput {
+  block: number;
+  stamp: number;
+  count: number;
+}
+
+export interface TimeSlot {
+  block: number;
+  stamp: number;
+  count: number;
+  x: number;
+  left: number;
+  right: number;
 }
 
 export interface TimeScale {
@@ -9,8 +27,15 @@ export interface TimeScale {
   maxX: number;
   ticks: TimeTick[];
   breaks: TimeTick[];
+  slots: TimeSlot[];
+  slotOf: (key: number) => TimeSlot | undefined;
 }
 
+export const TX_STEP = 10;
+export const slotKey = (block: number, stamp: number): number => (block > 0 ? block : -stamp);
+
+const SLOT_MIN = 64;
+const BREAK_GAP = 56;
 const TICKS = 9;
 const GAP_FACTOR = 6;
 
@@ -30,70 +55,86 @@ function stampLabel(stamp: number, wide: boolean): string {
   return wide ? day : `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function timeScale(stamps: number[], width: number): TimeScale | null {
-  const sorted = [...new Set(stamps.filter((stamp) => stamp > 0))].sort((a, b) => a - b);
+export function timeScale(inputs: SlotInput[], uniform = false): TimeScale | null {
+  const sorted = inputs.filter((item) => item.stamp > 0).sort((a, b) => a.stamp - b.stamp || a.block - b.block);
   if (sorted.length === 0) return null;
-  if (sorted.length === 1) {
-    return {
-      x: () => 0,
-      minX: 0,
-      maxX: 0,
-      ticks: [{ x: 0, label: stampLabel(sorted[0], false) }],
-      breaks: [],
-    };
-  }
 
-  const gaps = sorted.slice(1).map((stamp, index) => stamp - sorted[index]);
-  const ordered = [...gaps].sort((a, b) => a - b);
-  const median = Math.max(ordered[Math.floor(ordered.length / 2)], 1);
+  const gaps: number[] = [];
+  for (let index = 1; index < sorted.length; index += 1) {
+    const gap = sorted[index].stamp - sorted[index - 1].stamp;
+    if (gap > 0) gaps.push(gap);
+  }
+  gaps.sort((a, b) => a - b);
+  const median = Math.max(gaps.length > 0 ? gaps[Math.floor(gaps.length / 2)] : 1, 1);
   const cap = median * GAP_FACTOR;
 
-  const offsets = [0];
-  const breaks: Array<{ at: number; gap: number }> = [];
-  for (let index = 0; index < gaps.length; index += 1) {
-    const gap = gaps[index];
-    const kept = Math.min(gap, cap);
-    offsets.push(offsets[index] + kept);
-    if (gap > cap) breaks.push({ at: offsets[index] + kept / 2, gap });
+  const widest = Math.max(SLOT_MIN, ...sorted.map((item) => (item.count + 1) * TX_STEP));
+  const slots: TimeSlot[] = [];
+  const breaks: TimeTick[] = [];
+  let cursor = 0;
+  sorted.forEach((item, index) => {
+    if (index > 0) {
+      const gap = item.stamp - sorted[index - 1].stamp;
+      if (gap > cap) {
+        breaks.push({ x: cursor + BREAK_GAP / 2, label: `+${span(gap)}` });
+        cursor += BREAK_GAP;
+      }
+    }
+    const width = uniform ? widest : Math.max(SLOT_MIN, (item.count + 1) * TX_STEP);
+    slots.push({ block: item.block, stamp: item.stamp, count: item.count, x: cursor + width / 2, left: cursor, right: cursor + width });
+    cursor += width;
+  });
+
+  const shift = cursor / 2;
+  for (const slot of slots) {
+    slot.x -= shift;
+    slot.left -= shift;
+    slot.right -= shift;
   }
-  const total = offsets[offsets.length - 1] || 1;
-  const toX = (offset: number) => (offset / total - 0.5) * width;
+  for (const gap of breaks) gap.x -= shift;
 
   const x = (stamp: number): number => {
-    if (stamp <= sorted[0]) return toX(0);
-    if (stamp >= sorted[sorted.length - 1]) return toX(total);
+    if (stamp <= slots[0].stamp) return slots[0].x;
+    const last = slots[slots.length - 1];
+    if (stamp >= last.stamp) return last.x;
     let low = 0;
-    let high = sorted.length - 1;
+    let high = slots.length - 1;
     while (high - low > 1) {
       const middle = (low + high) >> 1;
-      if (sorted[middle] <= stamp) low = middle;
+      if (slots[middle].stamp <= stamp) low = middle;
       else high = middle;
     }
-    const part = (stamp - sorted[low]) / Math.max(sorted[high] - sorted[low], 1);
-    return toX(offsets[low] + part * (offsets[high] - offsets[low]));
+    if (slots[low].stamp === stamp) return slots[low].x;
+    const part = (stamp - slots[low].stamp) / Math.max(slots[high].stamp - slots[low].stamp, 1);
+    return slots[low].x + part * (slots[high].x - slots[low].x);
   };
 
-  const stampAt = (offset: number): number => {
-    let index = 0;
-    while (index < offsets.length - 2 && offsets[index + 1] < offset) index += 1;
-    const from = offsets[index];
-    const to = offsets[index + 1];
-    const part = to > from ? (offset - from) / (to - from) : 0;
-    return sorted[index] + part * (sorted[index + 1] - sorted[index]);
-  };
+  const byKey = new Map<number, TimeSlot>();
+  for (const slot of slots) byKey.set(slotKey(slot.block, slot.stamp), slot);
 
-  const wide = sorted[sorted.length - 1] - sorted[0] > 3 * 86_400;
+  const wide = slots[slots.length - 1].stamp - slots[0].stamp > 3 * 86_400;
   const ticks: TimeTick[] = [];
-  for (let step = 0; step < TICKS; step += 1) {
-    const offset = (total * step) / (TICKS - 1);
-    ticks.push({ x: toX(offset), label: stampLabel(Math.round(stampAt(offset)), wide) });
+  const picked = new Set<number>();
+  const steps = Math.min(TICKS, slots.length);
+  for (let step = 0; step < steps; step += 1) {
+    const index = steps === 1 ? 0 : Math.round((step * (slots.length - 1)) / (steps - 1));
+    if (picked.has(index)) continue;
+    picked.add(index);
+    const slot = slots[index];
+    ticks.push({
+      x: slot.x,
+      label: stampLabel(slot.stamp, wide),
+      block: slot.block > 0 ? `#${slot.block.toLocaleString(locale())}` : undefined,
+    });
   }
 
   return {
     x,
-    minX: toX(0),
-    maxX: toX(total),
+    minX: slots[0].x,
+    maxX: slots[slots.length - 1].x,
     ticks,
-    breaks: breaks.map((item) => ({ x: toX(item.at), label: `+${span(item.gap)}` })),
+    breaks,
+    slots,
+    slotOf: (key) => byKey.get(key),
   };
 }

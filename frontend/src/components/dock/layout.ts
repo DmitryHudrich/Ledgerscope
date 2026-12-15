@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-export type DockEdge = 'left' | 'right' | 'bottom';
+export type DockEdge = 'left' | 'right' | 'bottom' | 'center';
 export type DockMode = 'docked' | 'floating';
 
 export interface DockRect {
@@ -20,6 +20,7 @@ export interface DockGroup {
   width: number;
   height: number;
   share: number;
+  span: number;
   rect: DockRect;
   z: number;
 }
@@ -33,7 +34,7 @@ export interface DockLayout {
 export type DockSource = { group: string } | { window: string };
 
 export type DockTarget =
-  | { kind: 'edge'; edge: DockEdge; before?: string | null; col?: number }
+  | { kind: 'edge'; edge: DockEdge; before?: string | null; col?: number; newCol?: boolean }
   | { kind: 'group'; group: string; before: string | null }
   | { kind: 'float'; rect: DockRect };
 
@@ -47,6 +48,7 @@ export type DockAction =
   | { type: 'rect'; group: string; rect: DockRect }
   | { type: 'size'; group: string; size: number }
   | { type: 'split'; a: string; b: string; share: number }
+  | { type: 'span'; edge: DockEdge; a: number; b: number; share: number }
   | { type: 'drop'; source: DockSource; target: DockTarget }
   | { type: 'reset' };
 
@@ -60,7 +62,7 @@ export const DOCK_LIMITS = {
   edgeZone: 40,
 } as const;
 
-export const EDGES: readonly DockEdge[] = ['left', 'right', 'bottom'];
+export const EDGES: readonly DockEdge[] = ['left', 'right', 'bottom', 'center'];
 
 const VERSION = 1;
 const SHARE_MIN = 0.15;
@@ -144,6 +146,7 @@ export function normalizeLayout(raw: unknown, defaults: DockLayout): DockLayout 
       width: bounded(item.width, fallback.width, DOCK_LIMITS.minWidth, DOCK_LIMITS.maxWidth),
       height: bounded(item.height, fallback.height, DOCK_LIMITS.minHeight, DOCK_LIMITS.maxHeight),
       share: typeof item.share === 'number' && Number.isFinite(item.share) ? Math.min(SHARE_MAX, Math.max(SHARE_MIN, item.share)) : 1,
+      span: typeof item.span === 'number' && Number.isFinite(item.span) ? Math.min(SHARE_MAX, Math.max(SHARE_MIN, item.span)) : 1,
       rect: readRect(item.rect, fallback.rect),
       z: bounded(item.z, 1, 1, COORD),
     });
@@ -163,6 +166,10 @@ export function normalizeLayout(raw: unknown, defaults: DockLayout): DockLayout 
     : defaults.pinned;
 
   return { groups: restack(groups), pinned, collapsed: [] };
+}
+
+export function isCenter(group: DockGroup): boolean {
+  return group.mode === 'docked' && group.edge === 'center';
 }
 
 function topZ(groups: DockGroup[]): number {
@@ -231,10 +238,14 @@ function drop(layout: DockLayout, source: DockSource, target: DockTarget): DockL
   const column = target.kind !== 'edge' || target.edge === 'bottom'
     ? 0
     : Math.min(MAX_COLS - 1, target.col ?? (others.length === 0 ? 0 : Math.max(...others.map((group) => group.col)) + 1));
-  const neighbour = others.find((group) => group.col === column);
+  const fresh = target.kind === 'edge' && !!target.newCol;
+  const neighbour = fresh ? undefined : others.find((group) => group.col === column);
   const place: Partial<DockGroup> = target.kind === 'edge'
-    ? { mode: 'docked', edge: target.edge, col: column, share: 1, ...(neighbour ? { width: neighbour.width, height: neighbour.height } : {}) }
+    ? { mode: 'docked', edge: target.edge, col: column, share: 1, span: neighbour?.span ?? 1, ...(neighbour ? { width: neighbour.width, height: neighbour.height } : {}) }
     : { mode: 'floating', rect: target.rect, z };
+  const shift = (groups: DockGroup[]): DockGroup[] => (!fresh || target.kind !== 'edge'
+    ? groups
+    : groups.map((group) => (group.mode === 'docked' && group.edge === target.edge && group.id !== from.id && group.col >= column ? { ...group, col: group.col + 1 } : group)));
   const before = target.kind === 'edge' ? target.before ?? null : null;
 
   const arrange = (groups: DockGroup[], added: DockGroup): DockGroup[] => {
@@ -244,7 +255,7 @@ function drop(layout: DockLayout, source: DockSource, target: DockTarget): DockL
 
   if (whole) {
     const updated: DockGroup = { ...from, ...place, active: lead };
-    return { ...layout, groups: arrange(layout.groups.filter((group) => group.id !== from.id), updated) };
+    return { ...layout, groups: arrange(shift(layout.groups.filter((group) => group.id !== from.id)), updated) };
   }
 
   const created: DockGroup = { ...from, ...place, id: newGroupId(), tabs: [lead], active: lead };
@@ -253,7 +264,7 @@ function drop(layout: DockLayout, source: DockSource, target: DockTarget): DockL
     const rest = withoutTabs(group, [lead]);
     return rest ? [rest] : [];
   });
-  return { ...layout, groups: arrange(groups, created) };
+  return { ...layout, groups: arrange(shift(groups), created) };
 }
 
 function compactColumns(layout: DockLayout): DockLayout {
@@ -261,9 +272,10 @@ function compactColumns(layout: DockLayout): DockLayout {
   const groups = layout.groups.map((group) => ({ ...group }));
   for (const edge of EDGES) {
     const docked = groups.filter((group) => group.mode === 'docked' && group.edge === edge);
-    const order = [...new Set(docked.map((group) => group.col))].sort((a, b) => a - b);
+    const order = [...new Set(docked.map((group) => group.col))].sort((a, b) => a - b).slice(0, MAX_COLS);
     for (const group of docked) {
-      const col = order.indexOf(group.col);
+      const at = order.indexOf(group.col);
+      const col = at < 0 ? order.length - 1 : at;
       if (col !== group.col) {
         group.col = col;
         changed = true;
@@ -298,13 +310,13 @@ export function reduceLayout(layout: DockLayout, action: DockAction): DockLayout
       const targets = layout.groups
         .filter((group) => {
           const hit = group.tabs.filter((id) => action.ids.includes(id));
-          return hit.length > 0 && !hit.some((id) => layout.pinned.includes(id)) && !layout.collapsed.includes(group.id);
+          return !isCenter(group) && hit.length > 0 && !hit.some((id) => layout.pinned.includes(id)) && !layout.collapsed.includes(group.id);
         })
         .map((group) => group.id);
       return targets.length === 0 ? layout : { ...layout, collapsed: [...layout.collapsed, ...targets] };
     }
     case 'toggleAll': {
-      const targets = layout.groups.filter((group) => group.tabs.some((id) => action.ids.includes(id))).map((group) => group.id);
+      const targets = layout.groups.filter((group) => !isCenter(group) && group.tabs.some((id) => action.ids.includes(id))).map((group) => group.id);
       if (targets.length === 0) return layout;
       const anyCollapsed = targets.some((id) => layout.collapsed.includes(id));
       const collapsed = anyCollapsed
@@ -313,7 +325,7 @@ export function reduceLayout(layout: DockLayout, action: DockAction): DockLayout
       return { ...layout, collapsed };
     }
     case 'toggleCollapse': {
-      if (!layout.groups.some((group) => group.id === action.group)) return layout;
+      if (!layout.groups.some((group) => group.id === action.group && !isCenter(group))) return layout;
       const collapsed = layout.collapsed.includes(action.group)
         ? layout.collapsed.filter((id) => id !== action.group)
         : [...layout.collapsed, action.group];
@@ -356,6 +368,24 @@ export function reduceLayout(layout: DockLayout, action: DockAction): DockLayout
         groups: layout.groups.map((group) => (group.id === a.id ? { ...group, share: first } : group.id === b.id ? { ...group, share: sum - first } : group)),
       };
     }
+    case 'span': {
+      const spanOf = (col: number) => layout.groups.find((group) => group.mode === 'docked' && group.edge === action.edge && group.col === col)?.span;
+      const a = spanOf(action.a);
+      const b = spanOf(action.b);
+      if (a === undefined || b === undefined) return layout;
+      const sum = a + b;
+      const first = Math.min(sum - SHARE_MIN, Math.max(SHARE_MIN, action.share));
+      if (first === a) return layout;
+      return {
+        ...layout,
+        groups: layout.groups.map((group) => {
+          if (group.mode !== 'docked' || group.edge !== action.edge) return group;
+          if (group.col === action.a) return { ...group, span: first };
+          if (group.col === action.b) return { ...group, span: sum - first };
+          return group;
+        }),
+      };
+    }
     case 'drop':
       return compactColumns(drop(layout, action.source, action.target));
     case 'reset':
@@ -370,7 +400,7 @@ export function visibleTabs(group: DockGroup, open: ReadonlySet<string>): { tabs
 
 export function isShown(layout: DockLayout, open: ReadonlySet<string>, id: string): boolean {
   const group = layout.groups.find((candidate) => candidate.tabs.includes(id));
-  return !!group && !layout.collapsed.includes(group.id) && visibleTabs(group, open).active === id;
+  return !!group && (isCenter(group) || !layout.collapsed.includes(group.id)) && visibleTabs(group, open).active === id;
 }
 
 export interface DockStore {

@@ -117,6 +117,41 @@ export function storeChain(chainId: number): void {
   }
 }
 
+const EVM_EXPLORERS: Record<number, { host: string; name: string }> = {
+  1: { host: 'etherscan.io', name: 'Etherscan' },
+  11155111: { host: 'sepolia.etherscan.io', name: 'Etherscan' },
+  17000: { host: 'holesky.etherscan.io', name: 'Etherscan' },
+  10: { host: 'optimistic.etherscan.io', name: 'Etherscan' },
+  56: { host: 'bscscan.com', name: 'BscScan' },
+  137: { host: 'polygonscan.com', name: 'PolygonScan' },
+  42161: { host: 'arbiscan.io', name: 'Arbiscan' },
+  8453: { host: 'basescan.org', name: 'BaseScan' },
+  43114: { host: 'snowtrace.io', name: 'Snowtrace' },
+};
+
+export interface ExplorerLink {
+  url: string;
+  name: string;
+}
+
+export function explorerLink(
+  chain: { chain_id: number; family: ChainFamily; network: string; slug?: string; name?: string } | null,
+  address: string,
+): ExplorerLink | null {
+  if (!chain) return null;
+  if (chain.family === 'tron') {
+    const base58 = EVM_ADDRESS_RE.test(address) ? toTronBase58(address) : TRON_BASE58_RE.test(address) ? address : null;
+    if (!base58) return null;
+    const label = `${chain.slug ?? ''} ${chain.name ?? ''}`.toLowerCase();
+    const prefix = chain.network === 'mainnet' ? '' : label.includes('nile') ? 'nile.' : label.includes('shasta') ? 'shasta.' : null;
+    if (prefix === null) return null;
+    return { url: `https://${prefix}tronscan.org/#/address/${base58}`, name: 'Tronscan' };
+  }
+  const explorer = EVM_EXPLORERS[chain.chain_id];
+  if (!explorer || !EVM_ADDRESS_RE.test(address)) return null;
+  return { url: `https://${explorer.host}/address/${address}`, name: explorer.name };
+}
+
 function toTronBase58(address: string): string {
   const payload = new Uint8Array(21);
   payload[0] = TRON_PREFIX;

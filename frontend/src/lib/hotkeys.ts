@@ -3,7 +3,7 @@ export type HotkeyId =
   | 'fit' | 'freeze' | 'zoom-in' | 'zoom-out' | 'labels' | 'flow' | 'unpin' | 'mark-selection' | 'theme' | 'panels-toggle'
   | 'tool-select' | 'tool-text' | 'tool-arrow' | 'tool-rectangle' | 'tool-ellipse' | 'tool-pencil'
   | 'panel-addresses' | 'panel-advanced' | 'panel-timeline' | 'panel-filters' | 'panel-groups' | 'panel-legend'
-  | 'panel-stats' | 'panel-tls' | 'panel-focus' | 'panel-draw'
+  | 'panel-stats' | 'panel-tls' | 'panel-focus' | 'panel-draw' | 'panel-display'
   | 'monitor' | 'transactions'
   | 'export-png' | 'export-json'
   | 'save' | 'snapshot' | 'canvases'
@@ -47,6 +47,7 @@ export const HOTKEYS: Hotkey[] = [
   { id: 'panel-filters', combo: 'Shift+F', title: 'Filters', group: 'Panels' },
   { id: 'panel-groups', combo: 'Shift+G', title: 'Groups and hidden', group: 'Panels' },
   { id: 'panel-focus', combo: 'Shift+C', title: 'Focus', group: 'Panels' },
+  { id: 'panel-display', combo: 'Shift+V', title: 'View settings', group: 'Panels' },
   { id: 'panel-legend', combo: 'Shift+L', title: 'Legend', group: 'Panels' },
   { id: 'panel-stats', combo: 'Shift+S', title: 'Graph stats', group: 'Panels' },
   { id: 'panel-tls', combo: 'Shift+I', title: 'IP links', group: 'Panels' },

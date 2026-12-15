@@ -34,11 +34,12 @@ import { displayAddress, nativeSymbol } from '../lib/chain';
 import { BlockSpanText } from './BlockSpanText';
 import { CopyAddress } from './CopyAddress';
 
-export type WorkspacePanel = 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline' | 'entities' | 'interplay' | 'registry' | 'claims';
+export type WorkspacePanel = 'display' | 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline' | 'entities' | 'interplay' | 'registry' | 'claims';
 
-export const WORKSPACE_PANELS: WorkspacePanel[] = ['addresses', 'advanced', 'timeline', 'filters', 'groups', 'entities', 'interplay', 'registry', 'claims', 'focus', 'legend', 'stats', 'tls', 'draw'];
+export const WORKSPACE_PANELS: WorkspacePanel[] = ['addresses', 'advanced', 'display', 'timeline', 'filters', 'groups', 'entities', 'interplay', 'registry', 'claims', 'focus', 'legend', 'stats', 'tls', 'draw'];
 
 export const WORKSPACE_TITLES: Record<WorkspacePanel, string> = {
+  display: 'View settings',
   advanced: 'Block range',
   addresses: 'Addresses',
   filters: 'Filters',
@@ -79,6 +80,7 @@ interface Props {
   focusPanel?: ReactNode;
   timelinePanel?: ReactNode;
   drawPanel?: ReactNode;
+  displayPanel?: ReactNode;
   entitiesPanel?: ReactNode;
   interplayPanel?: ReactNode;
   registryPanel?: ReactNode;
@@ -120,6 +122,7 @@ export function WorkspacePanelBody({
   focusPanel,
   timelinePanel,
   drawPanel,
+  displayPanel,
   entitiesPanel,
   interplayPanel,
   registryPanel,
@@ -195,6 +198,8 @@ export function WorkspacePanelBody({
       return <>{timelinePanel}</>;
     case 'draw':
       return <>{drawPanel}</>;
+    case 'display':
+      return <>{displayPanel}</>;
     case 'entities':
       return <>{entitiesPanel}</>;
     case 'interplay':

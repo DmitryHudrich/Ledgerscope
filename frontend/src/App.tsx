@@ -23,10 +23,10 @@ import { DetailsDrawer } from './components/DetailsDrawer';
 import { EdgeInspector } from './components/ContextInspector';
 import { MultiInspector } from './components/multi/MultiInspector';
 import {
-  IconArrow, IconBuilding, IconDownload, IconEllipse, IconEye, IconFilter, IconFit, IconFlow, IconFolder, IconFreeze, IconNewCanvas,
-  IconGroups, IconImport, IconInbox, IconJson, IconLabels, IconLegend, IconLine, IconOverview, IconPencil, IconPointer, IconPulse,
+  IconArrow, IconBuilding, IconDownload, IconEllipse, IconEye, IconFilter, IconFit, IconFolder, IconFreeze, IconNewCanvas,
+  IconGroups, IconImport, IconInbox, IconJson, IconLegend, IconLine, IconOverview, IconPencil, IconPointer, IconPulse,
   IconRectangle, IconRows, IconSave, IconSearch, IconServer, IconSettings, IconShare, IconSnapshot, IconTag, IconTarget,
-  IconPin, IconText, IconTimeline, IconUnpin, IconUsers, IconZoomIn, IconZoomOut,
+  IconGraph, IconLanes, IconPin, IconText, IconTimeline, IconUnpin, IconUsers, IconZoomIn, IconZoomOut,
 } from './components/Icons';
 import { DockArea, type DockWindow } from './components/dock/DockArea';
 import { createDockStore, isShown, useDockStore, type DockLayout } from './components/dock/layout';
@@ -46,6 +46,8 @@ import { TopBar } from './components/TopBar';
 import { getFilterActivity } from './components/filterActivity';
 import { RpcConfirm } from './components/RpcConfirm';
 import { CommandPalette, type Command } from './components/CommandPalette';
+import { DisplayPanel } from './components/DisplayPanel';
+import { readViewSettings, writeViewSettings } from './lib/viewSettings';
 import { ShortcutsHelp } from './components/ShortcutsHelp';
 import { CanvasSearch } from './components/CanvasSearch';
 import { searchNodes } from './lib/nodeSearch';
@@ -75,7 +77,8 @@ import { MonitorPanel } from './components/monitor/MonitorPanel';
 import { BuildProgress } from './components/monitor/BuildProgress';
 import { ScanProgress } from './components/monitor/ScanProgress';
 import { Button, Kbd, Panel, cx } from './components/ui';
-import { GraphCanvas, type CanvasEntityLink, type GraphHandle } from './graph/GraphCanvas';
+import { GraphCanvas, type CanvasEntityLink, type CanvasLayout, type GraphHandle } from './graph/GraphCanvas';
+import { createHoverBus } from './graph/hoverBus';
 import { DEFAULT_ANNOTATION_STYLE, type Annotation, type AnnotationStyle, type AnnotationTool } from './graph/annotations';
 import { DIM, type LabelMode } from './graph/draw';
 import { getNodeDisplayName, truncateCanvasLabel } from './graph/labels';
@@ -83,6 +86,7 @@ import {
   DEFAULT_FILTERS,
   EMPTY_MODEL,
   buildGraph,
+  detachedModel,
   positionsOf,
   withoutNodes,
   type GraphFilters,
@@ -124,6 +128,7 @@ function readAnnotations(): Annotation[] {
 }
 
 const WORKSPACE_ICONS: Record<WorkspacePanel, React.ReactNode> = {
+  display: <IconEye />,
   addresses: <IconSearch />,
   advanced: <IconFit />,
   timeline: <IconTimeline />,
@@ -140,12 +145,28 @@ const WORKSPACE_ICONS: Record<WorkspacePanel, React.ReactNode> = {
   claims: <IconInbox />,
 };
 
+type CanvasKind = CanvasLayout | 'entities';
+const CANVAS_WINDOW: Record<CanvasKind, string> = { graph: 'canvas-graph', timeline: 'canvas-timeline', entities: 'canvas-entities' };
+const CANVAS_KINDS: CanvasKind[] = ['graph', 'timeline', 'entities'];
+const CANVAS_CAMERA_KEY: Record<CanvasKind, string | undefined> = {
+  graph: undefined,
+  timeline: 'ledgerscope.camera.timeline',
+  entities: 'ledgerscope.camera.entities',
+};
+const NO_ANNOTATIONS: Annotation[] = [];
+const NO_GROUPS: GraphGroup[] = [];
+const canvasHover = createHoverBus();
+const ignoreAnnotations = () => undefined;
+
 const DOCK_DEFAULTS: DockLayout = {
   groups: [
-    { id: 'workspace', tabs: [...WORKSPACE_PANELS], active: 'addresses', mode: 'floating', edge: 'left', col: 0, width: 300, height: 240, share: 1, rect: { x: 8, y: 6, w: 300, h: 640 }, z: 1 },
-    { id: 'inspector', tabs: ['inspector'], active: 'inspector', mode: 'docked', edge: 'right', col: 0, width: 264, height: 280, share: 1, rect: { x: 100_000, y: 8, w: 300, h: 600 }, z: 2 },
-    { id: 'monitor', tabs: ['monitor'], active: 'monitor', mode: 'docked', edge: 'bottom', col: 0, width: 420, height: 220, share: 1, rect: { x: 100_000, y: 8, w: 520, h: 640 }, z: 3 },
-    { id: 'transactions', tabs: ['transactions'], active: 'transactions', mode: 'docked', edge: 'bottom', col: 0, width: 420, height: 220, share: 1, rect: { x: 100_000, y: 100_000, w: 820, h: 320 }, z: 4 },
+    { id: 'canvas-graph', tabs: ['canvas-graph'], active: 'canvas-graph', mode: 'docked', edge: 'center', col: 0, width: 640, height: 420, share: 1.6, span: 1, rect: { x: 120, y: 48, w: 760, h: 520 }, z: 5 },
+    { id: 'canvas-timeline', tabs: ['canvas-timeline'], active: 'canvas-timeline', mode: 'docked', edge: 'center', col: 0, width: 640, height: 320, share: 1, span: 1, rect: { x: 160, y: 120, w: 820, h: 380 }, z: 6 },
+    { id: 'canvas-entities', tabs: ['canvas-entities'], active: 'canvas-entities', mode: 'docked', edge: 'center', col: 0, width: 640, height: 360, share: 1, span: 1, rect: { x: 200, y: 160, w: 760, h: 460 }, z: 7 },
+    { id: 'workspace', tabs: [...WORKSPACE_PANELS], active: 'addresses', mode: 'floating', edge: 'left', col: 0, width: 300, height: 240, share: 1, span: 1, rect: { x: 8, y: 6, w: 300, h: 640 }, z: 1 },
+    { id: 'inspector', tabs: ['inspector'], active: 'inspector', mode: 'docked', edge: 'right', col: 0, width: 264, height: 280, share: 1, span: 1, rect: { x: 100_000, y: 8, w: 300, h: 600 }, z: 2 },
+    { id: 'monitor', tabs: ['monitor'], active: 'monitor', mode: 'docked', edge: 'bottom', col: 0, width: 420, height: 220, share: 1, span: 1, rect: { x: 100_000, y: 8, w: 520, h: 640 }, z: 3 },
+    { id: 'transactions', tabs: ['transactions'], active: 'transactions', mode: 'docked', edge: 'bottom', col: 0, width: 420, height: 220, share: 1, span: 1, rect: { x: 100_000, y: 100_000, w: 820, h: 320 }, z: 4 },
   ],
   pinned: ['transactions'],
   collapsed: [],
@@ -211,13 +232,17 @@ const HEALTH_TITLE: Record<Health, string> = {
 };
 const LABEL_CHUNK = 200;
 
-type DisplayMode = 'addresses' | 'entities' | 'registry' | 'timeline';
+type DisplayMode = 'addresses' | 'entities';
+
+const LABEL_OPTIONS = [
+  { id: 'auto', title: 'Auto', hint: 'Show labels that fit at the current zoom' },
+  { id: 'all', title: 'Always', hint: 'Show every label' },
+  { id: 'none', title: 'Off', hint: 'Hide all labels' },
+];
 
 const DISPLAY_TITLE: Record<DisplayMode, string> = {
   addresses: 'Addresses',
   entities: 'Entities',
-  registry: 'Entities only',
-  timeline: 'Timeline',
 };
 
 function urlParam(name: string): string | null {
@@ -343,6 +368,7 @@ export default function App() {
   const selectedLinkId = selectedLinkIds.size === 1 ? [...selectedLinkIds][0] : null;
   const setSelectedLinkId = useCallback((id: string | null) => setSelectedLinkIds(id === null ? new Set() : new Set([id])), []);
   const [marked, setMarked] = useState<{ nodes: Set<string>; links: Set<string> }>(() => ({ nodes: new Set(persisted.markedNodes), links: new Set(persisted.markedLinks) }));
+  const initialView = useMemo(readViewSettings, []);
   const [traceMode, setTraceMode] = useState(persisted.traceMode);
   const hasMarks = marked.nodes.size > 0 || marked.links.size > 0;
   const [removedNodeIds, setRemovedNodeIds] = useState<Set<string>>(() => new Set());
@@ -353,10 +379,10 @@ export default function App() {
   const [annotations, setAnnotations] = useState<Annotation[]>(readAnnotations);
   const [annotationTool, setAnnotationTool] = useState<AnnotationTool>('select');
   const [annotationStyle, setAnnotationStyle] = useState<AnnotationStyle>(DEFAULT_ANNOTATION_STYLE);
-  const [labelMode, setLabelMode] = useState<LabelMode>('auto');
-  const [showFlow, setShowFlow] = useState(true);
-  const [showTransfers, setShowTransfers] = useState(true);
-  const [showEntityLinks, setShowEntityLinks] = useState(true);
+  const [labelMode, setLabelMode] = useState<LabelMode>(initialView.labelMode);
+  const [showFlow, setShowFlow] = useState(initialView.showFlow);
+  const [showTransfers, setShowTransfers] = useState(initialView.showTransfers);
+  const [showEntityLinks, setShowEntityLinks] = useState(initialView.showEntityLinks);
   const [initialOutlines] = useState(readOutlines);
   const [showEntityOutlines, setShowEntityOutlines] = useState(initialOutlines.all);
   const [outlinedEntityIds, setOutlinedEntityIds] = useState<Set<string>>(initialOutlines.ids);
@@ -368,8 +394,18 @@ export default function App() {
     }
   }, [showEntityOutlines, outlinedEntityIds]);
   const [hiddenEntityIds, setHiddenEntityIds] = useState<Set<string>>(() => new Set());
-  const [displayMode, setDisplayMode] = useState<DisplayMode>('addresses');
-  const collapsed = displayMode === 'entities' || displayMode === 'registry';
+  const [displayMode, setDisplayMode] = useState<DisplayMode>(initialView.displayMode);
+  const [timeline, setTimeline] = useState(initialView.timeline);
+  const [entitiesView, setEntitiesView] = useState(initialView.entitiesView);
+  const [graphView, setGraphView] = useState(initialView.graphView);
+  const [blockStripes, setBlockStripes] = useState(initialView.blockStripes);
+  const [blockNumbers, setBlockNumbers] = useState(initialView.blockNumbers);
+  const [blockFull, setBlockFull] = useState(initialView.blockFull);
+  const [blockUniform, setBlockUniform] = useState(initialView.blockUniform);
+  useEffect(() => {
+    writeViewSettings({ displayMode, timeline, entitiesView, graphView, blockStripes, blockNumbers, blockFull, blockUniform, labelMode, showFlow, showTransfers, showEntityLinks });
+  }, [displayMode, timeline, entitiesView, graphView, blockStripes, blockNumbers, blockFull, blockUniform, labelMode, showFlow, showTransfers, showEntityLinks]);
+  const collapsed = displayMode === 'entities';
   const [linkTool, setLinkTool] = useState(true);
   const [relating, setRelating] = useState<{ from: EntityRef; to: EntityRef } | null>(null);
   const [reportMode, setReportMode] = useState<ReportMode | null>(null);
@@ -410,6 +446,12 @@ export default function App() {
   const openPanel = useCallback((id: WorkspacePanel) => {
     setOpenPanels((current) => (current.includes(id) ? current : [...current, id]));
     dockStore.dispatch({ type: 'activate', id });
+  }, []);
+  const showCanvas = useCallback((layout: CanvasKind, on: boolean) => {
+    if (layout === 'graph') setGraphView(on);
+    else if (layout === 'timeline') setTimeline(on);
+    else setEntitiesView(on);
+    if (on) dockStore.dispatch({ type: 'activate', id: CANVAS_WINDOW[layout] });
   }, []);
   const closePanel = useCallback((id: WorkspacePanel) => {
     setOpenPanels((current) => current.filter((panel) => panel !== id));
@@ -459,7 +501,39 @@ export default function App() {
   const addressForm = useAddressForm();
   const loadStartedAt = useRef(0);
 
-  const graph = useRef<GraphHandle | null>(null);
+  const graphCanvas = useRef<GraphHandle | null>(null);
+  const timelineCanvas = useRef<GraphHandle | null>(null);
+  const entitiesCanvas = useRef<GraphHandle | null>(null);
+  const canvasHandles: Record<CanvasKind, { current: GraphHandle | null }> = { graph: graphCanvas, timeline: timelineCanvas, entities: entitiesCanvas };
+  const focusedCanvas = useRef<CanvasKind>('graph');
+  const openWindowsRef = useRef<string[]>([]);
+  const graph = useMemo(() => {
+    const handleOf = (layout: CanvasKind) => canvasHandles[layout].current;
+    const shown = (layout: CanvasKind) => isShown(dockStore.getState(), new Set(openWindowsRef.current), CANVAS_WINDOW[layout]);
+    const order = (): CanvasKind[] => [focusedCanvas.current, ...CANVAS_KINDS.filter((layout) => layout !== focusedCanvas.current)];
+    const primary = () => {
+      const layouts = order();
+      const visible = layouts.find((layout) => shown(layout) && handleOf(layout));
+      return visible ? handleOf(visible) : layouts.map(handleOf).find((handle) => handle) ?? null;
+    };
+    const current: GraphHandle = {
+      fit: () => primary()?.fit(),
+      zoomBy: (factor) => primary()?.zoomBy(factor),
+      centerOn: (id) => {
+        for (const layout of CANVAS_KINDS) if (shown(layout)) handleOf(layout)?.centerOn(id);
+      },
+      reheat: () => {
+        graphCanvas.current?.reheat();
+        entitiesCanvas.current?.reheat();
+      },
+      unpinAll: () => {
+        for (const layout of CANVAS_KINDS) handleOf(layout)?.unpinAll();
+      },
+      exportPng: (filename) => primary()?.exportPng(filename),
+      snapshot: (keep) => (graphCanvas.current ?? timelineCanvas.current)?.snapshot(keep) ?? null,
+    };
+    return { current };
+  }, []);
   const annotationUndo = useRef<Annotation[][]>([]);
   const annotationRedo = useRef<Annotation[][]>([]);
   const annotationsRef = useRef(annotations);
@@ -580,9 +654,30 @@ export default function App() {
     [addressModel, entityHiddenNodes],
   );
   const model = useMemo(
-    () => (collapsed ? collapseByEntity(shownAddressModel, graphEntities.owner, displayMode === 'registry') : shownAddressModel),
-    [shownAddressModel, collapsed, displayMode, graphEntities.owner],
+    () => (collapsed ? collapseByEntity(shownAddressModel, graphEntities.owner) : shownAddressModel),
+    [shownAddressModel, collapsed, graphEntities.owner],
   );
+  const entitiesAvailable = !!account.me && !publicView && !!account.config?.enabled;
+  const entitiesShown = entitiesView && entitiesAvailable;
+  const entitiesNodes = useRef<ReadonlyMap<string, GraphModel['nodes'][number]>>(new Map());
+  const entitiesModel = useMemo(() => {
+    if (!entitiesShown) return EMPTY_MODEL;
+    const next = detachedModel(collapseByEntity(shownAddressModel, graphEntities.owner, true), entitiesNodes.current);
+    entitiesNodes.current = next.byId;
+    return next;
+  }, [entitiesShown, shownAddressModel, graphEntities.owner]);
+  const entitiesInfo = useMemo(() => {
+    const map = new Map<string, GraphEntity[]>();
+    for (const graph of graphEntities.data?.entities ?? []) map.set(entityNodeId(graph.entity.id), [graph]);
+    return map;
+  }, [graphEntities.data]);
+  const timelineNodes = useRef<ReadonlyMap<string, GraphModel['nodes'][number]>>(new Map());
+  const timelineModel = useMemo(() => {
+    if (!timeline) return EMPTY_MODEL;
+    const next = detachedModel(model, timelineNodes.current);
+    timelineNodes.current = next.byId;
+    return next;
+  }, [model, timeline]);
   const entityGroups = useMemo<GraphGroup[]>(() => {
     if ((!showEntityOutlines && outlinedEntityIds.size === 0) || collapsed || publicView) return [];
     const out: GraphGroup[] = [];
@@ -660,17 +755,8 @@ export default function App() {
     if (a.id === b.id) return;
     setRelating({ from: a, to: b });
   }, [entityRefOf]);
-  const canvasEntityLinks = useMemo<CanvasEntityLink[]>(() => {
-    if ((!showEntityLinks && displayMode !== 'registry') || publicView || !graphEntities.data) return [];
-    const anchor = (entityId: string): string | null => {
-      if (collapsed) {
-        const id = entityNodeId(entityId);
-        return model.byId.has(id) ? id : null;
-      }
-      const members = entityMembers.get(entityId);
-      if (!members || members.length === 0) return null;
-      return members.reduce((best, id) => ((model.byId.get(id)?.degree ?? 0) > (model.byId.get(best)?.degree ?? 0) ? id : best));
-    };
+  const relationLinks = useCallback((anchor: (entityId: string) => string | null): CanvasEntityLink[] => {
+    if (!graphEntities.data) return [];
     const bundles = new Map<string, CanvasEntityLink>();
     for (const link of graphEntities.data.links) {
       if (link.kind !== 'relation') continue;
@@ -688,10 +774,29 @@ export default function App() {
       }
     }
     return [...bundles.values()];
-  }, [displayMode, entityMembers, graphEntities.data, model, publicView, showEntityLinks]);
+  }, [graphEntities.data]);
+  const canvasEntityLinks = useMemo<CanvasEntityLink[]>(() => {
+    if (!showEntityLinks || publicView) return [];
+    return relationLinks((entityId) => {
+      if (collapsed) {
+        const id = entityNodeId(entityId);
+        return model.byId.has(id) ? id : null;
+      }
+      const members = entityMembers.get(entityId);
+      if (!members || members.length === 0) return null;
+      return members.reduce((best, id) => ((model.byId.get(id)?.degree ?? 0) > (model.byId.get(best)?.degree ?? 0) ? id : best));
+    });
+  }, [collapsed, entityMembers, model, publicView, relationLinks, showEntityLinks]);
+  const entitiesLinks = useMemo<CanvasEntityLink[]>(() => relationLinks((entityId) => {
+    const id = entityNodeId(entityId);
+    return entitiesModel.byId.has(id) ? id : null;
+  }), [entitiesModel, relationLinks]);
   const nodeLabels = useMemo(() => new Map(
     model.nodes.map((node) => [node.id, truncateCanvasLabel(getNodeDisplayName(node))] as const),
   ), [model]);
+  const entitiesLabels = useMemo(() => new Map(
+    entitiesModel.nodes.map((node) => [node.id, truncateCanvasLabel(getNodeDisplayName(node))] as const),
+  ), [entitiesModel]);
 
   useEffect(() => {
     modelRef.current = model;
@@ -1727,8 +1832,9 @@ export default function App() {
       { id: 'entity-links', group: 'View', title: showEntityLinks ? 'Hide entity data links' : 'Show entity data links', run: () => setShowEntityLinks((value) => !value) },
       { id: 'mode-addresses', group: 'View', title: 'Display: addresses', run: () => setDisplayMode('addresses') },
       { id: 'mode-entities', group: 'View', title: 'Display: one node per entity', run: () => setDisplayMode('entities') },
-      { id: 'mode-registry', group: 'View', title: 'Display: entities only, link them by dragging', run: () => setDisplayMode('registry') },
-      { id: 'mode-timeline', group: 'View', title: 'Display: timeline', run: () => setDisplayMode('timeline') },
+      { id: 'graph-view', group: 'View', title: graphView ? 'Close the graph panel' : 'Open the graph panel', run: () => showCanvas('graph', !graphView) },
+      { id: 'timeline', group: 'View', title: timeline ? 'Close the timeline panel' : 'Open the timeline panel', run: () => showCanvas('timeline', !timeline) },
+      ...(entitiesAvailable ? [{ id: 'entities-view', group: 'View', title: entitiesView ? 'Close the entities panel' : 'Open the entities panel', run: () => showCanvas('entities', !entitiesView) }] : []),
       { id: 'sweep', group: 'Graph', title: 'Sweep all transactions in the block range', run: sweepBlocks },
       ...(screenerChain ? [{ id: 'screener', group: 'Graph', title: `Import wallet activity from ${screenerChain.screener}`, run: () => setScreenerOpen(true) }] : []),
       ...(hasTaint ? [{ id: 'taint-clear', group: 'Graph', title: 'Clear taint layer', run: clearTaint }] : []),
@@ -1781,7 +1887,7 @@ export default function App() {
       const hotkey = paletteHotkeys[command.id];
       return hotkey && !command.keys ? { ...command, keys: hotkeyLabel(hotkey) } : command;
     });
-  }, [account.me, account.config?.enabled, accountAction, clearTaint, exportJson, frozen, hasTaint, monitorOpen, newEmptyCanvas, openPanel, screenerChain, setTheme, showEntityLinks, showEntityOutlines, showFlow, showTransfers, sweepBlocks, theme]);
+  }, [account.me, account.config?.enabled, accountAction, clearTaint, exportJson, frozen, hasTaint, monitorOpen, newEmptyCanvas, openPanel, screenerChain, setTheme, showEntityLinks, showEntityOutlines, showFlow, showTransfers, showCanvas, sweepBlocks, theme, timeline, graphView]);
 
   const openEntity = useCallback((id: string) => {
     setEntityTarget(id);
@@ -1889,17 +1995,23 @@ export default function App() {
     setNotice(typeof target === 'string' ? 'Added to the group.' : `Group “${target.name.trim() || 'new'}” created.`);
   }, []);
 
-  const selectedNode = selectedId ? (model.byId.get(selectedId) ?? null) : null;
-  const selectedLink = selectedLinkId ? (model.links.find((link) => link.id === selectedLinkId) ?? null) : null;
+  const selectedNode = selectedId ? (model.byId.get(selectedId) ?? entitiesModel.byId.get(selectedId) ?? null) : null;
+  const selectedLink = selectedLinkId
+    ? (model.links.find((link) => link.id === selectedLinkId) ?? entitiesModel.links.find((link) => link.id === selectedLinkId) ?? null)
+    : null;
   const hasGraph = model.nodes.length > 0;
 
   const inspectorOpen = !!selectedNode || selectedIds.size > 1 || !!selectedLink || inspectorKept || pinned.includes('inspector');
   const openWindows: string[] = [
+    ...(graphView ? [CANVAS_WINDOW.graph] : []),
+    ...(timeline ? [CANVAS_WINDOW.timeline] : []),
+    ...(entitiesShown ? [CANVAS_WINDOW.entities] : []),
     ...openPanels,
     ...(inspectorOpen ? ['inspector'] : []),
     ...(monitorOpen ? ['monitor'] : []),
     ...(hasGraph && sheetOpen ? ['transactions'] : []),
   ];
+  openWindowsRef.current = openWindows;
   const toggleWindow = (id: string, isOpen: boolean, open: () => void, close: () => void) => {
     if (isOpen && isShown(dockStore.getState(), new Set(openWindows), id)) {
       close();
@@ -1927,7 +2039,6 @@ export default function App() {
     ['pencil', 'Pencil', <IconPencil key="pencil" />, 'P'],
   ];
   const labelCycle: Record<LabelMode, LabelMode> = { auto: 'all', all: 'none', none: 'auto' };
-  const labelTitle: Record<LabelMode, string> = { auto: 'Labels: automatic', all: 'Labels: always on', none: 'Labels: off' };
   const editable = !canvas || canvas.access !== 'view';
   const canvasStatus = autosaveFailed
     ? 'autosave failed'
@@ -1939,6 +2050,17 @@ export default function App() {
           ? 'saved'
           : null;
   const accountOn = !!account.config?.enabled;
+  const displayModes = (['addresses', 'entities'] as DisplayMode[])
+    .filter((mode) => mode !== 'entities' || entitiesAvailable)
+    .map((mode) => ({
+      id: mode,
+      title: DISPLAY_TITLE[mode],
+      hint: {
+        addresses: 'Every address is a node',
+        entities: 'The addresses of one entity collapse into a single node',
+      }[mode],
+      icon: mode === 'entities' ? <IconBuilding /> : <IconPointer />,
+    }));
   const railGroups: RailGroup[] = [
     {
       id: 'investigate',
@@ -1985,7 +2107,7 @@ export default function App() {
       id: 'view',
       label: 'View',
       icon: <IconEye />,
-      active: openPanels.includes('focus') || openPanels.includes('legend') || openPanels.includes('stats') || openPanels.includes('tls'),
+      active: openPanels.includes('display') || openPanels.includes('focus') || openPanels.includes('legend') || openPanels.includes('stats') || openPanels.includes('tls'),
       items: [
         { id: 'zoom-in', label: 'Zoom in', icon: <IconZoomIn />, keys: hotkeyLabel('zoom-in'), disabled: !hasGraph, onClick: () => graph.current?.zoomBy(1.35) },
         { id: 'zoom-out', label: 'Zoom out', icon: <IconZoomOut />, keys: hotkeyLabel('zoom-out'), disabled: !hasGraph, onClick: () => graph.current?.zoomBy(1 / 1.35) },
@@ -1994,30 +2116,9 @@ export default function App() {
         { id: 'freeze', label: frozen ? 'Resume layout' : 'Freeze layout', icon: <IconFreeze />, keys: 'Space', active: frozen, disabled: !hasGraph, onClick: () => setFrozen(!frozen) },
         { id: 'unpin', label: 'Unpin dragged nodes', icon: <IconUnpin />, keys: hotkeyLabel('unpin'), disabled: !hasGraph, onClick: () => graph.current?.unpinAll() },
         { id: 'mark-selection', label: 'Mark selection', icon: <IconPin />, keys: hotkeyLabel('mark-selection'), hint: 'Keep the selected nodes and edges green; marking them again unmarks', disabled: !hasGraph || (selectedIds.size === 0 && selectedLinkIds.size === 0), onClick: toggleMark },
-        { id: 'trace-mode', label: 'Manual trace mode', icon: <IconFocus />, hint: 'Dim everything except the marked nodes and edges', active: traceMode, disabled: !hasGraph, onClick: () => setTraceMode(!traceMode) },
         { id: 'clear-marks', label: 'Clear marks', icon: <IconUnpin />, disabled: !hasMarks, onClick: () => setMarked({ nodes: new Set(), links: new Set() }) },
         'separator',
-        { id: 'flow', label: showFlow ? 'Hide flow animation' : 'Show flow animation', icon: <IconFlow />, keys: hotkeyLabel('flow'), active: showFlow, disabled: !hasGraph, onClick: () => setShowFlow(!showFlow) },
-        { id: 'labels', label: labelTitle[labelMode], icon: <IconLabels />, keys: hotkeyLabel('labels'), active: labelMode === 'all', disabled: !hasGraph, onClick: () => setLabelMode(labelCycle[labelMode]) },
-        { id: 'transfers', label: showTransfers ? 'Hide money flows' : 'Show money flows', icon: <IconLine />, active: showTransfers, disabled: !hasGraph, onClick: () => setShowTransfers(!showTransfers) },
-        ...(accountOn && account.me && !publicView
-          ? [{ id: 'entity-outlines', label: showEntityOutlines ? 'Hide entity outlines' : 'Outline entities', icon: <IconGroups />, active: showEntityOutlines, disabled: !hasGraph || collapsed, onClick: () => setShowEntityOutlines(!showEntityOutlines) } as RailEntry,
-            { id: 'entity-links', label: showEntityLinks ? 'Hide entity data links' : 'Show entity data links', icon: <IconUsers />, active: showEntityLinks, disabled: !hasGraph, onClick: () => setShowEntityLinks(!showEntityLinks) } as RailEntry]
-          : []),
-        'separator',
-        ...(['addresses', 'entities', 'registry', 'timeline'] as DisplayMode[])
-          .filter((mode) => (mode !== 'entities' && mode !== 'registry') || (accountOn && !!account.me && !publicView))
-          .map((mode): RailEntry => ({
-            id: `mode-${mode}`,
-            label: `Display: ${DISPLAY_TITLE[mode].toLowerCase()}`,
-            icon: mode === 'timeline' ? <IconTimeline /> : mode === 'entities' ? <IconBuilding /> : mode === 'registry' ? <IconUsers /> : <IconPointer />,
-            active: displayMode === mode,
-            disabled: !hasGraph,
-            onClick: () => setDisplayMode(mode),
-          })),
-        ...(chainFamily() === 'tron'
-          ? [{ id: 'address-form', label: addressForm === 'hex' ? 'Addresses: hex, switch to base58' : 'Addresses: base58, switch to hex', icon: <span className="font-mono-ui text-[11px] font-semibold">{addressForm === 'hex' ? '0x' : 'T'}</span>, active: addressForm === 'hex', onClick: () => setAddressForm(addressForm === 'hex' ? 'auto' : 'hex') } as RailEntry]
-          : []),
+        panelItem('display', 'View settings…', <IconEye />, { hint: 'Display mode, labels, edges and entity overlays' }),
         'separator',
         panelItem('focus', 'Focus…', <IconFocus />, { active: openPanels.includes('focus') || focus.enabled }),
         panelItem('legend', 'Legend', <IconLegend />),
@@ -2216,6 +2317,38 @@ export default function App() {
         />
       )}
       claimsPanel={panel === 'claims' && account.me && <ClaimsPanel me={account.me} onOpenEntity={openEntity} />}
+      displayPanel={panel === 'display' && (
+        <DisplayPanel
+          enabled={hasGraph || shownAddressModel.nodes.length > 0 || roots.length > 0}
+          modes={displayModes}
+          mode={displayMode}
+          onModeChange={(id) => setDisplayMode(id as DisplayMode)}
+          labels={LABEL_OPTIONS}
+          labelMode={labelMode}
+          onLabelModeChange={(id) => setLabelMode(id as LabelMode)}
+          layoutToggles={[
+            { id: 'graph-view', label: 'Graph panel', hint: 'The force-directed graph of addresses and transfers', checked: graphView, onChange: (on: boolean) => showCanvas('graph', on) },
+            { id: 'timeline', label: 'Timeline panel', hint: 'A second panel with the graph laid out along block time: one row per wallet, every transaction a vertical line', checked: timeline, onChange: (on: boolean) => showCanvas('timeline', on) },
+            ...(entitiesAvailable ? [{ id: 'entities-view', label: 'Entities panel', hint: 'A separate panel with only entities: link them by dragging one onto another', checked: entitiesView, onChange: (on: boolean) => showCanvas('entities', on) }] : []),
+            { id: 'block-stripes', label: 'Block stripes', hint: 'Translucent stripes that tell neighbouring blocks apart', checked: blockStripes, disabled: !timeline, onChange: setBlockStripes },
+            { id: 'block-uniform', label: 'Equal block width', hint: 'Give every block the width of the widest one', checked: blockUniform, disabled: !timeline, onChange: setBlockUniform },
+            { id: 'block-numbers', label: 'Block numbers', hint: 'Write a faint large block number in the middle of every block', checked: blockNumbers, disabled: !timeline, onChange: setBlockNumbers },
+            { id: 'block-full', label: 'Full block number', hint: 'Off shows only the digits that change during the investigation', checked: blockFull, disabled: !timeline || !blockNumbers, onChange: setBlockFull },
+          ]}
+          toggles={[
+            { id: 'flow', label: 'Flow animation', hint: 'Animate movement along edges', checked: showFlow, onChange: setShowFlow },
+            { id: 'transfers', label: 'Money flows', hint: 'Draw transfer edges between addresses', checked: showTransfers, onChange: setShowTransfers },
+          ]}
+          markToggles={[
+            { id: 'trace-mode', label: 'Manual trace mode', hint: 'Dim everything except the marked nodes and edges', checked: traceMode, onChange: setTraceMode },
+          ]}
+          entityToggles={accountOn && account.me && !publicView ? [
+            { id: 'outlines', label: 'Outline entities', hint: 'Draw an outline around the addresses of every entity', checked: showEntityOutlines, disabled: collapsed, onChange: setShowEntityOutlines },
+            { id: 'links', label: 'Entity data links', hint: 'Dashed lines between entities that are related or share identity data', checked: showEntityLinks, onChange: setShowEntityLinks },
+          ] : []}
+          addressForm={chainFamily() === 'tron' ? { hex: addressForm === 'hex', onChange: (hex) => setAddressForm(hex ? 'hex' : 'auto') } : undefined}
+        />
+      )}
       drawPanel={panel === 'draw' && <AnnotatePanel tool={annotationTool} style={annotationStyle} onStyleChange={setAnnotationStyle} />}
       advancedPanel={panel === 'advanced' && (
         <BlockRangePanel
@@ -2377,6 +2510,7 @@ export default function App() {
           onShowTransactions={() => showTransactions(selectedNode.id, null)}
           onTrace={publicView ? undefined : () => setTraceSeeds([selectedNode.id])}
           tracing={tracing}
+          chain={chain}
           actionsSlot={(
             <div className="mt-2 grid gap-1.5 border-t border-hairline pt-2">
               <GroupPicker groups={groups} onPick={(target) => groupItems(target, [selectedNode.id], [])} />
@@ -2438,7 +2572,94 @@ export default function App() {
     );
   };
 
+  const renderCanvas = (layout: CanvasKind) => {
+    const main = layout === 'graph';
+    const entities = layout === 'entities';
+    return (
+      <div className="absolute inset-0" onPointerDownCapture={() => { focusedCanvas.current = layout; }}>
+        <GraphCanvas
+          model={main ? model : entities ? entitiesModel : timelineModel}
+          palette={palette}
+          selectedId={selectedId}
+          selectedIds={selectedIds}
+          selectedLinkIds={selectedLinkIds}
+          marked={hasMarks ? marked : null}
+          nodeLabels={entities ? entitiesLabels : nodeLabels}
+          annotationTool={main ? annotationTool : 'select'}
+          annotations={main ? annotations : NO_ANNOTATIONS}
+          onAnnotationsChange={main ? changeAnnotations : ignoreAnnotations}
+          annotationStyle={annotationStyle}
+          searchMatches={searchMatches}
+          deanon={tlsLinks.score}
+          ipLinks={tlsLinks.byAddress}
+          entityInfo={entities ? entitiesInfo : nodeEntities}
+          labelMode={labelMode}
+          showGrid
+          showFlow={showFlow}
+          frozen={frozen}
+          incrementalLayoutVersion={incrementalLayoutVersion}
+          restoredLayoutVersion={main ? restoredLayoutVersion : 0}
+          groups={entities ? NO_GROUPS : canvasGroups}
+          fade={fade}
+          showTransfers={showTransfers}
+          entityLinks={entities ? entitiesLinks : canvasEntityLinks}
+          layout={entities ? 'graph' : layout}
+          blockStripes={blockStripes}
+          blockNumbers={blockNumbers}
+          blockFull={blockFull}
+          blockUniform={blockUniform}
+          onSelect={select}
+          onSelectLink={selectLink}
+          onSelectMany={selectMany}
+          onConnect={(main || entities) && account.me && !publicView ? connectEntities : undefined}
+          connectMode={entities && linkTool}
+          cameraKey={CANVAS_CAMERA_KEY[layout]}
+          hoverBus={canvasHover}
+          handle={canvasHandles[layout]}
+        />
+        {entities && (
+          <div className="pointer-events-none absolute left-2 top-2 z-10 flex items-center gap-1 text-xs text-text-secondary">
+            <Button
+              variant="ghost"
+              className={cx('pointer-events-auto h-7 px-2', linkTool && 'text-accent')}
+              aria-pressed={linkTool}
+              title={linkTool ? 'Dragging an entity onto another relates them. Turn off to move entities.' : 'Dragging moves entities. Hold Alt and drag to relate them.'}
+              onClick={() => setLinkTool(!linkTool)}
+            >
+              {linkTool ? 'Drag to relate: on' : 'Drag to relate: off'}
+            </Button>
+            {entitiesModel.nodes.length === 0 && <span className="px-2">No entities among these addresses yet</span>}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const dockWindows: DockWindow[] = [
+    {
+      id: CANVAS_WINDOW.graph,
+      title: 'Graph',
+      icon: <IconGraph />,
+      keep: true,
+      render: () => renderCanvas('graph'),
+      onClose: () => showCanvas('graph', false),
+    },
+    {
+      id: CANVAS_WINDOW.timeline,
+      title: 'Timeline',
+      icon: <IconLanes />,
+      keep: true,
+      render: () => renderCanvas('timeline'),
+      onClose: () => showCanvas('timeline', false),
+    },
+    {
+      id: CANVAS_WINDOW.entities,
+      title: 'Entities',
+      icon: <IconUsers />,
+      keep: true,
+      render: () => renderCanvas('entities'),
+      onClose: () => showCanvas('entities', false),
+    },
     ...WORKSPACE_PANELS.map((panel): DockWindow => ({
       id: panel,
       title: WORKSPACE_TITLES[panel],
@@ -2495,7 +2716,7 @@ export default function App() {
     ['flow', hasGraph ? () => setShowFlow(!showFlow) : undefined],
     ['labels', hasGraph ? cycleLabels : undefined],
     ['theme', () => setTheme(theme === 'dark' ? 'light' : 'dark')],
-    ['panels-toggle', () => dockStore.dispatch({ type: 'toggleAll', ids: openWindows })],
+    ['panels-toggle', () => dockStore.dispatch({ type: 'toggleAll', ids: openWindows.filter((id) => !CANVAS_KINDS.some((kind) => CANVAS_WINDOW[kind] === id)) })],
     ['panel-addresses', togglePanelHotkey('addresses')],
     ['panel-advanced', togglePanelHotkey('advanced')],
     ['panel-timeline', togglePanelHotkey('timeline')],
@@ -2506,6 +2727,7 @@ export default function App() {
     ['panel-stats', togglePanelHotkey('stats')],
     ['panel-tls', togglePanelHotkey('tls')],
     ['panel-draw', togglePanelHotkey('draw')],
+    ['panel-display', togglePanelHotkey('display')],
     ['monitor', () => toggleWindow('monitor', monitorOpen, () => setMonitorOpen(true), () => setMonitorOpen(false))],
     ['transactions', hasGraph ? () => {
       setSheetScope(null);
@@ -2549,41 +2771,6 @@ export default function App() {
         open={openWindows}
         className="relative min-h-0 flex-1 overflow-hidden bg-plane"
       >
-        <GraphCanvas
-          model={model}
-          palette={palette}
-          selectedId={selectedId}
-          selectedIds={selectedIds}
-          selectedLinkIds={selectedLinkIds}
-          marked={hasMarks ? marked : null}
-          nodeLabels={nodeLabels}
-          annotationTool={annotationTool}
-          annotations={annotations}
-          onAnnotationsChange={changeAnnotations}
-          annotationStyle={annotationStyle}
-          searchMatches={searchMatches}
-          deanon={tlsLinks.score}
-          ipLinks={tlsLinks.byAddress}
-          entityInfo={nodeEntities}
-          labelMode={labelMode}
-          showGrid
-          showFlow={showFlow}
-          frozen={frozen}
-          incrementalLayoutVersion={incrementalLayoutVersion}
-          restoredLayoutVersion={restoredLayoutVersion}
-          groups={canvasGroups}
-          fade={fade}
-          showTransfers={showTransfers}
-          entityLinks={canvasEntityLinks}
-          layout={displayMode === 'timeline' ? 'timeline' : 'graph'}
-          onSelect={select}
-          onSelectLink={selectLink}
-          onSelectMany={selectMany}
-          onConnect={account.me && !publicView && displayMode !== 'timeline' ? connectEntities : undefined}
-          connectMode={displayMode === 'registry' && linkTool}
-          handle={graph}
-        />
-
         {reportMode && (
           <ReportDialog
             mode={reportMode}
@@ -2623,20 +2810,6 @@ export default function App() {
               <Button variant="ghost" className="h-7 px-2" title="Back to addresses" onClick={() => setDisplayMode('addresses')}>
                 {DISPLAY_TITLE[displayMode]} view ×
               </Button>
-            )}
-            {displayMode === 'registry' && (
-              <>
-                <Button
-                  variant="ghost"
-                  className={cx('h-7 px-2', linkTool && 'text-accent')}
-                  aria-pressed={linkTool}
-                  title={linkTool ? 'Dragging an entity onto another relates them. Turn off to move entities.' : 'Dragging moves entities. Hold Alt and drag to relate them.'}
-                  onClick={() => setLinkTool(!linkTool)}
-                >
-                  {linkTool ? 'Drag to relate: on' : 'Drag to relate: off'}
-                </Button>
-                {model.nodes.length === 0 && <span className="px-2">No entities among these addresses yet</span>}
-              </>
             )}
             {!showTransfers && (
               <Button variant="ghost" className="h-7 px-2" onClick={() => setShowTransfers(true)}>Transfers hidden ×</Button>

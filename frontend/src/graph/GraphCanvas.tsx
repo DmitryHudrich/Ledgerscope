@@ -1,4 +1,6 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react';
+import { assignLanes, laneGap } from './timelineLanes';
+import type { HoverBus } from './hoverBus';
 import { useLanguage } from '../i18n';
 import {
   forceCollide,
@@ -26,7 +28,7 @@ import {
   type SceneGroup,
   type Transform,
 } from './draw';
-import { timeScale, type TimeScale } from './timeScale';
+import { slotKey, timeScale, type SlotInput, type TimeScale } from './timeScale';
 import type { GraphGroup } from '../lib/groups';
 import { assetLabel, netFlow, withoutNodes, type GraphLink, type GraphModel, type GraphNode } from './model';
 import type { Annotation, AnnotationKind, AnnotationStyle, AnnotationTool } from './annotations';
@@ -68,6 +70,10 @@ interface Props {
   labelMode: LabelMode;
   showGrid: boolean;
   showFlow: boolean;
+  blockStripes?: boolean;
+  blockNumbers?: boolean;
+  blockFull?: boolean;
+  blockUniform?: boolean;
   frozen: boolean;
   incrementalLayoutVersion: number;
   restoredLayoutVersion?: number;
@@ -81,7 +87,32 @@ interface Props {
   onSelectMany: (ids: Set<string>, mode?: SelectMode) => void;
   onConnect?: (from: string, to: string) => void;
   connectMode?: boolean;
+  cameraKey?: string;
+  hoverBus?: HoverBus;
   handle: RefObject<GraphHandle | null>;
+}
+
+function timelineSlots(links: GraphLink[], nodes: GraphNode[]): SlotInput[] {
+  const slots = new Map<number, SlotInput>();
+  for (const link of links) {
+    for (const edge of link.txs) {
+      if (!edge.timestamp) continue;
+      const key = slotKey(edge.block_number, edge.timestamp);
+      const slot = slots.get(key);
+      if (slot) {
+        slot.count += 1;
+        if (edge.timestamp < slot.stamp) slot.stamp = edge.timestamp;
+      } else {
+        slots.set(key, { block: edge.block_number, stamp: edge.timestamp, count: 1 });
+      }
+    }
+  }
+  for (const node of nodes) {
+    if (node.firstSeen > 0 && node.firstBlock > 0 && !slots.has(node.firstBlock)) {
+      slots.set(node.firstBlock, { block: node.firstBlock, stamp: node.firstSeen, count: 0 });
+    }
+  }
+  return [...slots.values()];
 }
 
 export type CanvasLayout = 'graph' | 'timeline';
@@ -92,6 +123,17 @@ export interface CanvasEntityLink {
   to: string;
   lines: string[];
   relation: boolean;
+}
+
+const linkIndex = new WeakMap<GraphModel, Map<string, GraphLink>>();
+
+function linkById(model: GraphModel, id: string): GraphLink | null {
+  let index = linkIndex.get(model);
+  if (!index) {
+    index = new Map(model.links.map((link) => [link.id, link]));
+    linkIndex.set(model, index);
+  }
+  return index.get(id) ?? null;
 }
 
 const MIN_ZOOM = 0.04;
@@ -193,9 +235,9 @@ function annotationsGeometryBounds(items: Annotation[], transform: Transform) {
 
 const CAMERA_STORAGE_KEY = 'ledgerscope.camera';
 
-function readCamera(): Transform | null {
+function readCamera(key: string): Transform | null {
   try {
-    const raw = JSON.parse(localStorage.getItem(CAMERA_STORAGE_KEY) ?? 'null');
+    const raw = JSON.parse(localStorage.getItem(key) ?? 'null');
     if (!raw || typeof raw !== 'object') return null;
     const { x, y, k } = raw as Record<string, unknown>;
     if (typeof x !== 'number' || typeof y !== 'number' || typeof k !== 'number') return null;
@@ -241,6 +283,10 @@ export function GraphCanvas({
   entityInfo,
   labelMode,
   showGrid,
+  blockStripes = false,
+  blockNumbers = false,
+  blockFull = false,
+  blockUniform = false,
   showFlow,
   frozen,
   incrementalLayoutVersion,
@@ -255,14 +301,17 @@ export function GraphCanvas({
   onSelectMany,
   onConnect,
   connectMode = false,
+  cameraKey = CAMERA_STORAGE_KEY,
+  hoverBus,
   handle,
 }: Props) {
+  const hoverOwner = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
 
   const savedCamera = useRef<Transform | null | undefined>(undefined);
-  if (savedCamera.current === undefined) savedCamera.current = readCamera();
+  if (savedCamera.current === undefined) savedCamera.current = readCamera(cameraKey);
   const restoredCamera = useRef(savedCamera.current !== null);
   const transform = useRef<Transform>(savedCamera.current ? { ...savedCamera.current } : { x: 0, y: 0, k: 1 });
 
@@ -275,19 +324,22 @@ export function GraphCanvas({
       if (next === last) return;
       last = next;
       try {
-        localStorage.setItem(CAMERA_STORAGE_KEY, next);
+        localStorage.setItem(cameraKey, next);
       } catch {
         return;
       }
     }, 400);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [cameraKey]);
   const size = useRef({ width: 0, height: 0, dpr: 1 });
   const simulation = useRef<Simulation<GraphNode, GraphLink> | null>(null);
   const renderedModel = useRef<GraphModel | null>(null);
   const handledLayoutVersion = useRef(incrementalLayoutVersion);
   const handledRestoredVersion = useRef(restoredLayoutVersion);
-  const handledLayout = useRef(layout);
+  const layoutKey = layout === 'timeline' && blockUniform ? 'timeline-uniform' : layout;
+  const handledLayout = useRef(layoutKey);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
 
   const hoveredNode = useRef<GraphNode | null>(null);
   const hoveredLink = useRef<GraphLink | null>(null);
@@ -335,11 +387,24 @@ export function GraphCanvas({
   }), [entityLinks, model, language]);
   const axis = useRef<TimeScale | null>(null);
 
-  const live = useRef({ model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks });
-  live.current = { model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks };
+  const hoverBusRef = useRef(hoverBus);
+  hoverBusRef.current = hoverBus;
+  useEffect(() => {
+    if (!hoverBus) return;
+    const unsubscribe = hoverBus.subscribe(() => {
+      if (hoverBus.get().owner !== hoverOwner) dirty.current = true;
+    });
+    return () => {
+      unsubscribe();
+      hoverBus.set(hoverOwner, null, null);
+    };
+  }, [hoverBus, hoverOwner]);
+
+  const live = useRef({ model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull });
+  live.current = { model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull };
   useEffect(() => {
     dirty.current = true;
-  }, [fade, sceneGroups, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, showTransfers, sceneEntityLinks]);
+  }, [fade, sceneGroups, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull]);
 
   const addressForm = useAddressForm();
   useEffect(() => {
@@ -350,8 +415,8 @@ export function GraphCanvas({
     const nodes = model.nodes;
     const previous = renderedModel.current;
     const fresh = previous ? nodes.filter((node) => !previous.byId.has(node.id)).length : nodes.length;
-    const relaid = handledLayout.current !== layout;
-    handledLayout.current = layout;
+    const relaid = handledLayout.current !== layoutKey;
+    handledLayout.current = layoutKey;
     const reshaped = !relaid && previous !== null && previous.nodes.length > 0 && fresh <= nodes.length * RESHAPE_SHARE;
     const preserveExisting =
       !relaid && (incrementalLayoutVersion !== handledLayoutVersion.current || reshaped) && previous !== null;
@@ -362,6 +427,7 @@ export function GraphCanvas({
     hoveredNode.current = null;
     hoveredLink.current = null;
     setHover(null);
+    hoverBusRef.current?.set(hoverOwner, null, null);
 
     if (nodes.length === 0) {
       simulation.current?.stop();
@@ -383,13 +449,23 @@ export function GraphCanvas({
 
     const huge = nodes.length > HUGE_GRAPH;
     const timeline = layout === 'timeline'
-      ? timeScale(nodes.map((node) => node.firstSeen), Math.min(Math.max(1200, nodes.length * 16), 9000))
+      ? timeScale(timelineSlots(model.links, nodes), blockUniform)
       : null;
     axis.current = timeline;
     if (timeline && !restoring) {
       for (const node of nodes) {
         if (node.fx !== undefined && node.fx !== null) continue;
         if (node.firstSeen > 0) node.x = timeline.x(node.firstSeen);
+      }
+    }
+    const lanes = timeline
+      ? assignLanes(nodes, model.links, laneGap(nodes), (stamp) => timeline.x(stamp), timeline.maxX + 160)
+      : null;
+    if (lanes && timeline && !restoring) {
+      for (const node of nodes) {
+        if (node.fy !== undefined && node.fy !== null) continue;
+        node.y = lanes.get(node.id) ?? node.y;
+        node.x = node.firstSeen > 0 ? timeline.x(node.firstSeen) : timeline.maxX + 160;
       }
     }
     const stepped = nodes.filter((node) => node.taintStep !== null);
@@ -404,22 +480,26 @@ export function GraphCanvas({
           .strength((node) => (node.taintStep === null ? 0.035 : 0.3))
         : forceX(0).strength(0.035);
     const sim = forceSimulation<GraphNode, GraphLink>(nodes)
-      .force(
-        'link',
-        forceLink<GraphNode, GraphLink>(model.links).distance(
-          (link) => 46 + link.source.r + link.target.r + 26 / (1 + link.count),
-        ),
-      )
-      .force(
-        'charge',
-        forceManyBody<GraphNode>()
-          .strength((node) => -110 - node.r * 14)
-          .distanceMax(1200)
-          .theta(huge ? 1.3 : 0.9),
-      )
-      .force('collide', forceCollide<GraphNode>((node) => node.r + 7).iterations(huge ? 1 : 2))
       .force('x', xForce)
-      .force('y', forceY(0).strength(timeline ? 0.06 : 0.035))
+      .force('y', lanes ? forceY<GraphNode>((node) => lanes.get(node.id) ?? 0).strength(1) : forceY(0).strength(0.035));
+    if (!lanes) {
+      sim
+        .force(
+          'link',
+          forceLink<GraphNode, GraphLink>(model.links).distance(
+            (link) => 46 + link.source.r + link.target.r + 26 / (1 + link.count),
+          ),
+        )
+        .force(
+          'charge',
+          forceManyBody<GraphNode>()
+            .strength((node) => -110 - node.r * 14)
+            .distanceMax(1200)
+            .theta(huge ? 1.3 : 0.9),
+        )
+        .force('collide', forceCollide<GraphNode>((node) => node.r + 7).iterations(huge ? 1 : 2));
+    }
+    sim
       .velocityDecay(0.42)
       .alphaDecay(0.045)
       .alphaMin(0.01);
@@ -449,6 +529,16 @@ export function GraphCanvas({
 
     simulation.current = sim;
     sim.on('tick', () => {
+      if (lanes && timeline) {
+        for (const node of nodes) {
+          if (node.fx !== undefined && node.fx !== null) continue;
+          if (node.fy !== undefined && node.fy !== null) continue;
+          node.x = node.firstSeen > 0 ? timeline.x(node.firstSeen) : timeline.maxX + 160;
+          node.y = lanes.get(node.id) ?? node.y;
+          node.vx = 0;
+          node.vy = 0;
+        }
+      }
       dirty.current = true;
     });
 
@@ -461,7 +551,7 @@ export function GraphCanvas({
       sim.on('tick', null);
       sim.stop();
     };
-  }, [incrementalLayoutVersion, restoredLayoutVersion, model, layout]);
+  }, [incrementalLayoutVersion, restoredLayoutVersion, model, layout, layoutKey]);
 
   useEffect(() => {
     const sim = simulation.current;
@@ -481,9 +571,19 @@ export function GraphCanvas({
       const dpr = window.devicePixelRatio || 1;
       canvas.style.width = '100%';
       canvas.style.height = '100%';
+      size.current = { width: rect.width, height: rect.height, dpr };
+      dirty.current = true;
+      if (rect.width === 0 || rect.height === 0) {
+        if (hoveredNode.current || hoveredLink.current) {
+          hoveredNode.current = null;
+          hoveredLink.current = null;
+          setHover(null);
+          hoverBusRef.current?.set(hoverOwner, null, null);
+        }
+        return;
+      }
       const pixelWidth = Math.max(1, Math.round(rect.width * dpr));
       const pixelHeight = Math.max(1, Math.round(rect.height * dpr));
-      size.current = { width: rect.width, height: rect.height, dpr };
       if (canvas.width === pixelWidth && canvas.height === pixelHeight) return;
 
       // Resizing a canvas clears it immediately. Preserve the current pixels
@@ -537,8 +637,11 @@ export function GraphCanvas({
       if (width === 0 || height === 0) return;
 
       const state = live.current;
-      const hoverLink = hoveredLink.current;
-      const active = hoveredNode.current?.id ?? state.selectedId;
+      const shared = hoverBusRef.current?.get();
+      const foreign = shared && shared.owner !== hoverOwner ? shared : null;
+      const hoverNodeId = hoveredNode.current?.id ?? (foreign?.node && state.model.byId.has(foreign.node) ? foreign.node : null);
+      const hoverLink = hoveredLink.current ?? (!hoverNodeId && foreign?.link ? linkById(state.model, foreign.link) : null);
+      const active = hoverNodeId ?? state.selectedId;
 
       if (fitMode.current === 'once' && state.model.nodes.length > 0) {
         const settled = ease(transform.current, fitTarget(state.model, size.current));
@@ -555,7 +658,7 @@ export function GraphCanvas({
           for (const neighbor of state.model.neighbors.get(active) ?? []) nodeIds.add(neighbor);
           for (const link of state.model.linksByNode.get(active) ?? []) linkIds.add(link.id);
         }
-        if (hoverLink && !hoveredNode.current) {
+        if (hoverLink && !hoverNodeId) {
           linkIds.add(hoverLink.id);
           nodeIds.add(hoverLink.source.id);
           nodeIds.add(hoverLink.target.id);
@@ -609,6 +712,9 @@ export function GraphCanvas({
         time,
         showGrid: state.showGrid,
         showFlow: state.showFlow,
+        blockStripes: state.blockStripes,
+        blockNumbers: state.blockNumbers,
+        blockFull: state.blockFull,
         groups: state.sceneGroups,
         fade: state.fade,
         showTransfers: state.showTransfers,
@@ -802,7 +908,7 @@ export function GraphCanvas({
         return;
       }
       const node =
-        event.button === 0 ? findNodeAt(live.current.model, world, transform.current.k) : null;
+        event.button === 0 ? findNodeAt(live.current.model, world, transform.current.k, layoutRef.current === 'timeline' ? axis.current : null) : null;
       const linker = connectRef.current;
       if (node && linker.onConnect && (linker.connectMode || event.altKey)) {
         connecting.current = { from: node, x: point.x, y: point.y, over: null };
@@ -928,7 +1034,7 @@ export function GraphCanvas({
 
       if (connecting.current) {
         const world = toWorld(transform.current, point.x, point.y);
-        const over = findNodeAt(live.current.model, world, transform.current.k);
+        const over = findNodeAt(live.current.model, world, transform.current.k, layoutRef.current === 'timeline' ? axis.current : null);
         connecting.current = { ...connecting.current, x: point.x, y: point.y, over: over && over !== connecting.current.from ? over : null };
         moved += Math.abs(event.movementX) + Math.abs(event.movementY);
         dirty.current = true;
@@ -937,7 +1043,7 @@ export function GraphCanvas({
 
       if (dragNodes && dragOrigin) {
         const world = toWorld(transform.current, point.x, point.y);
-        const dx = world.x - dragOrigin.x;
+        const dx = layoutRef.current === 'timeline' ? 0 : world.x - dragOrigin.x;
         const dy = world.y - dragOrigin.y;
         for (const position of dragPositions) {
           position.node.fx = position.x + dx;
@@ -1001,13 +1107,14 @@ export function GraphCanvas({
           return;
         }
       }
-      const node = findNodeAt(live.current.model, world, transform.current.k);
-      const link = node || !live.current.showTransfers ? null : findLinkAt(live.current.model, world, transform.current.k);
+      const node = findNodeAt(live.current.model, world, transform.current.k, layoutRef.current === 'timeline' ? axis.current : null);
+      const link = node || !live.current.showTransfers ? null : findLinkAt(live.current.model, world, transform.current.k, layoutRef.current === 'timeline' ? axis.current : null);
       placeTooltip(point);
 
       if (node === hoveredNode.current && link === hoveredLink.current) return;
       hoveredNode.current = node;
       hoveredLink.current = link;
+      hoverBusRef.current?.set(hoverOwner, node?.id ?? null, link?.id ?? null);
       dirty.current = true;
       canvas.style.cursor = node ? 'pointer' : link ? 'crosshair' : 'default';
       setHover(node ? { type: 'node', node } : link ? { type: 'link', link } : null);
@@ -1125,7 +1232,7 @@ export function GraphCanvas({
         marquee.current = null;
       } else if (wasClick && downAt) {
         const world = toWorld(transform.current, downAt.x, downAt.y);
-        const link = live.current.showTransfers ? findLinkAt(live.current.model, world, transform.current.k) : null;
+        const link = live.current.showTransfers ? findLinkAt(live.current.model, world, transform.current.k, layoutRef.current === 'timeline' ? axis.current : null) : null;
         const mode = modeOf(event);
         if (link) onSelectLink(link.id, mode);
         else if (mode === 'replace') onSelectLink(null);
@@ -1140,7 +1247,7 @@ export function GraphCanvas({
     const onDoubleClick = (event: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
       const world = toWorld(transform.current, event.clientX - rect.left, event.clientY - rect.top);
-      const node = findNodeAt(live.current.model, world, transform.current.k);
+      const node = findNodeAt(live.current.model, world, transform.current.k, layoutRef.current === 'timeline' ? axis.current : null);
       if (!node) return;
       node.fx = null;
       node.fy = null;
@@ -1151,6 +1258,7 @@ export function GraphCanvas({
       if (!hoveredNode.current && !hoveredLink.current) return;
       hoveredNode.current = null;
       hoveredLink.current = null;
+      hoverBusRef.current?.set(hoverOwner, null, null);
       setHover(null);
       dirty.current = true;
     };
@@ -1240,7 +1348,7 @@ export function GraphCanvas({
   return (
     <div
       ref={containerRef}
-      className="absolute bottom-[var(--sheet-h)] left-[var(--investigation-w)] right-[var(--inspector-w)] top-0 z-0 block isolate overflow-hidden touch-none bg-plane"
+      className="absolute inset-0 z-0 block isolate overflow-hidden touch-none bg-plane"
     >
       <canvas ref={canvasRef} className="absolute inset-0 block size-full touch-none" />
       {textEditor && (
@@ -1374,6 +1482,16 @@ function NodeTip({ node, ips, entities }: { node: GraphNode; ips?: IpWalletLink[
           <dt>Peers</dt>
           <dd>{formatCount(node.degree)}</dd>
         </div>
+        {node.lastBlock > 0 && (
+          <div>
+            <dt>Blocks</dt>
+            <dd>
+              {node.firstBlock === node.lastBlock
+                ? `#${formatCount(node.firstBlock)}`
+                : `#${formatCount(node.firstBlock)} – #${formatCount(node.lastBlock)}`}
+            </dd>
+          </div>
+        )}
       </dl>
       {entities?.map((graph) => <EntityTip key={graph.entity.id} graph={graph} />)}
       {ips && ips.length > 0 && (
