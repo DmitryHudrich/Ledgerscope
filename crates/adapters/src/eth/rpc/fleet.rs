@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, io, sync::Arc, time::Duration};
 
 use futures::future::join_all;
 use reqwest::Client;
@@ -6,7 +6,7 @@ use tokio::sync::Semaphore;
 
 use crate::eth::{
     chainlist::Chainlist,
-    rpc::pool::{RpcPool, RpcPoolConfig},
+    rpc::pool::{Discovered, ManagedNode, RpcPool, RpcPoolConfig},
 };
 
 const PROBES_IN_FLIGHT: usize = 64;
@@ -14,6 +14,8 @@ const PROBES_IN_FLIGHT: usize = 64;
 pub struct FleetChain {
     pub pool: RpcPoolConfig,
     pub eager: bool,
+    pub managed: Vec<ManagedNode>,
+    pub discovered: bool,
 }
 
 pub struct RpcFleet {
@@ -34,6 +36,8 @@ impl RpcFleet {
 
         for chain in chains {
             let pool = RpcPool::new(http.clone(), chain.pool, chainlist.clone());
+            pool.set_managed(chain.managed);
+            pool.set_public_done(chain.discovered);
             if chain.eager {
                 eager.push(pool.clone());
             }
@@ -69,6 +73,27 @@ impl RpcFleet {
         self.pools.get(&chain_id).cloned()
     }
 
+    pub async fn reload(&self, chain_id: u64, nodes: Vec<ManagedNode>) -> io::Result<()> {
+        let pool = self
+            .pool(chain_id)
+            .ok_or_else(|| io::Error::other(format!("chain {chain_id} is not served here")))?;
+        pool.set_managed(nodes);
+        pool.rescan(&self.probes).await
+    }
+
+    pub async fn discover(&self, chain_id: u64, refresh: bool) -> Result<Vec<Discovered>, String> {
+        let pool = self
+            .pool(chain_id)
+            .ok_or_else(|| format!("chain {chain_id} is not served here"))?;
+        if refresh && let Some(chainlist) = &self.chainlist {
+            chainlist
+                .refresh()
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(pool.discover(&self.probes).await)
+    }
+
     pub fn pools(&self) -> impl Iterator<Item = &Arc<RpcPool>> {
         self.pools.values()
     }
@@ -76,12 +101,6 @@ impl RpcFleet {
     async fn rescan_forever(&self, interval: Duration) {
         loop {
             tokio::time::sleep(interval).await;
-
-            if let Some(chainlist) = &self.chainlist
-                && let Err(error) = chainlist.refresh().await
-            {
-                tracing::warn!("keeping the old chainlist: {error}");
-            }
 
             let pools: Vec<Arc<RpcPool>> = self.pools.values().cloned().collect();
             self.rescan(&pools).await;

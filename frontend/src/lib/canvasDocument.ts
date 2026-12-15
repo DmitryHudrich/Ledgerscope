@@ -103,6 +103,69 @@ export function fingerprint(state: CanvasState): string {
   });
 }
 
+const ANNOTATION_KINDS = new Set(['text', 'arrow', 'line', 'rectangle', 'diamond', 'ellipse', 'pencil']);
+const FILL_STYLES = new Set(['none', 'solid', 'hachure', 'cross']);
+const STROKE_STYLES = new Set(['solid', 'dashed', 'dotted']);
+const FONTS = new Set(['hand', 'script', 'clean', 'code']);
+const MAX_ANNOTATIONS = 2000;
+const MAX_POINTS = 5000;
+
+function finite(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function optionalNumber(value: unknown, min: number, max: number): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(Math.max(value, min), max) : undefined;
+}
+
+function optionalText(value: unknown, max: number): string | undefined {
+  return typeof value === 'string' ? value.slice(0, max) : undefined;
+}
+
+function parseBind(raw: unknown): { node: string; x: number; y: number } | undefined {
+  if (!isObject(raw) || typeof raw.node !== 'string' || raw.node.length > 200) return undefined;
+  if (!Number.isFinite(raw.x) || !Number.isFinite(raw.y)) return undefined;
+  return { node: raw.node, x: Number(raw.x), y: Number(raw.y) };
+}
+
+function parseAnnotations(raw: unknown): Annotation[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Annotation[] = [];
+  for (const item of raw.slice(0, MAX_ANNOTATIONS)) {
+    if (!isObject(item) || typeof item.id !== 'string' || typeof item.kind !== 'string' || !ANNOTATION_KINDS.has(item.kind)) continue;
+    const points = Array.isArray(item.points)
+      ? item.points
+          .slice(0, MAX_POINTS)
+          .filter((point): point is { x: number; y: number } => isObject(point) && Number.isFinite(point.x) && Number.isFinite(point.y))
+          .map((point) => ({ x: point.x, y: point.y }))
+      : undefined;
+    out.push({
+      id: item.id,
+      kind: item.kind as Annotation['kind'],
+      x: finite(item.x, 0),
+      y: finite(item.y, 0),
+      x2: finite(item.x2, finite(item.x, 0)),
+      y2: finite(item.y2, finite(item.y, 0)),
+      points,
+      text: optionalText(item.text, 4000),
+      color: optionalText(item.color, 32),
+      strokeWidth: optionalNumber(item.strokeWidth, 0.5, 20),
+      fontSize: optionalNumber(item.fontSize, 6, 200),
+      fill: optionalText(item.fill, 32),
+      fillStyle: typeof item.fillStyle === 'string' && FILL_STYLES.has(item.fillStyle) ? (item.fillStyle as Annotation['fillStyle']) : undefined,
+      strokeStyle: typeof item.strokeStyle === 'string' && STROKE_STYLES.has(item.strokeStyle) ? (item.strokeStyle as Annotation['strokeStyle']) : undefined,
+      roughness: optionalNumber(item.roughness, 0, 4),
+      opacity: optionalNumber(item.opacity, 0.05, 1),
+      font: typeof item.font === 'string' && FONTS.has(item.font) ? (item.font as Annotation['font']) : undefined,
+      seed: optionalNumber(item.seed, 0, 2 ** 31),
+      anchor: parseBind(item.anchor),
+      from: parseBind(item.from),
+      to: parseBind(item.to),
+    });
+  }
+  return out;
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -154,7 +217,7 @@ export function parseDocument(raw: unknown): CanvasDocument {
     hidden_txs: Array.isArray(raw.hidden_txs) ? raw.hidden_txs.filter((hash): hash is string => typeof hash === 'string') : [],
     groups: parseGroups(raw.groups),
     dimmed: Array.isArray(raw.dimmed) ? raw.dimmed.filter((id): id is string => typeof id === 'string') : [],
-    annotations: Array.isArray(raw.annotations) ? (raw.annotations as Annotation[]) : [],
+    annotations: parseAnnotations(raw.annotations),
     positions,
     graph: isGraph(raw.graph) ? raw.graph : null,
   };

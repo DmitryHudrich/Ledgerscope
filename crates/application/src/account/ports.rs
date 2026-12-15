@@ -14,8 +14,9 @@ use crate::{
     account::{
         StoreError,
         model::{
-            Canvas, CanvasRecord, CanvasShare, CanvasSummary, CanvasVersion, Credentials, Member,
-            Membership, PublicLink, RpcNode, Team, User, UserLabel,
+            Canvas, CanvasRecord, CanvasShare, CanvasSummary, CanvasVersion, Credentials,
+            DiscoveredNode, Member, Membership, PublicLink, RpcHeader, RpcNode, SharedRpcNode,
+            Team, User, UserLabel,
         },
     },
     registry::Visibility,
@@ -196,16 +197,53 @@ pub trait LabelStore: Send + Sync {
 
 #[async_trait::async_trait]
 pub trait RpcNodeStore: Send + Sync {
+    fn encrypts(&self) -> bool;
+
     async fn list(&self, user: UserId, chain_id: Option<u64>) -> Result<Vec<RpcNode>, io::Error>;
 
+    async fn get(&self, id: RpcNodeId, user: UserId) -> Result<Option<RpcNode>, io::Error>;
+
     async fn insert(&self, node: &RpcNode) -> Result<(), StoreError>;
+
+    async fn update(&self, node: &RpcNode) -> Result<bool, StoreError>;
 
     async fn delete(&self, id: RpcNodeId, user: UserId) -> Result<bool, io::Error>;
 }
 
 #[async_trait::async_trait]
+pub trait SharedRpcStore: Send + Sync {
+    fn encrypts(&self) -> bool;
+
+    async fn list(&self, chain_id: Option<u64>) -> Result<Vec<SharedRpcNode>, io::Error>;
+
+    async fn get(&self, id: RpcNodeId) -> Result<Option<SharedRpcNode>, io::Error>;
+
+    async fn insert(&self, node: &SharedRpcNode) -> Result<(), StoreError>;
+
+    async fn update(&self, node: &SharedRpcNode) -> Result<bool, StoreError>;
+
+    async fn delete(&self, id: RpcNodeId) -> Result<Option<u64>, io::Error>;
+
+    async fn discovered(&self) -> Result<Vec<u64>, io::Error>;
+
+    async fn mark_discovered(&self, chain_id: u64) -> Result<(), io::Error>;
+}
+
+#[async_trait::async_trait]
+pub trait RpcPoolControl: Send + Sync {
+    async fn apply(&self, chain_id: u64, nodes: &[SharedRpcNode]) -> Result<(), String>;
+
+    async fn discover(&self, chain_id: u64, refresh: bool) -> Result<Vec<DiscoveredNode>, String>;
+}
+
+#[async_trait::async_trait]
 pub trait RpcNodeProbe: Send + Sync {
-    async fn probe(&self, chain_id: u64, url: &str) -> Result<String, String>;
+    async fn probe(
+        &self,
+        chain_id: u64,
+        url: &str,
+        headers: &[RpcHeader],
+    ) -> Result<String, String>;
 }
 
 pub trait PasswordHasher: Send + Sync {

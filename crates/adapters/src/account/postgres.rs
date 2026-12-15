@@ -1,9 +1,12 @@
-use std::{io, str::FromStr, time::Duration};
+use std::{io, str::FromStr, sync::Arc, time::Duration};
+
+use crate::account::secrets::{SecretBox, is_sealed};
 
 use application::account::{
     Canvas, CanvasRecord, CanvasShare, CanvasStore, CanvasSummary, CanvasVersion, Credentials,
-    LabelStore, Member, Membership, PublicLink, RpcNode, RpcNodeStore, SessionStore, StoreError,
-    Team, TeamStore, User, UserLabel, UserStore, ports::CanvasChange,
+    LabelStore, Member, Membership, PublicLink, RpcHeader, RpcNode, RpcNodeStore, SessionStore,
+    SharedRpcNode, SharedRpcStore, StoreError, Team, TeamStore, User, UserLabel, UserStore,
+    ports::CanvasChange,
 };
 use domain::{
     account::{
@@ -61,6 +64,7 @@ const LABEL_SELECT: &str = "select l.id, l.owner_user_id, l.owner_team_id, l.can
 #[derive(Clone)]
 pub struct PgAccounts {
     pool: PgPool,
+    secrets: Option<Arc<SecretBox>>,
 }
 
 impl PgAccounts {
@@ -71,7 +75,10 @@ impl PgAccounts {
             .connect(url)
             .await
             .map_err(failed)?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            secrets: None,
+        })
     }
 
     pub async fn migrate(&self) -> Result<(), io::Error> {
@@ -1087,22 +1094,181 @@ impl LabelStore for PgAccounts {
     }
 }
 
-fn rpc_node_of(row: &PgRow) -> Result<RpcNode, io::Error> {
-    Ok(RpcNode {
-        id: RpcNodeId::from_uuid(row.try_get("id").map_err(failed)?),
-        user_id: UserId::from_uuid(row.try_get("user_id").map_err(failed)?),
-        chain_id: chain_of(row, "chain_id")?,
-        url: row.try_get("url").map_err(failed)?,
-        created_at: row.try_get("created_at").map_err(failed)?,
-    })
+impl PgAccounts {
+    pub fn with_secrets(mut self, secrets: Option<SecretBox>) -> Self {
+        self.secrets = secrets.map(Arc::new);
+        self
+    }
+
+    fn url_context(id: Uuid) -> String {
+        format!("rpc:{id}:url")
+    }
+
+    fn header_context(id: Uuid, name: &str) -> String {
+        format!("rpc:{id}:header:{}", name.to_ascii_lowercase())
+    }
+
+    fn seal_url(&self, id: Uuid, url: &str) -> Result<(String, Option<String>), io::Error> {
+        match &self.secrets {
+            Some(secrets) => Ok((
+                secrets.seal(url, &Self::url_context(id))?,
+                Some(secrets.fingerprint(url)),
+            )),
+            None => Ok((url.to_owned(), None)),
+        }
+    }
+
+    fn open_url(&self, id: Uuid, stored: &str) -> Result<String, io::Error> {
+        if !is_sealed(stored) {
+            return Ok(stored.to_owned());
+        }
+        self.secrets
+            .as_ref()
+            .ok_or_else(|| io::Error::other("RPC_SECRETS_KEY is not set"))?
+            .open(stored, &Self::url_context(id))
+    }
+
+    fn seal_headers(
+        &self,
+        id: Uuid,
+        headers: &[RpcHeader],
+    ) -> Result<sqlx::types::Json<Vec<(String, String)>>, io::Error> {
+        if headers.is_empty() {
+            return Ok(sqlx::types::Json(Vec::new()));
+        }
+        let secrets = self
+            .secrets
+            .as_ref()
+            .ok_or_else(|| io::Error::other("RPC_SECRETS_KEY is not set"))?;
+        headers
+            .iter()
+            .map(|header| {
+                Ok((
+                    header.name.clone(),
+                    secrets.seal(&header.value, &Self::header_context(id, &header.name))?,
+                ))
+            })
+            .collect::<Result<Vec<_>, io::Error>>()
+            .map(sqlx::types::Json)
+    }
+
+    fn open_headers(&self, id: Uuid, row: &PgRow) -> Result<Vec<RpcHeader>, io::Error> {
+        let stored: sqlx::types::Json<Vec<(String, String)>> =
+            row.try_get("headers").map_err(failed)?;
+        if stored.0.is_empty() {
+            return Ok(Vec::new());
+        }
+        let secrets = self
+            .secrets
+            .as_ref()
+            .ok_or_else(|| io::Error::other("RPC_SECRETS_KEY is not set"))?;
+        stored
+            .0
+            .into_iter()
+            .map(|(name, sealed)| {
+                let value = secrets.open(&sealed, &Self::header_context(id, &name))?;
+                Ok(RpcHeader { name, value })
+            })
+            .collect()
+    }
+
+    fn rpc_node(&self, row: &PgRow) -> Result<RpcNode, io::Error> {
+        let id: Uuid = row.try_get("id").map_err(failed)?;
+        let stored: String = row.try_get("url").map_err(failed)?;
+        Ok(RpcNode {
+            id: RpcNodeId::from_uuid(id),
+            user_id: UserId::from_uuid(row.try_get("user_id").map_err(failed)?),
+            chain_id: chain_of(row, "chain_id")?,
+            url: self.open_url(id, &stored)?,
+            headers: self.open_headers(id, row)?,
+            enabled: row.try_get("enabled").map_err(failed)?,
+            created_at: row.try_get("created_at").map_err(failed)?,
+        })
+    }
+
+    fn shared_rpc_node(&self, row: &PgRow) -> Result<SharedRpcNode, io::Error> {
+        let id: Uuid = row.try_get("id").map_err(failed)?;
+        let stored: String = row.try_get("url").map_err(failed)?;
+        Ok(SharedRpcNode {
+            id: RpcNodeId::from_uuid(id),
+            chain_id: chain_of(row, "chain_id")?,
+            url: self.open_url(id, &stored)?,
+            headers: self.open_headers(id, row)?,
+            enabled: row.try_get("enabled").map_err(failed)?,
+            source: row.try_get("source").map_err(failed)?,
+            created_at: row.try_get("created_at").map_err(failed)?,
+        })
+    }
+
+    fn readable<T>(
+        &self,
+        rows: &[PgRow],
+        read: impl Fn(&Self, &PgRow) -> Result<T, io::Error>,
+    ) -> Vec<T> {
+        rows.iter()
+            .filter_map(|row| match read(self, row) {
+                Ok(node) => Some(node),
+                Err(error) => {
+                    let id = row.try_get::<Uuid, _>("id").map(|id| id.to_string());
+                    tracing::warn!(
+                        "skipping the stored rpc node {}: {error}",
+                        id.as_deref().unwrap_or("?")
+                    );
+                    None
+                }
+            })
+            .collect()
+    }
+
+    pub async fn seal_existing(&self) -> Result<usize, io::Error> {
+        let Some(secrets) = &self.secrets else {
+            return Ok(0);
+        };
+        let mut sealed = 0;
+        const TABLES: [(&str, &str, &str); 2] = [
+            (
+                "select id, url from rpc_nodes where url not like 'v1:%'",
+                "update rpc_nodes set url = $2, url_hash = $3 where id = $1",
+                "rpc_nodes",
+            ),
+            (
+                "select id, url from shared_rpc_nodes where url not like 'v1:%'",
+                "update shared_rpc_nodes set url = $2, url_hash = $3 where id = $1",
+                "shared_rpc_nodes",
+            ),
+        ];
+        for (select, update, _) in TABLES {
+            let rows = sqlx::query(select)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(failed)?;
+            for row in rows {
+                let id: Uuid = row.try_get("id").map_err(failed)?;
+                let url: String = row.try_get("url").map_err(failed)?;
+                sqlx::query(update)
+                    .bind(id)
+                    .bind(secrets.seal(&url, &Self::url_context(id))?)
+                    .bind(secrets.fingerprint(&url))
+                    .execute(&self.pool)
+                    .await
+                    .map_err(failed)?;
+                sealed += 1;
+            }
+        }
+        Ok(sealed)
+    }
 }
 
 #[async_trait::async_trait]
 impl RpcNodeStore for PgAccounts {
+    fn encrypts(&self) -> bool {
+        self.secrets.is_some()
+    }
+
     async fn list(&self, user: UserId, chain_id: Option<u64>) -> Result<Vec<RpcNode>, io::Error> {
         let chain = chain_id.map(chain_param).transpose()?;
-        sqlx::query(
-            "select id, user_id, chain_id, url, created_at from rpc_nodes \
+        let rows = sqlx::query(
+            "select id, user_id, chain_id, url, headers, enabled, created_at from rpc_nodes \
              where user_id = $1 and ($2::bigint is null or chain_id = $2) \
              order by chain_id, created_at",
         )
@@ -1110,21 +1276,58 @@ impl RpcNodeStore for PgAccounts {
         .bind(chain)
         .fetch_all(&self.pool)
         .await
+        .map_err(failed)?;
+        Ok(self.readable(&rows, Self::rpc_node))
+    }
+
+    async fn get(&self, id: RpcNodeId, user: UserId) -> Result<Option<RpcNode>, io::Error> {
+        sqlx::query(
+            "select id, user_id, chain_id, url, headers, enabled, created_at from rpc_nodes \
+             where id = $1 and user_id = $2",
+        )
+        .bind(id.uuid())
+        .bind(user.uuid())
+        .fetch_optional(&self.pool)
+        .await
         .map_err(failed)?
-        .iter()
-        .map(rpc_node_of)
-        .collect()
+        .as_ref()
+        .map(|row| self.rpc_node(row))
+        .transpose()
+    }
+
+    async fn update(&self, node: &RpcNode) -> Result<bool, StoreError> {
+        let id = node.id.uuid();
+        let (url, hash) = self.seal_url(id, &node.url)?;
+        let updated = sqlx::query(
+            "update rpc_nodes set url = $3, url_hash = $4, headers = $5, enabled = $6 \
+             where id = $1 and user_id = $2",
+        )
+        .bind(id)
+        .bind(node.user_id.uuid())
+        .bind(url)
+        .bind(hash)
+        .bind(self.seal_headers(id, &node.headers)?)
+        .bind(node.enabled)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| stored(error, "you already have this node on that chain"))?;
+        Ok(updated.rows_affected() > 0)
     }
 
     async fn insert(&self, node: &RpcNode) -> Result<(), StoreError> {
+        let id = node.id.uuid();
+        let (url, hash) = self.seal_url(id, &node.url)?;
         sqlx::query(
-            "insert into rpc_nodes (id, user_id, chain_id, url, created_at) \
-             values ($1, $2, $3, $4, $5)",
+            "insert into rpc_nodes (id, user_id, chain_id, url, url_hash, headers, enabled, created_at) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
-        .bind(node.id.uuid())
+        .bind(id)
         .bind(node.user_id.uuid())
         .bind(chain_param(node.chain_id)?)
-        .bind(&node.url)
+        .bind(url)
+        .bind(hash)
+        .bind(self.seal_headers(id, &node.headers)?)
+        .bind(node.enabled)
         .bind(node.created_at)
         .execute(&self.pool)
         .await
@@ -1140,5 +1343,112 @@ impl RpcNodeStore for PgAccounts {
             .await
             .map_err(failed)?;
         Ok(deleted.rows_affected() > 0)
+    }
+}
+
+#[async_trait::async_trait]
+impl SharedRpcStore for PgAccounts {
+    fn encrypts(&self) -> bool {
+        self.secrets.is_some()
+    }
+
+    async fn list(&self, chain_id: Option<u64>) -> Result<Vec<SharedRpcNode>, io::Error> {
+        let chain = chain_id.map(chain_param).transpose()?;
+        let rows = sqlx::query(
+            "select id, chain_id, url, headers, enabled, source, created_at from shared_rpc_nodes \
+             where ($1::bigint is null or chain_id = $1) order by chain_id, created_at, id",
+        )
+        .bind(chain)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failed)?;
+        Ok(self.readable(&rows, Self::shared_rpc_node))
+    }
+
+    async fn get(&self, id: RpcNodeId) -> Result<Option<SharedRpcNode>, io::Error> {
+        sqlx::query(
+            "select id, chain_id, url, headers, enabled, source, created_at from shared_rpc_nodes \
+             where id = $1",
+        )
+        .bind(id.uuid())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(failed)?
+        .as_ref()
+        .map(|row| self.shared_rpc_node(row))
+        .transpose()
+    }
+
+    async fn insert(&self, node: &SharedRpcNode) -> Result<(), StoreError> {
+        let id = node.id.uuid();
+        let (url, hash) = self.seal_url(id, &node.url)?;
+        sqlx::query(
+            "insert into shared_rpc_nodes \
+             (id, chain_id, url, url_hash, headers, enabled, source, created_at) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(id)
+        .bind(chain_param(node.chain_id)?)
+        .bind(url)
+        .bind(hash)
+        .bind(self.seal_headers(id, &node.headers)?)
+        .bind(node.enabled)
+        .bind(&node.source)
+        .bind(node.created_at)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| stored(error, "the pool already has this node on that chain"))?;
+        Ok(())
+    }
+
+    async fn update(&self, node: &SharedRpcNode) -> Result<bool, StoreError> {
+        let id = node.id.uuid();
+        let (url, hash) = self.seal_url(id, &node.url)?;
+        let updated = sqlx::query(
+            "update shared_rpc_nodes set url = $2, url_hash = $3, headers = $4, enabled = $5 \
+             where id = $1",
+        )
+        .bind(id)
+        .bind(url)
+        .bind(hash)
+        .bind(self.seal_headers(id, &node.headers)?)
+        .bind(node.enabled)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| stored(error, "the pool already has this node on that chain"))?;
+        Ok(updated.rows_affected() > 0)
+    }
+
+    async fn discovered(&self) -> Result<Vec<u64>, io::Error> {
+        sqlx::query("select chain_id from rpc_discovered")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(failed)?
+            .iter()
+            .map(|row| chain_of(row, "chain_id"))
+            .collect()
+    }
+
+    async fn mark_discovered(&self, chain_id: u64) -> Result<(), io::Error> {
+        sqlx::query(
+            "insert into rpc_discovered (chain_id, discovered_at) values ($1, now()) \
+             on conflict (chain_id) do nothing",
+        )
+        .bind(chain_param(chain_id)?)
+        .execute(&self.pool)
+        .await
+        .map_err(failed)?;
+        Ok(())
+    }
+
+    async fn delete(&self, id: RpcNodeId) -> Result<Option<u64>, io::Error> {
+        let row = sqlx::query("delete from shared_rpc_nodes where id = $1 returning chain_id")
+            .bind(id.uuid())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(failed)?;
+        row.as_ref()
+            .map(|row| chain_of(row, "chain_id"))
+            .transpose()
     }
 }

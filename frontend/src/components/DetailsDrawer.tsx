@@ -14,7 +14,7 @@ import {
 } from '../lib/format';
 import { assetLabel, sortedAssets, type GraphModel, type GraphNode, type TaintRole } from '../graph/model';
 import { getPrimarySystemLabel } from '../graph/labels';
-import { IconChevron, IconCopy, IconExternal, IconFlow, IconTable, IconTarget } from './Icons';
+import { IconArkham, IconChevron, IconCopy, IconExternal, IconFlow, IconTable, IconTarget } from './Icons';
 import { TagList } from './TagList';
 import { BlockSpanText } from './BlockSpanText';
 import { CopyAddress } from './CopyAddress';
@@ -27,7 +27,7 @@ import {
   cx,
   focusRing,
 } from './ui';
-import { displayAddress, explorerLink, nativeSymbol } from '../lib/chain';
+import { arkhamLink, displayAddress, explorerLink, nativeSymbol } from '../lib/chain';
 
 interface Props {
   node: GraphNode;
@@ -102,6 +102,7 @@ export function DetailsDrawer({
   actionsSlot,
 }: Props) {
   const explorer = explorerLink(chain, node.id);
+  const arkham = arkhamLink(chain, node.id);
   const [showAllPeers, setShowAllPeers] = useState(false);
   const [showAllAssets, setShowAllAssets] = useState(false);
   const [peersOpen, setPeersOpen] = useState(false);
@@ -218,6 +219,21 @@ export function DetailsDrawer({
                 aria-label={`Open in ${explorer.name}`}
               >
                 <IconExternal size={12} />
+              </a>
+            )}
+            {arkham && (
+              <a
+                href={arkham.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={cx(
+                  'ml-0.5 inline-grid size-5 flex-none cursor-pointer place-items-center rounded-[4px] align-middle text-text-muted hover:bg-[color-mix(in_srgb,var(--text-primary)_8%,transparent)] hover:text-text-primary',
+                  focusRing,
+                )}
+                title="Open in Arkham"
+                aria-label="Open in Arkham"
+              >
+                <IconArkham size={12} />
               </a>
             )}
           </div>

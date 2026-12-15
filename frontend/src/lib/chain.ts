@@ -152,6 +152,21 @@ export function explorerLink(
   return { url: `https://${explorer.host}/address/${address}`, name: explorer.name };
 }
 
+export function arkhamLink(
+  chain: { family: ChainFamily } | null,
+  address: string,
+): ExplorerLink | null {
+  if (!chain) return null;
+  let target: string | null = null;
+  if (chain.family === 'tron') {
+    target = EVM_ADDRESS_RE.test(address) ? toTronBase58(address) : TRON_BASE58_RE.test(address) ? address : null;
+  } else if (EVM_ADDRESS_RE.test(address)) {
+    target = address;
+  }
+  if (!target) return null;
+  return { url: `https://intel.arkm.com/explorer/address/${target}`, name: 'Arkham' };
+}
+
 function toTronBase58(address: string): string {
   const payload = new Uint8Array(21);
   payload[0] = TRON_PREFIX;

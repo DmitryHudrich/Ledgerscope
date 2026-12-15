@@ -70,6 +70,9 @@ pub(crate) async fn auth_config(State(state): State<AppState>) -> Json<AuthConfi
         personal_rpc: state
             .accounts()
             .is_some_and(|accounts| accounts.rpc_nodes.is_some()),
+        rpc_secrets: state
+            .accounts()
+            .is_some_and(|accounts| accounts.rpc_secrets),
     })
 }
 

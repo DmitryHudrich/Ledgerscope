@@ -1,4 +1,4 @@
-import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { assignLanes, laneGap } from './timelineLanes';
 import type { HoverBus } from './hoverBus';
 import { useLanguage } from '../i18n';
@@ -31,7 +31,10 @@ import {
 import { slotKey, timeScale, type SlotInput, type TimeScale } from './timeScale';
 import type { GraphGroup } from '../lib/groups';
 import { assetLabel, netFlow, withoutNodes, type GraphLink, type GraphModel, type GraphNode } from './model';
-import type { Annotation, AnnotationKind, AnnotationStyle, AnnotationTool } from './annotations';
+import { fontOf, newSeed, type Annotation, type AnnotationKind, type AnnotationStyle, type AnnotationTool } from './annotations';
+import { annotationExtent, drawAnnotations, fontSpec, loadAnnotationFonts } from './annotationDraw';
+import { bindAnnotation, boundNodes, resolveAnnotations } from './annotationAnchor';
+import { annotationHit } from './annotationHit';
 import { getPrimarySystemLabel } from './labels';
 import { nativeSymbol } from '../lib/chain';
 import { edgeSwap, swapSummary } from '../api/edges';
@@ -141,89 +144,13 @@ const MIN_ZOOM = 0.04;
 const MAX_ZOOM = 6;
 const CLICK_SLOP = 4;
 
-function drawAnnotations(ctx: CanvasRenderingContext2D, annotations: Annotation[], transform: Transform, dpr: number, color: string) {
-  ctx.save();
-  ctx.setTransform(dpr * transform.k, 0, 0, dpr * transform.k, dpr * transform.x, dpr * transform.y);
-  ctx.globalAlpha = 0.86;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  for (const item of annotations) {
-    ctx.strokeStyle = item.color ?? color;
-    ctx.fillStyle = item.color ?? color;
-    ctx.lineWidth = (item.strokeWidth ?? 2) / transform.k;
-    ctx.font = `500 ${(item.fontSize ?? 14) / transform.k}px Inter Variable, system-ui`;
-    const stroke = item.strokeWidth ?? 2;
-    const dx = item.x2 - item.x;
-    const dy = item.y2 - item.y;
-    const arrowLength = Math.hypot(dx, dy);
-    const direction = arrowLength > 0 ? { x: dx / arrowLength, y: dy / arrowLength } : null;
-    const headLength = direction
-      ? Math.min(Math.max(stroke * 3 / transform.k, 10 / transform.k), 26 / transform.k, arrowLength * 0.4)
-      : 0;
-    const headWidth = Math.min(Math.max(stroke * 2 / transform.k, 8 / transform.k), 18 / transform.k);
-    const base = direction
-      ? { x: item.x2 - direction.x * headLength, y: item.y2 - direction.y * headLength }
-      : null;
-    ctx.lineCap = item.kind === 'arrow' ? 'butt' : 'round';
-    const x = Math.min(item.x, item.x2); const y = Math.min(item.y, item.y2);
-    const w = Math.abs(item.x2 - item.x); const h = Math.abs(item.y2 - item.y);
-    ctx.beginPath();
-    if (item.kind === 'rectangle') ctx.roundRect(x, y, w, h, Math.min(6 / transform.k, w / 5, h / 5));
-    else if (item.kind === 'ellipse') ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
-    else if (item.kind === 'pencil' && item.points) {
-      const points = item.points;
-      if (points.length === 1) {
-        ctx.arc(points[0].x, points[0].y, Math.max((item.strokeWidth ?? 2) / transform.k / 2, 1 / transform.k), 0, Math.PI * 2);
-        ctx.fill();
-        continue;
-      }
-      ctx.moveTo(points[0].x, points[0].y);
-      for (let index = 1; index < points.length - 1; index += 1) {
-        const point = points[index];
-        const next = points[index + 1];
-        ctx.quadraticCurveTo(point.x, point.y, (point.x + next.x) / 2, (point.y + next.y) / 2);
-      }
-      const last = points[points.length - 1];
-      ctx.lineTo(last.x, last.y);
-    }
-    else if (item.kind === 'text') { ctx.fillText(item.text ?? '', item.x, item.y); continue; }
-    else if (item.kind === 'arrow') {
-      ctx.moveTo(item.x, item.y);
-      if (base) ctx.lineTo(base.x, base.y);
-    } else { ctx.moveTo(item.x, item.y); ctx.lineTo(item.x2, item.y2); }
-    ctx.stroke();
-    if (item.kind === 'arrow') {
-      if (!direction || !base) continue;
-      // Butt cap prevents the shaft protruding through the filled head; draw a
-      // round tail separately to retain the friendly line ending at the start.
-      ctx.beginPath();
-      ctx.arc(item.x, item.y, ctx.lineWidth / 2, 0, Math.PI * 2);
-      ctx.fill();
-      const perpendicular = { x: -direction.y, y: direction.x };
-      ctx.beginPath();
-      ctx.moveTo(item.x2, item.y2);
-      ctx.lineTo(base.x + perpendicular.x * headWidth / 2, base.y + perpendicular.y * headWidth / 2);
-      ctx.lineTo(base.x - perpendicular.x * headWidth / 2, base.y - perpendicular.y * headWidth / 2);
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-  ctx.restore();
-}
-
-function annotationGeometryBounds(item: Annotation, transform: Transform) {
-  const points = item.points ?? [];
-  const xs = [item.x, item.x2, ...points.map((point) => point.x)];
-  const ys = [item.y, item.y2, ...points.map((point) => point.y)];
-  let minX = Math.min(...xs); let maxX = Math.max(...xs);
-  const minY = Math.min(...ys); const maxY = Math.max(...ys);
-  if (item.kind === 'text') maxX = item.x + Math.max(80, (item.text?.length ?? 1) * (item.fontSize ?? 14) * .58) / transform.k;
-  return { minX, minY, maxX, maxY };
+function annotationGeometryBounds(item: Annotation, _transform: Transform) {
+  return annotationExtent(item);
 }
 
 function annotationBounds(item: Annotation, transform: Transform) {
   const geometry = annotationGeometryBounds(item, transform);
-  const pad = Math.max(8, item.fontSize ?? 14) / transform.k;
+  const pad = 10 / transform.k;
   const minX = geometry.minX - pad; const maxX = geometry.maxX + pad;
   const minY = geometry.minY - pad; const maxY = geometry.maxY + pad;
   return { minX, minY, maxX, maxY };
@@ -249,7 +176,26 @@ function readCamera(key: string): Transform | null {
   }
 }
 
-function drawAnnotationSelection(ctx: CanvasRenderingContext2D, item: Annotation, transform: Transform, dpr: number, color: string) {
+function drawBindHints(ctx: CanvasRenderingContext2D, draft: Annotation, model: GraphModel, transform: Transform, dpr: number, color: string, axis: TimeScale | null) {
+  const points = draft.kind === 'arrow' || draft.kind === 'line' ? [{ x: draft.x, y: draft.y }, { x: draft.x2, y: draft.y2 }] : [{ x: draft.x2, y: draft.y2 }];
+  const seen = new Set<string>();
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([5, 4]);
+  for (const point of points) {
+    const node = findNodeAt(model, point, transform.k, axis);
+    if (!node || seen.has(node.id)) continue;
+    seen.add(node.id);
+    ctx.beginPath();
+    ctx.arc((node.x ?? 0) * transform.k + transform.x, (node.y ?? 0) * transform.k + transform.y, node.r * transform.k + 6, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawAnnotationSelection(ctx: CanvasRenderingContext2D, item: Annotation, transform: Transform, dpr: number, color: string, bound: GraphNode[] = []) {
   const box = annotationBounds(item, transform);
   const x = box.minX * transform.k + transform.x;
   const y = box.minY * transform.k + transform.y;
@@ -257,7 +203,16 @@ function drawAnnotationSelection(ctx: CanvasRenderingContext2D, item: Annotation
   const h = (box.maxY - box.minY) * transform.k;
   ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.strokeStyle = color; ctx.lineWidth = 1;
   ctx.setLineDash([4, 3]); ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
-  ctx.fillStyle = color; ctx.fillRect(x + w - 4, y + h - 4, 8, 8); ctx.restore();
+  ctx.fillStyle = color; ctx.fillRect(x + w - 4, y + h - 4, 8, 8);
+  for (const node of bound) {
+    const nx = (node.x ?? 0) * transform.k + transform.x;
+    const ny = (node.y ?? 0) * transform.k + transform.y;
+    ctx.setLineDash([2, 4]);
+    ctx.beginPath(); ctx.moveTo(x + w / 2, y + h / 2); ctx.lineTo(nx, ny); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(nx, ny, 3, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
 }
 
 const RESHAPE_SHARE = 0.15;
@@ -356,7 +311,7 @@ export function GraphCanvas({
   const groupPreview = useRef<Annotation[] | null>(null);
   const [textEditor, setTextEditor] = useState<{ x: number; y: number } | null>(null);
   const [selectedAnnotationIds, setSelectedAnnotationIds] = useState<Set<string>>(() => new Set());
-  const textInputRef = useRef<HTMLInputElement>(null);
+  const textInputRef = useRef<HTMLTextAreaElement>(null);
   const dirty = useRef(true);
 
   const fitMode = useRef<'off' | 'once'>('once');
@@ -393,6 +348,16 @@ export function GraphCanvas({
   hoverBusRef.current = hoverBus;
   const resolveFocusRef = useRef(resolveFocus);
   resolveFocusRef.current = resolveFocus;
+  useEffect(() => {
+    let alive = true;
+    void loadAnnotationFonts().then(() => {
+      if (alive) dirty.current = true;
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   useEffect(() => {
     dirty.current = true;
   }, [resolveFocus]);
@@ -738,12 +703,18 @@ export function GraphCanvas({
         // world transform as nodes and links rather than a screen-fixed CSS pattern.
         transparentBackground: false,
       });
-      const renderedAnnotations = groupPreview.current
-        ? state.annotations.map((item) => groupPreview.current?.find((preview) => preview.id === item.id) ?? item)
-        : state.annotations;
+      const resolved = resolveAnnotations(state.annotations, state.model);
+      const editing = draftAnnotation.current?.id;
+      const renderedAnnotations = (groupPreview.current
+        ? resolved.map((item) => groupPreview.current?.find((preview) => preview.id === item.id) ?? item)
+        : resolved
+      ).filter((item) => item.id !== editing);
       drawAnnotations(ctx, renderedAnnotations, transform.current, dpr, state.palette.focus);
-      if (draftAnnotation.current) drawAnnotations(ctx, [draftAnnotation.current], transform.current, dpr, state.palette.focus);
-      for (const selected of renderedAnnotations.filter((item) => state.selectedAnnotationIds.has(item.id))) drawAnnotationSelection(ctx, selected, transform.current, dpr, selected.color ?? state.palette.focus);
+      if (draftAnnotation.current) {
+        drawAnnotations(ctx, [draftAnnotation.current], transform.current, dpr, state.palette.focus);
+        drawBindHints(ctx, draftAnnotation.current, state.model, transform.current, dpr, state.palette.focus, layoutRef.current === 'timeline' ? axis.current : null);
+      }
+      for (const selected of renderedAnnotations.filter((item) => state.selectedAnnotationIds.has(item.id))) drawAnnotationSelection(ctx, selected, transform.current, dpr, selected.color ?? state.palette.focus, boundNodes(selected, state.model));
       if (lasso.current && lasso.current.length > 1) {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.beginPath();
@@ -824,6 +795,8 @@ export function GraphCanvas({
     let selectionStart: { x: number; y: number } | null = null;
     let selectionRect: { x: number; y: number; width: number; height: number } | null = null;
     let annotationEdit: { original: Annotation; mode: 'move' | 'resize'; origin: { x: number; y: number } } | null = null;
+    const bindFinder = (target: { x: number; y: number }) =>
+      findNodeAt(live.current.model, target, transform.current.k, layoutRef.current === 'timeline' ? axis.current : null);
     let groupEdit: { originals: Annotation[]; origin: { x: number; y: number }; bounds: ReturnType<typeof annotationsGeometryBounds>; handle?: 'nw' | 'ne' | 'sw' | 'se' } | null = null;
     let moved = 0;
 
@@ -867,7 +840,8 @@ export function GraphCanvas({
 
       const world = toWorld(transform.current, point.x, point.y);
       if (event.button === 0 && live.current.annotationTool === 'select') {
-        const selectedGroup = live.current.annotations.filter((item) => live.current.selectedAnnotationIds.has(item.id));
+        const resolvedNow = resolveAnnotations(live.current.annotations, live.current.model);
+        const selectedGroup = resolvedNow.filter((item) => live.current.selectedAnnotationIds.has(item.id));
         if (selectedGroup.length > 1) {
           const bounds = annotationsGeometryBounds(selectedGroup, transform.current);
           const corners = { nw: [bounds.minX, bounds.minY], ne: [bounds.maxX, bounds.minY], sw: [bounds.minX, bounds.maxY], se: [bounds.maxX, bounds.maxY] } as const;
@@ -876,7 +850,7 @@ export function GraphCanvas({
           if (handle) { groupEdit = { originals: selectedGroup, origin: world, bounds, handle }; canvas.style.cursor = 'nwse-resize'; return; }
         }
         const selected = live.current.selectedAnnotationIds.size === 1
-          ? live.current.annotations.find((item) => live.current.selectedAnnotationIds.has(item.id))
+          ? resolvedNow.find((item) => live.current.selectedAnnotationIds.has(item.id))
           : null;
         if (selected) {
           const box = annotationBounds(selected, transform.current);
@@ -889,12 +863,9 @@ export function GraphCanvas({
             return;
           }
         }
-        const hit = [...live.current.annotations].reverse().find((item) => {
-          const box = annotationBounds(item, transform.current);
-          return world.x >= box.minX && world.x <= box.maxX && world.y >= box.minY && world.y <= box.maxY;
-        });
+        const hit = [...resolvedNow].reverse().find((item) => annotationHit(item, world, transform.current.k));
         if (hit) {
-          const group = live.current.annotations.filter((item) => live.current.selectedAnnotationIds.has(item.id));
+          const group = resolvedNow.filter((item) => live.current.selectedAnnotationIds.has(item.id));
           if (group.length > 1 && live.current.selectedAnnotationIds.has(hit.id) && !event.shiftKey) {
             groupEdit = { originals: group, origin: world, bounds: annotationsGeometryBounds(group, transform.current) };
             canvas.style.cursor = 'move';
@@ -917,7 +888,7 @@ export function GraphCanvas({
       }
       if (event.button === 0 && live.current.annotationTool !== 'select') {
         const kind = live.current.annotationTool as AnnotationKind;
-        draftAnnotation.current = { id: crypto.randomUUID(), kind, x: world.x, y: world.y, x2: world.x, y2: world.y, points: kind === 'pencil' ? [{ x: world.x, y: world.y }] : undefined, ...live.current.annotationStyle };
+        draftAnnotation.current = { id: crypto.randomUUID(), kind, x: world.x, y: world.y, x2: world.x, y2: world.y, points: kind === 'pencil' ? [{ x: world.x, y: world.y }] : undefined, seed: newSeed(), ...live.current.annotationStyle };
         canvas.style.cursor = 'crosshair';
         return;
       }
@@ -1107,7 +1078,7 @@ export function GraphCanvas({
 
       const world = toWorld(transform.current, point.x, point.y);
       const selectedAnnotation = live.current.selectedAnnotationIds.size === 1
-        ? live.current.annotations.find((item) => live.current.selectedAnnotationIds.has(item.id))
+        ? resolveAnnotations(live.current.annotations, live.current.model).find((item) => live.current.selectedAnnotationIds.has(item.id))
         : null;
       if (selectedAnnotation) {
         const box = annotationBounds(selectedAnnotation, transform.current);
@@ -1140,7 +1111,10 @@ export function GraphCanvas({
 
       if (groupEdit) {
         const preview = groupPreview.current;
-        if (preview) onAnnotationsChange(live.current.annotations.map((item) => preview.find((candidate) => candidate.id === item.id) ?? item));
+        if (preview) onAnnotationsChange(live.current.annotations.map((item) => {
+          const moved = preview.find((candidate) => candidate.id === item.id);
+          return moved ? bindAnnotation(moved, bindFinder, false) : item;
+        }));
         groupPreview.current = null;
         groupEdit = null;
         dirty.current = true;
@@ -1149,7 +1123,7 @@ export function GraphCanvas({
 
       if (annotationEdit) {
         const edited = draftAnnotation.current;
-        if (edited) onAnnotationsChange(live.current.annotations.map((item) => item.id === edited.id ? edited : item));
+        if (edited) onAnnotationsChange(live.current.annotations.map((item) => item.id === edited.id ? bindAnnotation(edited, bindFinder, false) : item));
         draftAnnotation.current = null;
         annotationEdit = null;
         dirty.current = true;
@@ -1165,7 +1139,7 @@ export function GraphCanvas({
           dirty.current = true;
           return;
         }
-        onAnnotationsChange([...live.current.annotations, finished]);
+        onAnnotationsChange([...live.current.annotations, bindAnnotation(finished, bindFinder, true)]);
         dirty.current = true;
         return;
       }
@@ -1212,7 +1186,7 @@ export function GraphCanvas({
           const start = toWorld(transform.current, selectionRect.x, selectionRect.y);
           const end = toWorld(transform.current, selectionRect.x + selectionRect.width, selectionRect.y + selectionRect.height);
           const annotationIds = new Set(
-            live.current.annotations
+            resolveAnnotations(live.current.annotations, live.current.model)
               .filter((item) => {
                 const box = annotationBounds(item, transform.current);
                 return box.minX >= start.x && box.maxX <= end.x && box.minY >= start.y && box.maxY <= end.y;
@@ -1366,21 +1340,34 @@ export function GraphCanvas({
     >
       <canvas ref={canvasRef} className="absolute inset-0 block size-full touch-none" />
       {textEditor && (
-        <input
+        <textarea
           ref={textInputRef}
-          className="absolute z-20 min-w-[150px] border-b border-accent bg-surface-1 px-1 py-0.5 text-xs text-text-primary outline-none"
-          style={{ left: textEditor.x * transform.current.k + transform.current.x, top: textEditor.y * transform.current.k + transform.current.y }}
-          placeholder="Annotation text"
+          rows={1}
+          className="absolute z-20 min-w-[120px] resize-none overflow-hidden whitespace-pre rounded-[3px] border border-dashed border-accent bg-transparent p-0 outline-none"
+          style={{
+            left: textEditor.x * transform.current.k + transform.current.x,
+            top: textEditor.y * transform.current.k + transform.current.y,
+            font: fontSpec({ ...live.current.annotationStyle, id: '', kind: 'text', x: 0, y: 0, x2: 0, y2: 0 }, transform.current.k),
+            lineHeight: fontOf(live.current.annotationStyle).lineHeight,
+            color: live.current.annotationStyle.color,
+            fieldSizing: 'content',
+          } as CSSProperties}
+          placeholder="Type…"
+          spellCheck={false}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') setTextEditor(null);
-            if (event.key === 'Enter' && event.currentTarget.value.trim()) {
-              event.currentTarget.dataset.committed = 'true';
-              onAnnotationsChange([...live.current.annotations, { id: crypto.randomUUID(), kind: 'text', x: textEditor.x, y: textEditor.y, x2: textEditor.x, y2: textEditor.y, text: event.currentTarget.value.trim(), ...live.current.annotationStyle }]);
-              setTextEditor(null);
+            event.stopPropagation();
+            if (event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) {
+              event.preventDefault();
+              event.currentTarget.blur();
             }
           }}
           onBlur={(event) => {
-            if (event.currentTarget.value.trim() && event.currentTarget.dataset.committed !== 'true') onAnnotationsChange([...live.current.annotations, { id: crypto.randomUUID(), kind: 'text', x: textEditor.x, y: textEditor.y, x2: textEditor.x, y2: textEditor.y, text: event.currentTarget.value.trim(), ...live.current.annotationStyle }]);
+            const text = event.currentTarget.value.replace(/\s+$/, '');
+            if (text.trim()) {
+              const created: Annotation = { id: crypto.randomUUID(), kind: 'text', x: textEditor.x, y: textEditor.y, x2: textEditor.x, y2: textEditor.y, text, seed: newSeed(), ...live.current.annotationStyle };
+              const target = findNodeAt(live.current.model, { x: textEditor.x, y: textEditor.y }, transform.current.k, layoutRef.current === 'timeline' ? axis.current : null);
+              onAnnotationsChange([...live.current.annotations, bindAnnotation(created, () => target, false)]);
+            }
             setTextEditor(null);
           }}
         />

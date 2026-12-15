@@ -23,7 +23,7 @@ import { DetailsDrawer } from './components/DetailsDrawer';
 import { EdgeInspector } from './components/ContextInspector';
 import { MultiInspector } from './components/multi/MultiInspector';
 import {
-  IconArrow, IconBuilding, IconDownload, IconEllipse, IconEye, IconFilter, IconFit, IconFolder, IconFreeze, IconNewCanvas,
+  IconArrow, IconBuilding, IconDownload, IconDiamond, IconEllipse, IconEye, IconFilter, IconFit, IconFolder, IconFreeze, IconNewCanvas,
   IconGroups, IconImport, IconInbox, IconJson, IconLegend, IconLine, IconOverview, IconPencil, IconPointer, IconPulse,
   IconRectangle, IconRows, IconSave, IconSearch, IconServer, IconSettings, IconShare, IconSnapshot, IconTag, IconTarget,
   IconGraph, IconLanes, IconPin, IconText, IconTimeline, IconUnpin, IconUsers, IconZoomIn, IconZoomOut,
@@ -57,7 +57,7 @@ import { type SaveState } from './components/account/CanvasControls';
 import { CanvasesDialog } from './components/account/CanvasesDialog';
 import { InfoDialog } from './components/account/InfoDialog';
 import { LabelsDialog } from './components/account/LabelsDialog';
-import { RpcNodesDialog } from './components/account/RpcNodesDialog';
+import { RpcNodesPanel } from './components/account/RpcNodesPanel';
 import { TlsDeanonDialog } from './components/account/TlsDeanonDialog';
 import { NodeLabels } from './components/account/NodeLabels';
 import { ProfileDialog } from './components/account/ProfileDialog';
@@ -143,6 +143,7 @@ const WORKSPACE_ICONS: Record<WorkspacePanel, React.ReactNode> = {
   interplay: <IconUsers />,
   registry: <IconBuilding />,
   claims: <IconInbox />,
+  rpc: <IconServer />,
 };
 
 type CanvasKind = CanvasLayout | 'entities';
@@ -1429,7 +1430,7 @@ export default function App() {
         }
         return;
       }
-      const annotationShortcut: Record<string, AnnotationTool> = { v: 'select', t: 'text', a: 'arrow', r: 'rectangle', o: 'ellipse', p: 'pencil' };
+      const annotationShortcut: Record<string, AnnotationTool> = { v: 'select', t: 'text', a: 'arrow', r: 'rectangle', o: 'ellipse', p: 'pencil', d: 'diamond' };
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
       const tool = plain ? annotationShortcut[event.key.toLowerCase()] : undefined;
       if (tool) {
@@ -1806,6 +1807,10 @@ export default function App() {
       openPanel('claims');
       return;
     }
+    if (action === 'rpc') {
+      openPanel('rpc');
+      return;
+    }
     setDialog(action);
   }, [account, openPanel, signedOut]);
 
@@ -2042,6 +2047,7 @@ export default function App() {
     ['arrow', 'Arrow', <IconArrow key="arrow" />, 'A'],
     ['line', 'Line', <IconLine key="line" />],
     ['rectangle', 'Rectangle', <IconRectangle key="rectangle" />, 'R'],
+    ['diamond', 'Diamond', <IconDiamond key="diamond" />, 'D'],
     ['ellipse', 'Ellipse', <IconEllipse key="ellipse" />, 'O'],
     ['pencil', 'Pencil', <IconPencil key="pencil" />, 'P'],
   ];
@@ -2324,6 +2330,9 @@ export default function App() {
         />
       )}
       claimsPanel={panel === 'claims' && account.me && <ClaimsPanel me={account.me} onOpenEntity={openEntity} />}
+      rpcPanel={panel === 'rpc' && account.me && (
+        <RpcNodesPanel chains={chains} chainId={chainId} curator={account.me.registry_curator ?? false} sealed={account.config?.rpc_secrets ?? false} />
+      )}
       displayPanel={panel === 'display' && (
         <DisplayPanel
           enabled={hasGraph || shownAddressModel.nodes.length > 0 || roots.length > 0}
@@ -3051,9 +3060,6 @@ export default function App() {
       )}
       {dialog === 'info' && account.me && (
         <InfoDialog onClose={() => setDialog(null)} />
-      )}
-      {dialog === 'rpc' && account.me && (
-        <RpcNodesDialog chains={chains} chainId={chainId} onClose={() => setDialog(null)} />
       )}
       {dialog === 'tls' && account.me && (
         <TlsDeanonDialog

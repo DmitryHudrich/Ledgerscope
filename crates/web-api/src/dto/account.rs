@@ -3,8 +3,8 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use utoipa::ToSchema;
 
 use application::account::{
-    CanvasShare, CanvasVersion, LabelBatchItem, Member, Membership, Opened, PublicLink, RpcNode,
-    User, VisibleCanvas, VisibleLabel,
+    CanvasShare, CanvasVersion, DiscoveredNode, HeaderEdit, LabelBatchItem, Member, Membership,
+    Opened, PublicLink, RpcHeader, RpcNode, SharedRpcNode, User, VisibleCanvas, VisibleLabel,
 };
 use application::registry::SharedTeam;
 use domain::{
@@ -167,6 +167,7 @@ pub struct AuthConfigResponse {
     pub enabled: bool,
     pub registration_open: bool,
     pub personal_rpc: bool,
+    pub rpc_secrets: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -612,6 +613,44 @@ impl From<&VisibleLabel> for UserLabelResponse {
 pub struct AddRpcNodeRequest {
     pub chain_id: u64,
     pub url: String,
+    #[serde(default)]
+    pub headers: Vec<RpcHeaderInput>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct RpcHeaderInput {
+    pub name: String,
+    #[serde(default)]
+    pub value: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct UpdateRpcNodeRequest {
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub headers: Option<Vec<RpcHeaderInput>>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+impl RpcHeaderInput {
+    pub fn into_header(self) -> Result<RpcHeader, String> {
+        match self.value {
+            Some(value) => Ok(RpcHeader {
+                name: self.name,
+                value,
+            }),
+            None => Err(format!("the header {} needs a value", self.name.trim())),
+        }
+    }
+
+    pub fn into_edit(self) -> HeaderEdit {
+        HeaderEdit {
+            name: self.name,
+            value: self.value,
+        }
+    }
 }
 
 #[derive(Serialize, ToSchema)]
@@ -619,6 +658,8 @@ pub struct RpcNodeResponse {
     id: String,
     chain_id: u64,
     label: String,
+    headers: Vec<String>,
+    enabled: bool,
     created_at: String,
 }
 
@@ -630,7 +671,120 @@ impl From<&RpcNode> for RpcNodeResponse {
             label: reqwest::Url::parse(&node.url)
                 .map(|url| adapters::eth::node_label(&url))
                 .unwrap_or_else(|_| "?".to_owned()),
+            headers: node
+                .headers
+                .iter()
+                .map(|header| header.name.clone())
+                .collect(),
+            enabled: node.enabled,
             created_at: stamp(node.created_at),
+        }
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct AddSharedRpcNodeRequest {
+    pub chain_id: u64,
+    pub url: String,
+    #[serde(default)]
+    pub headers: Vec<RpcHeaderInput>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct UpdateSharedRpcNodeRequest {
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub headers: Option<Vec<RpcHeaderInput>>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct DiscoverRequest {
+    pub chain_id: u64,
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct DiscoveredBatchRequest {
+    pub chain_id: u64,
+    pub urls: Vec<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SharedRpcNodeResponse {
+    id: String,
+    chain_id: u64,
+    label: String,
+    headers: Vec<String>,
+    enabled: bool,
+    source: String,
+    created_at: String,
+}
+
+impl From<&SharedRpcNode> for SharedRpcNodeResponse {
+    fn from(node: &SharedRpcNode) -> Self {
+        Self {
+            id: node.id.to_string(),
+            chain_id: node.chain_id,
+            label: reqwest::Url::parse(&node.url)
+                .map(|url| adapters::eth::node_label(&url))
+                .unwrap_or_else(|_| "?".to_owned()),
+            headers: node
+                .headers
+                .iter()
+                .map(|header| header.name.clone())
+                .collect(),
+            enabled: node.enabled,
+            source: node.source.clone(),
+            created_at: stamp(node.created_at),
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DiscoveredNodeResponse {
+    url: String,
+    latency_ms: u64,
+    head: u64,
+    lagging: bool,
+    added: bool,
+}
+
+impl DiscoveredNodeResponse {
+    pub fn new(node: DiscoveredNode, added: bool) -> Self {
+        Self {
+            url: node.url,
+            latency_ms: node.latency_ms,
+            head: node.head,
+            lagging: node.lagging,
+            added,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct FailedNodeResponse {
+    url: String,
+    reason: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DiscoveredBatchResponse {
+    added: Vec<SharedRpcNodeResponse>,
+    failed: Vec<FailedNodeResponse>,
+}
+
+impl DiscoveredBatchResponse {
+    pub fn new(added: &[SharedRpcNode], failed: Vec<(String, String)>) -> Self {
+        Self {
+            added: added.iter().map(SharedRpcNodeResponse::from).collect(),
+            failed: failed
+                .into_iter()
+                .map(|(url, reason)| FailedNodeResponse { url, reason })
+                .collect(),
         }
     }
 }

@@ -4,7 +4,7 @@ use adapters::account::{Argon2Hasher, PgAccounts, RandomTokens};
 use application::{
     account::{
         AccountError, AuthService, CanvasPatch, CanvasService, KEPT_AUTOSAVES, LabelChange,
-        LabelService, NewCanvas, NewLabel, OpenAt, Opened, RpcNodeProbe, RpcNodeService,
+        LabelService, NewCanvas, NewLabel, OpenAt, Opened, RpcHeader, RpcNodeProbe, RpcNodeService,
         TeamService,
     },
     registry::{Actor, Gate, ScopeInput},
@@ -24,7 +24,12 @@ struct HttpsOnly;
 
 #[async_trait::async_trait]
 impl RpcNodeProbe for HttpsOnly {
-    async fn probe(&self, _chain_id: u64, url: &str) -> Result<String, String> {
+    async fn probe(
+        &self,
+        _chain_id: u64,
+        url: &str,
+        _headers: &[RpcHeader],
+    ) -> Result<String, String> {
         url.starts_with("https://")
             .then(|| url.trim_end_matches('/').to_owned())
             .ok_or_else(|| "the node did not pass the check".to_owned())
@@ -742,29 +747,41 @@ async fn personal_rpc_nodes_stay_with_their_owner() {
     let nodes = &harness.rpc_nodes;
 
     let first = nodes
-        .add(&alice, 1, " https://one.example/key/ ")
+        .add(&alice, 1, " https://one.example/key/ ", Vec::new())
         .await
         .unwrap();
     assert_eq!(first.url, "https://one.example/key");
-    nodes.add(&alice, 1, "https://two.example").await.unwrap();
-    nodes.add(&alice, 10, "https://op.example").await.unwrap();
+    nodes
+        .add(&alice, 1, "https://two.example", Vec::new())
+        .await
+        .unwrap();
+    nodes
+        .add(&alice, 10, "https://op.example", Vec::new())
+        .await
+        .unwrap();
 
     assert!(matches!(
-        nodes.add(&alice, 1, "https://three.example").await,
+        nodes
+            .add(&alice, 1, "https://three.example", Vec::new())
+            .await,
         Err(AccountError::Invalid(_))
     ));
     assert!(matches!(
-        nodes.add(&alice, 10, "https://op.example/").await,
+        nodes
+            .add(&alice, 10, "https://op.example/", Vec::new())
+            .await,
         Err(AccountError::Conflict(_))
     ));
     assert!(matches!(
-        nodes.add(&alice, 10, "http://plain.example").await,
+        nodes
+            .add(&alice, 10, "http://plain.example", Vec::new())
+            .await,
         Err(AccountError::Invalid(_))
     ));
 
     let by_chain = nodes.by_chain(&alice).await.unwrap();
     assert_eq!(by_chain[&1].len(), 2);
-    assert_eq!(by_chain[&10], ["https://op.example"]);
+    assert_eq!(by_chain[&10][0].url, "https://op.example");
     assert!(nodes.by_chain(&bob).await.unwrap().is_empty());
 
     assert!(matches!(

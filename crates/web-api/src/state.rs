@@ -1,20 +1,27 @@
 mod dataset;
 mod networks;
 
-use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::Context;
 
-use adapters::account::{Argon2Hasher, PgAccounts, RandomTokens};
+use adapters::account::{Argon2Hasher, PgAccounts, RandomTokens, SecretBox};
 use adapters::eth::{
-    Chainlist, ClickhouseTxRepository, Dialect, EtherscanScreener, FleetChain, NodeHeader,
-    PersonalNodes, PersonalProbe, RedisTxCache, RpcFleet, RpcMonitor, RpcPool, RpcPoolConfig,
-    RpcTxSource, TronGridScreener, TronTxSource, networks::known_name, tron, trongrid,
+    Chainlist, ClickhouseTxRepository, Dialect, EtherscanScreener, FleetChain, FleetControl,
+    NodeHeader, PersonalNodes, PersonalProbe, RedisTxCache, RpcFleet, RpcMonitor, RpcPool,
+    RpcPoolConfig, RpcTxSource, TronGridScreener, TronTxSource, managed, networks::known_name,
+    tron, trongrid,
 };
 use adapters::observe::PgObservations;
 use adapters::registry::PgRegistry;
 use application::account::{
-    AuthService, CanvasService, LabelService, RpcNodeService, TeamService, User,
+    AuthService, CanvasService, LabelService, RpcNodeService, SharedRpcNode, SharedRpcService,
+    SharedRpcStore, TeamService, User,
 };
 use application::eth::{
     BuildBoard, CachingActorResolver, ChainPoolRegistry, EthExplorer, ExploreLimits,
@@ -180,6 +187,8 @@ pub struct Accounts {
     pub registry: Registry,
     pub api_keys: ApiKeyService,
     pub rpc_nodes: Option<RpcNodeService>,
+    pub rpc_secrets: bool,
+    pub shared_rpc: Option<Arc<SharedRpcService>>,
     pub observations: Option<Arc<dyn ObservationStore>>,
     pub observer_token: Option<String>,
     pub correlation: TlsCorrelationConfig,
@@ -260,6 +269,27 @@ impl AppState {
         let chainlist = chainlist(config, &http_client).await?;
         let plans = networks::plan(config, chainlist.as_deref(), &http_client).await;
 
+        let store = connect_store(&config.accounts).await;
+        let mut kept: BTreeMap<u64, Vec<SharedRpcNode>> = BTreeMap::new();
+        if let Some(store) = &store {
+            match SharedRpcStore::list(store.as_ref(), None).await {
+                Ok(nodes) => {
+                    for node in nodes {
+                        kept.entry(node.chain_id).or_default().push(node);
+                    }
+                }
+                Err(error) => tracing::warn!("going on without the stored rpc nodes: {error}"),
+            }
+        }
+
+        let mut searched: BTreeSet<u64> = BTreeSet::new();
+        if let Some(store) = &store {
+            match SharedRpcStore::discovered(store.as_ref()).await {
+                Ok(chains) => searched.extend(chains),
+                Err(error) => tracing::warn!("could not read the searched chains: {error}"),
+            }
+        }
+
         let mut fleet_chains = Vec::new();
         let mut metas = Vec::new();
         for (chain_id, plan) in &plans {
@@ -271,6 +301,8 @@ impl AppState {
             fleet_chains.push(FleetChain {
                 pool,
                 eager: config.configured(chain_id) || plan.network == Network::Devnet,
+                discovered: searched.contains(&chain_id),
+                managed: managed(kept.get(&chain_id).map_or(&[][..], Vec::as_slice)),
             });
             metas.push(meta(config, chainlist.as_deref(), chain_id, plan));
         }
@@ -380,7 +412,16 @@ impl AppState {
         Ok(Self {
             chains: Arc::new(chains),
             default_chain,
-            accounts: accounts(&config.accounts, &fleet, &http_client).await,
+            accounts: {
+                let accounts = accounts(&config.accounts, store, &fleet, &http_client).await;
+                if let Some(service) = accounts
+                    .as_ref()
+                    .and_then(|accounts| accounts.shared_rpc.as_ref())
+                {
+                    seed_discovered(service, &fleet, config.chains.default, &kept, &searched);
+                }
+                accounts
+            },
             monitor,
             scans,
             builds,
@@ -674,18 +715,27 @@ fn labels(
         .with_context(|| format!("failed to read the labels from {path}"))
 }
 
-async fn accounts(
-    config: &AccountsConfig,
-    fleet: &Arc<RpcFleet>,
-    http_client: &reqwest::Client,
-) -> Option<Arc<Accounts>> {
+async fn connect_store(config: &AccountsConfig) -> Option<Arc<PgAccounts>> {
     if !config.enabled {
         tracing::info!("accounts.enabled is off, running without accounts");
         return None;
     }
 
+    let secrets = if config.rpc_secrets_key.is_empty() {
+        tracing::info!("RPC_SECRETS_KEY is not set, rpc nodes cannot carry custom headers");
+        None
+    } else {
+        match SecretBox::from_text(config.rpc_secrets_key.expose()) {
+            Ok(secrets) => Some(secrets),
+            Err(error) => {
+                tracing::error!("running without accounts, {error}");
+                return None;
+            }
+        }
+    };
+
     let store = match PgAccounts::connect(&config.postgres_url, config.max_connections).await {
-        Ok(store) => Arc::new(store),
+        Ok(store) => Arc::new(store.with_secrets(secrets)),
         Err(error) => {
             tracing::warn!("running without accounts, postgres is not available: {error}");
             return None;
@@ -695,6 +745,78 @@ async fn accounts(
         tracing::warn!("running without accounts: {error}");
         return None;
     }
+    match store.seal_existing().await {
+        Ok(0) => {}
+        Ok(sealed) => tracing::info!("encrypted the URLs of {sealed} stored rpc nodes"),
+        Err(error) => tracing::warn!("could not encrypt the stored rpc nodes: {error}"),
+    }
+    Some(store)
+}
+
+fn seed_discovered(
+    service: &Arc<SharedRpcService>,
+    fleet: &Arc<RpcFleet>,
+    reference: u64,
+    kept: &BTreeMap<u64, Vec<SharedRpcNode>>,
+    searched: &BTreeSet<u64>,
+) {
+    for pool in fleet.pools() {
+        let chain_id = pool.chain_id();
+        if searched.contains(&chain_id)
+            || kept.get(&chain_id).is_some_and(|nodes| !nodes.is_empty())
+        {
+            continue;
+        }
+        let pool = pool.clone();
+        let reference = fleet.pool(reference);
+        let service = Arc::clone(service);
+        tokio::spawn(async move {
+            for _ in 0..720 {
+                if pool.scanned() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+            let urls: Vec<String> = pool
+                .public_urls()
+                .iter()
+                .map(|url| url.as_str().trim_end_matches('/').to_owned())
+                .collect();
+            if urls.is_empty() {
+                if pool.scanned()
+                    && reference.is_some_and(|reference| !reference.is_empty())
+                    && let Err(error) = service.mark_discovered(chain_id).await
+                {
+                    tracing::warn!("could not remember the searched chain {chain_id}: {error}");
+                }
+                return;
+            }
+            match service.seed(chain_id, urls).await {
+                Ok(0) => {}
+                Ok(count) => {
+                    tracing::info!(
+                        "chain {chain_id}: kept {count} discovered rpc nodes, the network is not asked next start"
+                    );
+                    match service.list(Some(chain_id)).await {
+                        Ok(nodes) => pool.set_managed(managed(&nodes)),
+                        Err(error) => {
+                            tracing::warn!("could not reload the kept rpc nodes: {error}")
+                        }
+                    }
+                }
+                Err(error) => tracing::warn!("could not keep the discovered rpc nodes: {error}"),
+            }
+        });
+    }
+}
+
+async fn accounts(
+    config: &AccountsConfig,
+    store: Option<Arc<PgAccounts>>,
+    fleet: &Arc<RpcFleet>,
+    http_client: &reqwest::Client,
+) -> Option<Arc<Accounts>> {
+    let store = store?;
 
     let observer = &config.observer;
     let observations = observer
@@ -732,6 +854,12 @@ async fn accounts(
             config.max_canvas_bytes,
         ),
         labels: LabelService::new(store.clone(), gate),
+        rpc_secrets: !config.rpc_secrets_key.is_empty(),
+        shared_rpc: Some(Arc::new(SharedRpcService::new(
+            store.clone(),
+            Arc::new(PersonalProbe::new(fleet.clone(), http_client.clone(), true)),
+            Arc::new(FleetControl::new(fleet.clone())),
+        ))),
         rpc_nodes: config.personal_rpc.enabled.then(|| {
             RpcNodeService::new(
                 store,

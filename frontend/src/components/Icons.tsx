@@ -138,6 +138,7 @@ export const IconArrow = (p: IconProps) => <Icon {...p}><path d="M2.5 13.5 13 3M
 export const IconLine = (p: IconProps) => <Icon {...p}><path d="m3 13 10-10" /></Icon>;
 export const IconRectangle = (p: IconProps) => <Icon {...p}><rect x="2.5" y="3.5" width="11" height="9" rx=".8" /></Icon>;
 export const IconEllipse = (p: IconProps) => <Icon {...p}><ellipse cx="8" cy="8" rx="5.5" ry="4.2" /></Icon>;
+export const IconDiamond = (p: IconProps) => <Icon {...p}><path d="M8 2.2 13.6 8 8 13.8 2.4 8z" /></Icon>;
 export const IconPencil = (p: IconProps) => <Icon {...p}><path d="m3 13 1.1-3.3L11.7 2l2.3 2.3-7.7 7.6zM10.5 3.2l2.3 2.3" /></Icon>;
 
 export const IconFilter = (p: IconProps) => (
@@ -390,6 +391,14 @@ export const IconExternal = (p: IconProps) => (
     <path d="M9 2.5h4.5V7" />
     <path d="M13.5 2.5 7.5 8.5" />
     <path d="M11.5 9.5V13h-8V5h3.5" />
+  </Icon>
+);
+
+export const IconArkham = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8 2.5 13 13" />
+    <path d="M8 2.5 3 13" />
+    <path d="M5.2 9.5h5.6" />
   </Icon>
 );
 

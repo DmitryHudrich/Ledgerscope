@@ -132,11 +132,47 @@ pub struct UserLabel {
     pub updated_at: OffsetDateTime,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct RpcHeader {
+    pub name: String,
+    pub value: String,
+}
+
+impl std::fmt::Debug for RpcHeader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RpcHeader")
+            .field("name", &self.name)
+            .field("value", &"…")
+            .finish()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SharedRpcNode {
+    pub id: RpcNodeId,
+    pub chain_id: u64,
+    pub url: String,
+    pub headers: Vec<RpcHeader>,
+    pub enabled: bool,
+    pub source: String,
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug)]
+pub struct DiscoveredNode {
+    pub url: String,
+    pub latency_ms: u64,
+    pub head: u64,
+    pub lagging: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct RpcNode {
     pub id: RpcNodeId,
     pub user_id: UserId,
     pub chain_id: u64,
     pub url: String,
+    pub headers: Vec<RpcHeader>,
+    pub enabled: bool,
     pub created_at: OffsetDateTime,
 }

@@ -106,6 +106,21 @@ pub(crate) fn headers_for(headers: &[NodeHeader], url: &Url) -> HeaderMap {
         .collect()
 }
 
+#[derive(Clone)]
+pub struct ManagedNode {
+    pub url: Url,
+    pub headers: HeaderMap,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Discovered {
+    pub url: Url,
+    pub latency: Duration,
+    pub head: u64,
+    pub lagging: bool,
+}
+
 struct Tried<'a> {
     method: &'a str,
     requests: usize,
@@ -167,6 +182,7 @@ struct Node {
     latency: Duration,
     state: Arc<NodeState>,
     personal: bool,
+    headers: HeaderMap,
 }
 
 impl Node {
@@ -220,6 +236,9 @@ pub struct RpcPool {
     chainlist: Option<Arc<Chainlist>>,
     nodes: RwLock<Arc<Vec<Arc<Node>>>>,
     personal: Mutex<HashMap<String, Arc<NodeState>>>,
+    managed: RwLock<Vec<ManagedNode>>,
+    public_done: AtomicBool,
+    scanned: AtomicBool,
     monitor: OnceLock<Arc<RpcMonitor>>,
     traffic: Traffic,
 }
@@ -246,9 +265,103 @@ impl RpcPool {
             chainlist,
             nodes: RwLock::new(Arc::new(Vec::new())),
             personal: Mutex::new(HashMap::new()),
+            managed: RwLock::new(Vec::new()),
+            public_done: AtomicBool::new(false),
+            scanned: AtomicBool::new(false),
             monitor: OnceLock::new(),
             traffic: Traffic::default(),
         })
+    }
+
+    pub fn set_public_done(&self, done: bool) {
+        self.public_done.store(done, Ordering::Relaxed);
+    }
+
+    pub fn scanned(&self) -> bool {
+        self.scanned.load(Ordering::Relaxed)
+    }
+
+    pub fn set_managed(&self, nodes: Vec<ManagedNode>) {
+        let dialect = self.config.dialect;
+        let nodes = nodes
+            .into_iter()
+            .map(|node| ManagedNode {
+                url: dialect.node_url(node.url),
+                ..node
+            })
+            .collect();
+        *self.managed.write().expect("the lock is never poisoned") = nodes;
+    }
+
+    fn managed_snapshot(&self) -> Vec<ManagedNode> {
+        self.managed
+            .read()
+            .expect("the lock is never poisoned")
+            .clone()
+    }
+
+    pub fn public_urls(&self) -> Vec<Url> {
+        let fixed: HashSet<String> = self
+            .config
+            .own
+            .iter()
+            .map(|url| key(&self.config.dialect.node_url(url.clone())))
+            .chain(self.managed_snapshot().iter().map(|node| key(&node.url)))
+            .collect();
+        self.snapshot()
+            .iter()
+            .filter(|node| !fixed.contains(&key(&node.url)))
+            .map(|node| node.url.clone())
+            .collect()
+    }
+
+    pub async fn discover(&self, probes: &Semaphore) -> Vec<Discovered> {
+        let dialect = self.config.dialect;
+        let mut seen = HashSet::new();
+        let listed = self
+            .chainlist
+            .as_ref()
+            .map(|chainlist| chainlist.rpc_urls(self.config.chain_id))
+            .unwrap_or_default();
+        let candidates: Vec<Candidate> = listed
+            .into_iter()
+            .chain(self.config.seeds.iter().cloned())
+            .map(|url| dialect.node_url(url))
+            .filter(|url| seen.insert(key(url)) && !self.excluded(url))
+            .map(|url| Candidate {
+                url,
+                own: false,
+                headers: HeaderMap::new(),
+            })
+            .collect();
+
+        let probed = probe::all(
+            &self.http,
+            candidates,
+            self.config.chain_id,
+            dialect,
+            probes,
+            &self.config.headers,
+        )
+        .await;
+
+        let mut heads: Vec<u64> = probed.iter().map(|probed| probed.head).collect();
+        heads.sort_unstable();
+        let median = heads.get(heads.len() / 2).copied().unwrap_or(0);
+        let spread = heads.last().map_or(0, |&highest| highest - median);
+        let floor = median.saturating_sub(MAX_HEAD_LAG.max(spread * 2));
+
+        let mut found: Vec<Discovered> = probed
+            .into_iter()
+            .map(|probed| Discovered {
+                url: probed.url,
+                latency: probed.latency,
+                head: probed.head,
+                lagging: probed.head < floor,
+            })
+            .collect();
+        found.sort_by_key(|node| (node.lagging, node.latency));
+        found
     }
 
     pub fn watch(&self, monitor: Arc<RpcMonitor>) {
@@ -269,6 +382,7 @@ impl RpcPool {
             .own
             .iter()
             .map(|url| key(&self.config.dialect.node_url(url.clone())))
+            .chain(self.managed_snapshot().iter().map(|node| key(&node.url)))
             .collect();
 
         self.snapshot()
@@ -332,7 +446,7 @@ impl RpcPool {
 
         let nodes = urls
             .into_iter()
-            .map(|url| pool.node(url, Duration::ZERO, &HashMap::new()))
+            .map(|url| pool.node(url, Duration::ZERO, &HashMap::new(), HeaderMap::new()))
             .collect();
         pool.replace(nodes);
 
@@ -360,9 +474,19 @@ impl RpcPool {
     }
 
     pub async fn rescan(&self, probes: &Semaphore) -> io::Result<()> {
+        let result = self.rescan_once(probes).await;
+        self.scanned.store(true, Ordering::Relaxed);
+        result
+    }
+
+    async fn rescan_once(&self, probes: &Semaphore) -> io::Result<()> {
         let chain_id = self.config.chain_id;
         let candidates = self.candidates();
         let total = candidates.len();
+        if total == 0 {
+            self.replace(Vec::new());
+            return Ok(());
+        }
         let probed = probe::all(
             &self.http,
             candidates,
@@ -393,12 +517,12 @@ impl RpcPool {
                 .own
                 .iter()
                 .filter(|url| !self.excluded(url))
-                .map(|url| self.node(url.clone(), Duration::MAX, &existing))
+                .map(|url| self.node(url.clone(), Duration::MAX, &existing, HeaderMap::new()))
                 .collect()
         } else {
             chosen
                 .into_iter()
-                .map(|probed| self.node(probed.url, probed.latency, &existing))
+                .map(|probed| self.node(probed.url, probed.latency, &existing, probed.headers))
                 .collect()
         };
 
@@ -432,11 +556,29 @@ impl RpcPool {
         for url in &self.config.own {
             let url = dialect.node_url(url.clone());
             if seen.insert(key(&url)) {
-                candidates.push(Candidate { url, own: true });
+                candidates.push(Candidate {
+                    url,
+                    own: true,
+                    headers: HeaderMap::new(),
+                });
             }
         }
 
-        if self.config.max_public > 0 {
+        let managed = self.managed_snapshot();
+        for node in managed.iter().filter(|node| node.enabled) {
+            if seen.insert(key(&node.url)) {
+                candidates.push(Candidate {
+                    url: node.url.clone(),
+                    own: true,
+                    headers: node.headers.clone(),
+                });
+            }
+        }
+
+        if self.config.max_public > 0
+            && managed.is_empty()
+            && !self.public_done.load(Ordering::Relaxed)
+        {
             let listed = self
                 .chainlist
                 .as_ref()
@@ -446,7 +588,11 @@ impl RpcPool {
             for url in listed.into_iter().chain(self.config.seeds.iter().cloned()) {
                 let url = dialect.node_url(url);
                 if seen.insert(key(&url)) {
-                    candidates.push(Candidate { url, own: false });
+                    candidates.push(Candidate {
+                        url,
+                        own: false,
+                        headers: HeaderMap::new(),
+                    });
                 }
             }
         }
@@ -503,6 +649,7 @@ impl RpcPool {
         url: Url,
         latency: Duration,
         existing: &HashMap<String, Arc<NodeState>>,
+        headers: HeaderMap,
     ) -> Arc<Node> {
         let state = existing
             .get(&key(&url))
@@ -514,7 +661,14 @@ impl RpcPool {
             latency,
             state,
             personal: false,
+            headers,
         })
+    }
+
+    fn headers_of(&self, node: &Node) -> HeaderMap {
+        let mut headers = headers_for(&self.config.headers, &node.url);
+        headers.extend(node.headers.clone());
+        headers
     }
 
     fn fresh_state(&self) -> Arc<NodeState> {
@@ -528,14 +682,15 @@ impl RpcPool {
     }
 
     fn personal_nodes(&self) -> Vec<Arc<Node>> {
-        let urls = personal::current(self.config.chain_id);
-        if urls.is_empty() {
+        let found = personal::current(self.config.chain_id);
+        if found.is_empty() {
             return Vec::new();
         }
 
         let mut states = self.personal.lock().expect("the lock is never poisoned");
-        urls.into_iter()
-            .map(|url| {
+        found
+            .into_iter()
+            .map(|(url, headers)| {
                 let url = self.config.dialect.node_url(url);
                 let state = states
                     .entry(key(&url))
@@ -546,6 +701,7 @@ impl RpcPool {
                     latency: Duration::ZERO,
                     state,
                     personal: true,
+                    headers,
                 })
             })
             .collect()
@@ -627,7 +783,7 @@ impl RpcPool {
                     .http
                     .post(url)
                     .timeout(HTTP_TIMEOUT)
-                    .headers(headers_for(&self.config.headers, &node.url))
+                    .headers(self.headers_of(&node))
                     .header(CONTENT_TYPE, "application/json")
                     .body(payload)
                     .send()
@@ -693,7 +849,7 @@ impl RpcPool {
         let answer = self
             .http
             .post(node.url.clone())
-            .headers(headers_for(&self.config.headers, &node.url))
+            .headers(self.headers_of(node))
             .header(CONTENT_TYPE, "application/json")
             .body(payload)
             .send()
@@ -960,6 +1116,7 @@ mod tests {
         Probed {
             url: Url::parse(url).unwrap(),
             own,
+            headers: HeaderMap::new(),
             latency: Duration::from_millis(latency_ms),
             head,
         }
@@ -1018,7 +1175,15 @@ mod tests {
         let mine = || {
             personal::PersonalNodes::new(std::collections::BTreeMap::from([(
                 0,
-                vec!["https://mine.example/key".to_owned()],
+                vec![application::account::RpcNode {
+                    id: domain::account::RpcNodeId::new(),
+                    user_id: domain::account::UserId::new(),
+                    chain_id: 0,
+                    url: "https://mine.example/key".to_owned(),
+                    headers: Vec::new(),
+                    enabled: true,
+                    created_at: time::OffsetDateTime::now_utc(),
+                }],
             )]))
         };
 

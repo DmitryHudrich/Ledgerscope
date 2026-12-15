@@ -83,6 +83,7 @@ accounts:
   registration: ${AUTH_REGISTRATION:-true}
   cookie_secure: ${AUTH_COOKIE_SECURE:-false}
   max_canvas_bytes: 8388608
+  rpc_secrets_key: ${RPC_SECRETS_KEY:-}
   personal_rpc:
     enabled: ${PERSONAL_RPC:-true}
     max_nodes_per_chain: 8

@@ -10,6 +10,7 @@ pub(crate) mod labels;
 pub(crate) mod monitor;
 pub(crate) mod registry;
 pub(crate) mod rpc_nodes;
+pub(crate) mod rpc_pool;
 pub(crate) mod screener;
 pub(crate) mod teams;
 pub(crate) mod tls;
@@ -66,6 +67,7 @@ pub fn router(state: AppState) -> Router {
         .merge(api_keys::router())
         .merge(monitor::router())
         .merge(rpc_nodes::router())
+        .merge(rpc_pool::router())
         .merge(screener::router())
         .merge(tls::router())
         .merge(Scalar::with_url("/scalar", ApiDoc::openapi()))
@@ -147,7 +149,7 @@ impl ApiError {
         Self::new(StatusCode::UNAUTHORIZED, message)
     }
 
-    fn bad_request(message: impl Into<String>) -> Self {
+    pub(crate) fn bad_request(message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::BAD_REQUEST,
             message: message.into(),

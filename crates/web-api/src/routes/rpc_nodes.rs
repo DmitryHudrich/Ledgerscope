@@ -7,12 +7,12 @@ use axum::{
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use application::account::RpcNodeService;
+use application::account::{RpcNodeEdit, RpcNodeService};
 use domain::account::RpcNodeId;
 
 use crate::{
     auth::{CurrentUser, accounts},
-    dto::account::{AddRpcNodeRequest, RpcNodeResponse, parse_id},
+    dto::account::{AddRpcNodeRequest, RpcNodeResponse, UpdateRpcNodeRequest, parse_id},
     routes::{ApiError, ErrorResponse},
     state::AppState,
 };
@@ -20,7 +20,10 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/rpc-nodes", get(rpc_nodes).post(add_rpc_node))
-        .route("/rpc-nodes/{node_id}", delete(delete_rpc_node))
+        .route(
+            "/rpc-nodes/{node_id}",
+            delete(delete_rpc_node).patch(update_rpc_node),
+        )
 }
 
 fn service(state: &AppState) -> Result<&RpcNodeService, ApiError> {
@@ -72,10 +75,54 @@ pub(crate) async fn add_rpc_node(
     current: CurrentUser,
     Json(request): Json<AddRpcNodeRequest>,
 ) -> Result<(StatusCode, Json<RpcNodeResponse>), ApiError> {
+    let headers = request
+        .headers
+        .into_iter()
+        .map(|header| header.into_header().map_err(ApiError::bad_request))
+        .collect::<Result<Vec<_>, _>>()?;
     let node = service(&state)?
-        .add(&current.user, request.chain_id, &request.url)
+        .add(&current.user, request.chain_id, &request.url, headers)
         .await?;
     Ok((StatusCode::CREATED, Json((&node).into())))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/rpc-nodes/{node_id}",
+    tag = "rpc-nodes",
+    params(("node_id" = String, Path, description = "Rpc node id")),
+    request_body = UpdateRpcNodeRequest,
+    responses(
+        (status = OK, description = "The node answered with the new settings and is saved", body = RpcNodeResponse),
+        (status = BAD_REQUEST, description = "The URL or a header is not allowed or the node did not pass the check", body = ErrorResponse),
+        (status = NOT_FOUND, description = "No such node of yours", body = ErrorResponse),
+        (status = CONFLICT, description = "You already have this node on that chain", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn update_rpc_node(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(raw): Path<String>,
+    Json(request): Json<UpdateRpcNodeRequest>,
+) -> Result<Json<RpcNodeResponse>, ApiError> {
+    let id: RpcNodeId = parse_id(&raw, "rpc node")?;
+    let node = service(&state)?
+        .update(
+            &current.user,
+            id,
+            RpcNodeEdit {
+                url: request.url,
+                headers: request.headers.map(|headers| {
+                    headers
+                        .into_iter()
+                        .map(|header| header.into_edit())
+                        .collect()
+                }),
+                enabled: request.enabled,
+            },
+        )
+        .await?;
+    Ok(Json((&node).into()))
 }
 
 #[utoipa::path(

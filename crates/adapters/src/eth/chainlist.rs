@@ -100,6 +100,12 @@ impl Chainlist {
             chains: RwLock::new(Arc::new(HashMap::new())),
         });
 
+        match chainlist.restore().await {
+            Ok(true) => return Ok(chainlist),
+            Ok(false) => {}
+            Err(error) => tracing::warn!("the saved chainlist is unusable: {error}"),
+        }
+
         let mut last = None;
         for attempt in 1..=LOAD_ATTEMPTS {
             match chainlist.refresh().await {
@@ -114,16 +120,7 @@ impl Chainlist {
             }
         }
 
-        match chainlist.restore().await {
-            Ok(true) => Ok(chainlist),
-            Ok(false) => {
-                Err(last.unwrap_or_else(|| io::Error::other("chainlist is not reachable")))
-            }
-            Err(error) => {
-                tracing::warn!("the saved chainlist is unusable: {error}");
-                Err(last.unwrap_or(error))
-            }
-        }
+        Err(last.unwrap_or_else(|| io::Error::other("chainlist is not reachable")))
     }
 
     pub async fn refresh(&self) -> io::Result<()> {
@@ -186,8 +183,8 @@ impl Chainlist {
         if chains.is_empty() {
             return Ok(false);
         }
-        tracing::warn!(
-            "chainlist is not reachable, going on with the copy saved at {} ({} chains)",
+        tracing::info!(
+            "chainlist comes from the copy saved at {} ({} chains), the network is not asked",
             path.display(),
             chains.len()
         );

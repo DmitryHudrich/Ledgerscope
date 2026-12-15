@@ -14,11 +14,13 @@ const PROBES_IN_FLIGHT: usize = 32;
 pub struct Candidate {
     pub url: Url,
     pub own: bool,
+    pub headers: HeaderMap,
 }
 
 pub struct Probed {
     pub url: Url,
     pub own: bool,
+    pub headers: HeaderMap,
     pub latency: Duration,
     pub head: u64,
 }
@@ -37,11 +39,13 @@ pub async fn all(
                 .acquire()
                 .await
                 .expect("the semaphore is never closed");
-            let extra = headers_for(headers, &candidate.url);
+            let mut extra = headers_for(headers, &candidate.url);
+            extra.extend(candidate.headers.clone());
             match checked(http, &candidate.url, chain_id, dialect, extra).await {
                 Ok((latency, head)) => Some(Probed {
                     url: candidate.url,
                     own: candidate.own,
+                    headers: candidate.headers,
                     latency,
                     head,
                 }),
@@ -67,8 +71,9 @@ pub async fn one(
     url: &Url,
     chain_id: u64,
     dialect: Dialect,
+    extra: HeaderMap,
 ) -> Result<(Duration, u64), String> {
-    checked(http, url, chain_id, dialect, HeaderMap::new()).await
+    checked(http, url, chain_id, dialect, extra).await
 }
 
 async fn checked(
@@ -79,7 +84,7 @@ async fn checked(
     extra: HeaderMap,
 ) -> Result<(Duration, u64), String> {
     match dialect {
-        Dialect::EvmJsonRpc => evm(http, url, chain_id).await,
+        Dialect::EvmJsonRpc => evm(http, url, chain_id, &extra).await,
         Dialect::TronHttp => tron_node(http, url, chain_id, &extra).await,
     }
 }
@@ -119,7 +124,12 @@ async fn tron_chain(http: &Client, base: &str, extra: &HeaderMap) -> Result<u64,
         .ok_or_else(|| "no genesis block id in getblockbynum".to_owned())
 }
 
-async fn evm(http: &Client, url: &Url, chain_id: u64) -> Result<(Duration, u64), String> {
+async fn evm(
+    http: &Client,
+    url: &Url,
+    chain_id: u64,
+    extra: &HeaderMap,
+) -> Result<(Duration, u64), String> {
     let body = json!([
         {"jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": []},
         {"jsonrpc": "2.0", "id": 2, "method": "eth_blockNumber", "params": []},
@@ -128,6 +138,7 @@ async fn evm(http: &Client, url: &Url, chain_id: u64) -> Result<(Duration, u64),
     let started = Instant::now();
     let answers: Vec<Value> = http
         .post(url.clone())
+        .headers(extra.clone())
         .timeout(PROBE_TIMEOUT)
         .json(&body)
         .send()

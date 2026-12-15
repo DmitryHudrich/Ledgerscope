@@ -34,9 +34,9 @@ import { displayAddress, nativeSymbol } from '../lib/chain';
 import { BlockSpanText } from './BlockSpanText';
 import { CopyAddress } from './CopyAddress';
 
-export type WorkspacePanel = 'display' | 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline' | 'entities' | 'interplay' | 'registry' | 'claims';
+export type WorkspacePanel = 'display' | 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline' | 'entities' | 'interplay' | 'registry' | 'claims' | 'rpc';
 
-export const WORKSPACE_PANELS: WorkspacePanel[] = ['addresses', 'advanced', 'display', 'timeline', 'filters', 'groups', 'entities', 'interplay', 'registry', 'claims', 'focus', 'legend', 'stats', 'tls', 'draw'];
+export const WORKSPACE_PANELS: WorkspacePanel[] = ['addresses', 'advanced', 'display', 'timeline', 'filters', 'groups', 'entities', 'interplay', 'registry', 'claims', 'rpc', 'focus', 'legend', 'stats', 'tls', 'draw'];
 
 export const WORKSPACE_TITLES: Record<WorkspacePanel, string> = {
   display: 'View settings',
@@ -54,6 +54,7 @@ export const WORKSPACE_TITLES: Record<WorkspacePanel, string> = {
   interplay: 'Interplay',
   registry: 'Entity registry',
   claims: 'Review queue',
+  rpc: 'RPC nodes',
 };
 
 interface Props {
@@ -85,6 +86,7 @@ interface Props {
   interplayPanel?: ReactNode;
   registryPanel?: ReactNode;
   claimsPanel?: ReactNode;
+  rpcPanel?: ReactNode;
   ipLinks?: Map<string, IpWalletLink[]>;
 }
 
@@ -127,6 +129,7 @@ export function WorkspacePanelBody({
   interplayPanel,
   registryPanel,
   claimsPanel,
+  rpcPanel,
   ipLinks,
 }: Props) {
   switch (panel) {
@@ -208,6 +211,8 @@ export function WorkspacePanelBody({
       return <>{registryPanel}</>;
     case 'claims':
       return <>{claimsPanel}</>;
+    case 'rpc':
+      return <>{rpcPanel}</>;
   }
 }
 

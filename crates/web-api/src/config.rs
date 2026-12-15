@@ -121,8 +121,29 @@ pub struct AccountsConfig {
     pub cookie_secure: bool,
     pub max_canvas_bytes: usize,
     pub personal_rpc: PersonalRpcConfig,
+    pub rpc_secrets_key: SecretText,
     pub observer: ObserverConfig,
     pub registry: RegistryConfig,
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(transparent)]
+pub struct SecretText(String);
+
+impl SecretText {
+    pub fn expose(&self) -> &str {
+        self.0.trim()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.expose().is_empty()
+    }
+}
+
+impl std::fmt::Debug for SecretText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.is_empty() { "unset" } else { "set" })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -210,6 +231,7 @@ impl Default for AccountsConfig {
             cookie_secure: false,
             max_canvas_bytes: DEFAULT_MAX_CANVAS_BYTES,
             personal_rpc: PersonalRpcConfig::default(),
+            rpc_secrets_key: SecretText::default(),
             observer: ObserverConfig::default(),
             registry: RegistryConfig::default(),
         }
@@ -686,6 +708,9 @@ impl Config {
         if let Some(personal) = env_set("PERSONAL_RPC") {
             self.accounts.personal_rpc.enabled = parse_bool(&personal)
                 .with_context(|| format!("PERSONAL_RPC must be a boolean, got {personal}"))?;
+        }
+        if let Some(key) = env_set("RPC_SECRETS_KEY") {
+            self.accounts.rpc_secrets_key = SecretText(key);
         }
         if let Some(secure) = env_set("AUTH_COOKIE_SECURE") {
             self.accounts.cookie_secure = parse_bool(&secure)

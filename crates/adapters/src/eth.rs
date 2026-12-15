@@ -15,9 +15,9 @@ pub use clickhouse::{ChainTxCount, ClickhouseTxRepository, StorageUsage, TableUs
 pub use etherscan::EtherscanScreener;
 pub use redis::RedisTxCache;
 pub use rpc::{
-    CallOutcome, DEFAULT_RATE_LIMIT_RPS, Dialect, FleetChain, NodeHeader, NodeStats, PersonalNodes,
-    PersonalProbe, PoolNode, PoolTraffic, RpcCall, RpcFleet, RpcMonitor, RpcPool, RpcPoolConfig,
-    RpcTxSource, node_label, served_chain,
+    CallOutcome, DEFAULT_RATE_LIMIT_RPS, Dialect, FleetChain, FleetControl, ManagedNode,
+    NodeHeader, NodeStats, PersonalNodes, PersonalProbe, PoolNode, PoolTraffic, RpcCall, RpcFleet,
+    RpcMonitor, RpcPool, RpcPoolConfig, RpcTxSource, managed, node_label, served_chain,
 };
 pub use tron::TronTxSource;
 pub use trongrid::TronGridScreener;

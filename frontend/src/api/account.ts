@@ -49,6 +49,7 @@ export interface AuthConfig {
   enabled: boolean;
   registration_open: boolean;
   personal_rpc: boolean;
+  rpc_secrets: boolean;
 }
 
 export type CanvasOpening = 'latest' | 'snapshot';
@@ -141,7 +142,31 @@ export interface PersonalRpcNode {
   id: string;
   chain_id: number;
   label: string;
+  headers: string[];
+  enabled: boolean;
   created_at: string;
+}
+
+export interface SharedRpcNode extends PersonalRpcNode {
+  source: string;
+}
+
+export interface RpcHeaderInput {
+  name: string;
+  value?: string;
+}
+
+export interface DiscoveredRpcNode {
+  url: string;
+  latency_ms: number;
+  head: number;
+  lagging: boolean;
+  added: boolean;
+}
+
+export interface DiscoveredBatch {
+  added: SharedRpcNode[];
+  failed: { url: string; reason: string }[];
 }
 
 export const ROLE_TITLE: Record<TeamRole, string> = {
@@ -242,8 +267,24 @@ export const labelApi = {
 
 export const rpcNodeApi = {
   list: (chainId?: number) => get<PersonalRpcNode[]>(`/rpc-nodes${chainId === undefined ? '' : `?chain_id=${chainId}`}`),
-  add: (chainId: number, url: string) => post<PersonalRpcNode>('/rpc-nodes', { chain_id: chainId, url }),
+  add: (chainId: number, url: string, headers: RpcHeaderInput[] = []) =>
+    post<PersonalRpcNode>('/rpc-nodes', { chain_id: chainId, url, headers }),
+  update: (id: string, change: { url?: string; headers?: RpcHeaderInput[]; enabled?: boolean }) =>
+    patch<PersonalRpcNode>(`/rpc-nodes/${id}`, change),
   delete: (id: string) => remove(`/rpc-nodes/${id}`),
+};
+
+export const rpcPoolApi = {
+  list: (chainId?: number) => get<SharedRpcNode[]>(`/rpc-pool${chainId === undefined ? '' : `?chain_id=${chainId}`}`),
+  add: (chainId: number, url: string, headers: RpcHeaderInput[] = []) =>
+    post<SharedRpcNode>('/rpc-pool', { chain_id: chainId, url, headers }),
+  update: (id: string, change: { url?: string; headers?: RpcHeaderInput[]; enabled?: boolean }) =>
+    patch<SharedRpcNode>(`/rpc-pool/${id}`, change),
+  delete: (id: string) => remove(`/rpc-pool/${id}`),
+  discover: (chainId: number, refresh: boolean) =>
+    post<DiscoveredRpcNode[]>('/rpc-pool/discover', { chain_id: chainId, refresh }),
+  addDiscovered: (chainId: number, urls: string[]) =>
+    post<DiscoveredBatch>('/rpc-pool/discovered', { chain_id: chainId, urls }),
 };
 
 export function ownerName(owner: Owner | LabelOwner): string {
