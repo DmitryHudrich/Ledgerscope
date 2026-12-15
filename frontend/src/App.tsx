@@ -666,6 +666,12 @@ export default function App() {
     entitiesNodes.current = next.byId;
     return next;
   }, [entitiesShown, shownAddressModel, graphEntities.owner]);
+  const resolveFocus = useCallback((id: string): readonly string[] => {
+    const entityId = entityIdOf(id);
+    if (entityId) return entityMembers.get(entityId) ?? [];
+    const owner = graphEntities.owner.get(id);
+    return owner ? [entityNodeId(owner.id)] : [];
+  }, [entityMembers, graphEntities.owner]);
   const entitiesInfo = useMemo(() => {
     const map = new Map<string, GraphEntity[]>();
     for (const graph of graphEntities.data?.entities ?? []) map.set(entityNodeId(graph.entity.id), [graph]);
@@ -803,20 +809,21 @@ export default function App() {
   }, [model]);
 
   useEffect(() => {
-    if (model.nodes.length === 0) return;
-    if (selectedId && !model.byId.has(selectedId)) setSelectedId(null);
+    if (model.nodes.length === 0 && entitiesModel.nodes.length === 0) return;
+    const known = (id: string) => model.byId.has(id) || entitiesModel.byId.has(id);
+    if (selectedId && !known(selectedId)) setSelectedId(null);
     setSelectedIds((current) => {
-      const next = new Set([...current].filter((id) => model.byId.has(id)));
+      const next = new Set([...current].filter(known));
       return next.size === current.size ? current : next;
     });
     setSelectedLinkIds((current) => {
       if (current.size === 0) return current;
-      const live = new Set(model.links.map((link) => link.id));
+      const live = new Set([...model.links, ...entitiesModel.links].map((link) => link.id));
       const next = new Set([...current].filter((id) => live.has(id)));
       return next.size === current.size ? current : next;
     });
     if (sheetScope && !model.byId.has(sheetScope)) setSheetScope(null);
-  }, [model, selectedId, sheetScope]);
+  }, [entitiesModel, model, selectedId, sheetScope]);
 
   useEffect(() => {
     writeCanvasState({
@@ -2615,6 +2622,7 @@ export default function App() {
           connectMode={entities && linkTool}
           cameraKey={CANVAS_CAMERA_KEY[layout]}
           hoverBus={canvasHover}
+          resolveFocus={resolveFocus}
           handle={canvasHandles[layout]}
         />
         {entities && (

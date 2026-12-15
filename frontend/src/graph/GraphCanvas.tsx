@@ -89,6 +89,7 @@ interface Props {
   connectMode?: boolean;
   cameraKey?: string;
   hoverBus?: HoverBus;
+  resolveFocus?: (id: string) => readonly string[];
   handle: RefObject<GraphHandle | null>;
 }
 
@@ -303,6 +304,7 @@ export function GraphCanvas({
   connectMode = false,
   cameraKey = CAMERA_STORAGE_KEY,
   hoverBus,
+  resolveFocus,
   handle,
 }: Props) {
   const hoverOwner = useId();
@@ -389,6 +391,11 @@ export function GraphCanvas({
 
   const hoverBusRef = useRef(hoverBus);
   hoverBusRef.current = hoverBus;
+  const resolveFocusRef = useRef(resolveFocus);
+  resolveFocusRef.current = resolveFocus;
+  useEffect(() => {
+    dirty.current = true;
+  }, [resolveFocus]);
   useEffect(() => {
     if (!hoverBus) return;
     const unsubscribe = hoverBus.subscribe(() => {
@@ -639,9 +646,16 @@ export function GraphCanvas({
       const state = live.current;
       const shared = hoverBusRef.current?.get();
       const foreign = shared && shared.owner !== hoverOwner ? shared : null;
-      const hoverNodeId = hoveredNode.current?.id ?? (foreign?.node && state.model.byId.has(foreign.node) ? foreign.node : null);
+      const focusOf = (id: string | null | undefined): string[] => {
+        if (!id) return [];
+        if (state.model.byId.has(id)) return [id];
+        return (resolveFocusRef.current?.(id) ?? []).filter((candidate) => state.model.byId.has(candidate));
+      };
+      const hoverIds = hoveredNode.current ? [hoveredNode.current.id] : focusOf(foreign?.node);
+      const hoverNodeId = hoverIds[0] ?? null;
       const hoverLink = hoveredLink.current ?? (!hoverNodeId && foreign?.link ? linkById(state.model, foreign.link) : null);
-      const active = hoverNodeId ?? state.selectedId;
+      const activeIds = hoverIds.length > 0 ? hoverIds : focusOf(state.selectedId);
+      const active = activeIds.length === 1 ? activeIds[0] : null;
 
       if (fitMode.current === 'once' && state.model.nodes.length > 0) {
         const settled = ease(transform.current, fitTarget(state.model, size.current));
@@ -650,13 +664,13 @@ export function GraphCanvas({
       }
 
       let sets = retained.current;
-      if (active || hoverLink) {
+      if (activeIds.length > 0 || hoverLink) {
         const nodeIds = new Set<string>();
         const linkIds = new Set<string>();
-        if (active) {
-          nodeIds.add(active);
-          for (const neighbor of state.model.neighbors.get(active) ?? []) nodeIds.add(neighbor);
-          for (const link of state.model.linksByNode.get(active) ?? []) linkIds.add(link.id);
+        for (const id of activeIds) {
+          nodeIds.add(id);
+          for (const neighbor of state.model.neighbors.get(id) ?? []) nodeIds.add(neighbor);
+          for (const link of state.model.linksByNode.get(id) ?? []) linkIds.add(link.id);
         }
         if (hoverLink && !hoverNodeId) {
           linkIds.add(hoverLink.id);
@@ -674,7 +688,7 @@ export function GraphCanvas({
         retained.current = sets;
       }
 
-      const target = active || hoverLink ? 1 : 0;
+      const target = activeIds.length > 0 || hoverLink ? 1 : 0;
       const before = focusMix.current;
       focusMix.current += (target - focusMix.current) * 0.22;
       if (Math.abs(target - focusMix.current) < 0.004) focusMix.current = target;
