@@ -6,6 +6,7 @@ pub(crate) mod entities;
 pub(crate) mod graph_entities;
 pub(crate) mod identity;
 pub(crate) mod info;
+pub(crate) mod label_sources;
 pub(crate) mod labels;
 pub(crate) mod monitor;
 pub(crate) mod registry;
@@ -59,6 +60,7 @@ pub fn router(state: AppState) -> Router {
         .merge(canvases::router(max_document_bytes))
         .merge(info::router())
         .merge(labels::router())
+        .merge(label_sources::router())
         .merge(registry::router())
         .merge(entities::router())
         .merge(graph_entities::router())

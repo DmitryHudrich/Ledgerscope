@@ -82,6 +82,9 @@ impl utoipa::Modify for ObserverAuth {
         routes::canvases::create_link,
         routes::canvases::revoke_link,
         routes::canvases::public_canvas,
+        routes::label_sources::label_sources,
+        routes::label_sources::fetch,
+        routes::label_sources::progress,
         routes::labels::labels,
         routes::labels::create_label,
         routes::labels::create_labels,
@@ -142,6 +145,7 @@ impl utoipa::Modify for ObserverAuth {
         routes::rpc_pool::update,
         routes::rpc_pool::remove,
         routes::rpc_pool::discover,
+        routes::rpc_pool::discovery,
         routes::rpc_pool::add_discovered,
         routes::tls::ingest,
         routes::tls::links,
@@ -196,6 +200,8 @@ mod tests {
         assert!(spec["paths"]["/canvases/{canvas_id}"]["patch"].is_object());
         assert!(spec["paths"]["/public/canvases/{token}"]["get"].is_object());
         assert!(spec["paths"]["/labels"]["get"].is_object());
+        assert!(spec["paths"]["/label-sources"]["get"].is_object());
+        assert!(spec["paths"]["/label-sources/fetch"]["post"].is_object());
         assert!(spec["paths"]["/monitor/stream"]["get"].is_object());
         assert!(spec["paths"]["/rpc-nodes/{node_id}"]["delete"].is_object());
         assert!(spec["paths"]["/info/usage"]["get"].is_object());

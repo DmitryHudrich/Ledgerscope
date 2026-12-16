@@ -1,0 +1,682 @@
+use std::{
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    io,
+    path::PathBuf,
+    str::FromStr,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use application::eth::ports::{
+    FetchRequest, LabelProvider, ProviderInfo, RefetchError, RefetchProgress, StoredLabel,
+};
+use domain::eth::{AddressLabel, EthAddress};
+use serde::{Deserialize, Serialize};
+
+use crate::eth::rate_limiter::RateLimiter;
+
+const FAILURES_BEFORE_GIVING_UP: usize = 3;
+const COOLDOWNS_BEFORE_GIVING_UP: usize = 3;
+const SAVE_EVERY: usize = 25;
+
+pub enum Answer {
+    Labels(Vec<String>),
+    Cooldown(Duration),
+    Rejected,
+    Failed,
+}
+
+#[async_trait::async_trait]
+pub trait LabelFetcher: Send + Sync {
+    fn name(&self) -> &str;
+
+    async fn fetch(&self, address: &EthAddress) -> Answer;
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Entry {
+    labels: Vec<String>,
+    at: u64,
+}
+
+#[derive(Default)]
+struct Queue {
+    pending: VecDeque<EthAddress>,
+    queued: HashSet<EthAddress>,
+    running: bool,
+}
+
+struct Shared {
+    fetcher: Arc<dyn LabelFetcher>,
+    limiter: RateLimiter,
+    inner: Arc<dyn LabelProvider>,
+    store: Mutex<HashMap<EthAddress, Entry>>,
+    path: Option<PathBuf>,
+    saving: tokio::sync::Mutex<()>,
+    rejected: AtomicBool,
+    queue: Mutex<Queue>,
+    progress: Mutex<RefetchProgress>,
+}
+
+pub struct OnlineLabels {
+    shared: Arc<Shared>,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default()
+}
+
+fn load(name: &str, path: &PathBuf) -> HashMap<EthAddress, Entry> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return HashMap::new(),
+        Err(error) => {
+            tracing::warn!("could not read the stored {name} labels: {error}");
+            return HashMap::new();
+        }
+    };
+    let parsed: BTreeMap<String, Entry> = match serde_json::from_str(&raw) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            tracing::warn!("the stored {name} labels are unreadable, starting empty: {error}");
+            return HashMap::new();
+        }
+    };
+    let stored: HashMap<EthAddress, Entry> = parsed
+        .into_iter()
+        .filter_map(|(address, entry)| Some((EthAddress::from_str(&address).ok()?, entry)))
+        .collect();
+    tracing::info!("loaded the {name} labels of {} addresses", stored.len());
+    stored
+}
+
+fn merged(left: RefetchProgress, right: RefetchProgress) -> RefetchProgress {
+    let provider = match (left.total > 0, right.total > 0) {
+        (true, true) => None,
+        (true, false) => left.provider,
+        (false, true) => right.provider,
+        (false, false) => left.provider.or(right.provider),
+    };
+    RefetchProgress {
+        running: left.running || right.running,
+        provider,
+        total: left.total + right.total,
+        done: left.done + right.done,
+        failed: left.failed + right.failed,
+        note: left.note.or(right.note),
+    }
+}
+
+impl OnlineLabels {
+    pub fn new(
+        fetcher: Arc<dyn LabelFetcher>,
+        rps: u32,
+        path: Option<PathBuf>,
+        inner: Arc<dyn LabelProvider>,
+    ) -> Self {
+        let store = path
+            .as_ref()
+            .map(|path| load(fetcher.name(), path))
+            .unwrap_or_default();
+        Self {
+            shared: Arc::new(Shared {
+                fetcher,
+                limiter: RateLimiter::new(rps),
+                inner,
+                store: Mutex::new(store),
+                path,
+                saving: tokio::sync::Mutex::new(()),
+                rejected: AtomicBool::new(false),
+                queue: Mutex::new(Queue::default()),
+                progress: Mutex::new(RefetchProgress::default()),
+            }),
+        }
+    }
+}
+
+impl Shared {
+    fn name(&self) -> &str {
+        self.fetcher.name()
+    }
+
+    fn entries(&self) -> MutexGuard<'_, HashMap<EthAddress, Entry>> {
+        self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn state(&self) -> MutexGuard<'_, RefetchProgress> {
+        self.progress.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn line(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn remember(&self, address: EthAddress, labels: Vec<String>) {
+        self.entries().insert(address, Entry { labels, at: now() });
+    }
+
+    async fn persist(&self) {
+        let Some(path) = self.path.as_ref() else {
+            return;
+        };
+        let name = self.name();
+        let snapshot: BTreeMap<String, Entry> = self
+            .entries()
+            .iter()
+            .map(|(address, entry)| (address.to_string(), entry.clone()))
+            .collect();
+        let body = match serde_json::to_vec(&snapshot) {
+            Ok(body) => body,
+            Err(error) => {
+                tracing::warn!("could not encode the {name} labels: {error}");
+                return;
+            }
+        };
+        let _saving = self.saving.lock().await;
+        let temporary = path.with_extension("json.tmp");
+        if let Some(parent) = path.parent()
+            && let Err(error) = tokio::fs::create_dir_all(parent).await
+        {
+            tracing::warn!("could not create {}: {error}", parent.display());
+            return;
+        }
+        if let Err(error) = tokio::fs::write(&temporary, body).await {
+            tracing::warn!("could not save the {name} labels: {error}");
+            return;
+        }
+        if let Err(error) = tokio::fs::rename(&temporary, path).await {
+            tracing::warn!("could not save the {name} labels: {error}");
+        }
+    }
+
+    async fn lookup(&self, address: &EthAddress) -> Answer {
+        let _permit = self.limiter.acquire(1).await;
+        self.fetcher.fetch(address).await
+    }
+
+    async fn pause(&self, cooldown: Duration) {
+        tracing::warn!(
+            "{} is rate limiting, pausing label lookups for {}s",
+            self.name(),
+            cooldown.as_secs()
+        );
+        self.limiter.throttle(cooldown).await;
+        self.limiter.slow_down().await;
+    }
+
+    fn reject(&self) {
+        tracing::warn!(
+            "{} refused the API key, running without its labels until restart",
+            self.name()
+        );
+        self.rejected.store(true, Ordering::Relaxed);
+    }
+
+    fn enqueue(self: &Arc<Self>, addresses: Vec<EthAddress>, force: bool) {
+        let fresh: Vec<EthAddress> = {
+            let store = self.entries();
+            let mut seen = HashSet::new();
+            addresses
+                .into_iter()
+                .filter(|address| seen.insert(*address) && (force || !store.contains_key(address)))
+                .collect()
+        };
+
+        let mut line = self.line();
+        let mut added = 0;
+        for address in fresh {
+            if line.queued.insert(address) {
+                line.pending.push_back(address);
+                added += 1;
+            }
+        }
+        if added == 0 {
+            return;
+        }
+
+        let mut state = self.state();
+        if line.running {
+            state.total += added;
+            return;
+        }
+        *state = RefetchProgress {
+            running: true,
+            provider: Some(self.name().to_owned()),
+            total: added,
+            done: 0,
+            failed: 0,
+            note: None,
+        };
+        line.running = true;
+        drop(state);
+        drop(line);
+        tokio::spawn(Arc::clone(self).run());
+    }
+
+    fn next(&self, retry: &mut Vec<EthAddress>, retrying: &mut bool) -> Option<EthAddress> {
+        let mut line = self.line();
+        if line.pending.is_empty() && !*retrying && !retry.is_empty() {
+            *retrying = true;
+            for address in std::mem::take(retry) {
+                if line.queued.insert(address) {
+                    line.pending.push_back(address);
+                }
+            }
+        }
+        match line.pending.pop_front() {
+            Some(address) => {
+                line.queued.remove(&address);
+                Some(address)
+            }
+            None => {
+                line.running = false;
+                None
+            }
+        }
+    }
+
+    fn abandon(&self) -> usize {
+        let mut line = self.line();
+        let left = line.pending.len();
+        line.pending.clear();
+        line.queued.clear();
+        line.running = false;
+        left
+    }
+
+    async fn run(self: Arc<Self>) {
+        let name = self.name().to_owned();
+        let mut cooled = 0;
+        let mut unanswered = 0;
+        let mut finished = 0;
+        let mut retry: Vec<EthAddress> = Vec::new();
+        let mut retrying = false;
+        let mut note = None;
+
+        'work: loop {
+            let Some(address) = self.next(&mut retry, &mut retrying) else {
+                break;
+            };
+
+            loop {
+                match self.lookup(&address).await {
+                    Answer::Labels(labels) => {
+                        cooled = 0;
+                        unanswered = 0;
+                        self.remember(address, labels);
+                        self.state().done += 1;
+                        finished += 1;
+                        if finished % SAVE_EVERY == 0 {
+                            self.persist().await;
+                        }
+                        break;
+                    }
+                    Answer::Cooldown(cooldown) => {
+                        cooled += 1;
+                        if cooled >= COOLDOWNS_BEFORE_GIVING_UP {
+                            note = Some(format!("{name} keeps rate limiting, stopped"));
+                            let lost = self.abandon() + 1 + retry.len();
+                            let mut state = self.state();
+                            state.failed += lost;
+                            state.done += lost;
+                            break 'work;
+                        }
+                        self.state().note = Some(format!(
+                            "{name} is rate limiting, waiting {}s",
+                            cooldown.as_secs()
+                        ));
+                        self.pause(cooldown).await;
+                    }
+                    Answer::Rejected => {
+                        self.reject();
+                        note = Some(format!("{name} refused the API key, stopped"));
+                        let lost = self.abandon() + 1 + retry.len();
+                        let mut state = self.state();
+                        state.failed += lost;
+                        state.done += lost;
+                        break 'work;
+                    }
+                    Answer::Failed => {
+                        unanswered += 1;
+                        if retrying {
+                            let mut state = self.state();
+                            state.failed += 1;
+                            state.done += 1;
+                        } else {
+                            retry.push(address);
+                        }
+                        if unanswered >= FAILURES_BEFORE_GIVING_UP {
+                            note = Some(format!("{name} stopped answering, stopped"));
+                            let left = self.abandon();
+                            let mut state = self.state();
+                            state.failed += left + retry.len();
+                            state.done += left + retry.len();
+                            retry.clear();
+                            break 'work;
+                        }
+                        break;
+                    }
+                }
+            }
+            self.limiter.speed_up().await;
+        }
+
+        self.persist().await;
+        let mut state = self.state();
+        state.running = false;
+        state.note = note;
+    }
+}
+
+#[async_trait::async_trait]
+impl LabelProvider for OnlineLabels {
+    fn source(&self) -> &str {
+        self.shared.name()
+    }
+
+    async fn fetch_labels_for(
+        &self,
+        addresses: &[EthAddress],
+    ) -> Result<HashMap<EthAddress, Vec<AddressLabel>>, io::Error> {
+        let shared = &self.shared;
+        let mut labels = shared.inner.fetch_labels_for(addresses).await?;
+
+        let store = shared.entries();
+        for address in addresses {
+            let Some(entry) = store.get(address) else {
+                continue;
+            };
+            let found = labels.entry(*address).or_default();
+            for tag in &entry.labels {
+                let label = AddressLabel::new(tag.clone(), shared.name().to_owned());
+                if !found.contains(&label) {
+                    found.push(label);
+                }
+            }
+        }
+        Ok(labels)
+    }
+
+    fn providers(&self) -> Vec<ProviderInfo> {
+        let mut providers = self.shared.inner.providers();
+        providers.push(ProviderInfo {
+            name: self.shared.name().to_owned(),
+            refetchable: true,
+        });
+        providers
+    }
+
+    fn stored(&self) -> Vec<StoredLabel> {
+        let shared = &self.shared;
+        let mut stored = shared.inner.stored();
+        stored.extend(shared.entries().iter().flat_map(|(address, entry)| {
+            entry.labels.iter().map(|value| StoredLabel {
+                address: *address,
+                value: value.clone(),
+                source: shared.name().to_owned(),
+                fetched_at: Some(entry.at),
+            })
+        }));
+        stored
+    }
+
+    async fn fetch(&self, request: FetchRequest) -> Result<RefetchProgress, RefetchError> {
+        let shared = &self.shared;
+        if let Some(name) = &request.provider
+            && name != shared.name()
+        {
+            return shared.inner.fetch(request).await;
+        }
+        if request.provider.is_none() {
+            match shared.inner.fetch(request.clone()).await {
+                Ok(_) | Err(RefetchError::Unsupported(_)) => {}
+            }
+        }
+        if shared.rejected.load(Ordering::Relaxed) {
+            shared.state().note = Some(format!("{} refused the API key", shared.name()));
+            return Ok(self.progress());
+        }
+
+        shared.enqueue(request.addresses, request.force);
+        Ok(self.progress())
+    }
+
+    fn progress(&self) -> RefetchProgress {
+        merged(self.shared.state().clone(), self.shared.inner.progress())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use super::*;
+
+    struct Nothing;
+
+    #[async_trait::async_trait]
+    impl LabelProvider for Nothing {
+        fn source(&self) -> &str {
+            "nothing"
+        }
+
+        async fn fetch_labels_for(
+            &self,
+            _addresses: &[EthAddress],
+        ) -> Result<HashMap<EthAddress, Vec<AddressLabel>>, io::Error> {
+            Ok(HashMap::new())
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Mood {
+        Labeled,
+        Empty,
+        Refused,
+        Silent,
+    }
+
+    struct Scripted {
+        asked: AtomicUsize,
+        mood: Mood,
+    }
+
+    #[async_trait::async_trait]
+    impl LabelFetcher for Scripted {
+        fn name(&self) -> &str {
+            "scripted"
+        }
+
+        async fn fetch(&self, _address: &EthAddress) -> Answer {
+            self.asked.fetch_add(1, Ordering::Relaxed);
+            match self.mood {
+                Mood::Labeled => Answer::Labels(vec!["Binance".to_owned()]),
+                Mood::Empty => Answer::Labels(Vec::new()),
+                Mood::Refused => Answer::Rejected,
+                Mood::Silent => Answer::Failed,
+            }
+        }
+    }
+
+    fn scripted(mood: Mood) -> Arc<Scripted> {
+        Arc::new(Scripted {
+            asked: AtomicUsize::new(0),
+            mood,
+        })
+    }
+
+    fn provider(fetcher: Arc<Scripted>, path: Option<PathBuf>) -> OnlineLabels {
+        OnlineLabels::new(fetcher, 1000, path, Arc::new(Nothing))
+    }
+
+    fn addresses(count: u8) -> Vec<EthAddress> {
+        (1..=count)
+            .map(|byte| EthAddress::from([byte; 20]))
+            .collect()
+    }
+
+    fn request(addresses: Vec<EthAddress>, force: bool) -> FetchRequest {
+        FetchRequest {
+            addresses,
+            force,
+            provider: None,
+        }
+    }
+
+    async fn settle(provider: &OnlineLabels) -> RefetchProgress {
+        for _ in 0..500 {
+            if !provider.progress().running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        provider.progress()
+    }
+
+    #[tokio::test]
+    async fn reading_labels_never_asks_the_provider() {
+        let fetcher = scripted(Mood::Labeled);
+        let provider = provider(fetcher.clone(), None);
+        let address = EthAddress::from([7; 20]);
+
+        let labels = provider.fetch_labels_for(&[address]).await.expect("labels");
+        assert!(labels.get(&address).is_none_or(Vec::is_empty));
+        assert_eq!(fetcher.asked.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn new_addresses_are_asked_once_and_remembered_with_their_source() {
+        let fetcher = scripted(Mood::Labeled);
+        let provider = provider(fetcher.clone(), None);
+        let wanted = addresses(3);
+
+        provider
+            .fetch(request(wanted.clone(), false))
+            .await
+            .expect("started");
+        let done = settle(&provider).await;
+        assert_eq!((done.total, done.done, done.failed), (3, 3, 0));
+
+        provider
+            .fetch(request(wanted.clone(), false))
+            .await
+            .expect("started");
+        settle(&provider).await;
+        assert_eq!(fetcher.asked.load(Ordering::Relaxed), 3);
+
+        let labels = provider.fetch_labels_for(&wanted).await.expect("labels");
+        assert_eq!(labels[&wanted[0]][0].source(), "scripted");
+    }
+
+    #[tokio::test]
+    async fn forcing_asks_everything_again_even_the_empty_answers() {
+        let fetcher = scripted(Mood::Empty);
+        let provider = provider(fetcher.clone(), None);
+        let wanted = addresses(4);
+
+        provider
+            .fetch(request(wanted.clone(), false))
+            .await
+            .expect("started");
+        settle(&provider).await;
+        assert_eq!(fetcher.asked.load(Ordering::Relaxed), 4);
+
+        provider
+            .fetch(request(wanted.clone(), false))
+            .await
+            .expect("started");
+        settle(&provider).await;
+        assert_eq!(fetcher.asked.load(Ordering::Relaxed), 4);
+
+        provider
+            .fetch(request(wanted, true))
+            .await
+            .expect("started");
+        let done = settle(&provider).await;
+        assert_eq!(fetcher.asked.load(Ordering::Relaxed), 8);
+        assert_eq!((done.total, done.done), (4, 4));
+    }
+
+    #[tokio::test]
+    async fn addresses_that_cannot_be_asked_are_counted() {
+        let fetcher = scripted(Mood::Silent);
+        let provider = provider(fetcher.clone(), None);
+
+        provider
+            .fetch(request(addresses(10), false))
+            .await
+            .expect("started");
+        let done = settle(&provider).await;
+        assert_eq!(done.total, 10);
+        assert_eq!(done.done, 10);
+        assert_eq!(done.failed, 10);
+        assert!(done.note.is_some());
+        assert!(provider.stored().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refused_key_stops_the_run_and_counts_the_rest() {
+        let fetcher = scripted(Mood::Refused);
+        let provider = provider(fetcher.clone(), None);
+
+        provider
+            .fetch(request(addresses(6), false))
+            .await
+            .expect("started");
+        let done = settle(&provider).await;
+        assert_eq!((done.total, done.done, done.failed), (6, 6, 6));
+        assert_eq!(fetcher.asked.load(Ordering::Relaxed), 1);
+
+        let again = provider
+            .fetch(request(addresses(2), true))
+            .await
+            .expect("answered");
+        assert!(!again.running);
+        assert_eq!(fetcher.asked.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn a_named_provider_nobody_serves_is_refused() {
+        let provider = provider(scripted(Mood::Labeled), None);
+        let refused = provider
+            .fetch(FetchRequest {
+                addresses: addresses(1),
+                force: true,
+                provider: Some("etherscan-json".to_owned()),
+            })
+            .await;
+        assert!(matches!(refused, Err(RefetchError::Unsupported(_))));
+    }
+
+    #[tokio::test]
+    async fn stored_labels_survive_a_restart() {
+        let directory = std::env::temp_dir().join(format!("online-labels-{}", now()));
+        let path = directory.join("scripted.json");
+        let address = EthAddress::from([7; 20]);
+
+        let first = provider(scripted(Mood::Labeled), Some(path.clone()));
+        first.shared.remember(address, vec!["Binance".to_owned()]);
+        first.shared.persist().await;
+
+        let fetcher = scripted(Mood::Labeled);
+        let second = provider(fetcher.clone(), Some(path));
+        let stored = second.stored();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].source, "scripted");
+        assert!(stored[0].fetched_at.is_some());
+
+        second
+            .fetch(request(vec![address], false))
+            .await
+            .expect("answered");
+        settle(&second).await;
+        assert_eq!(fetcher.asked.load(Ordering::Relaxed), 0);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+}

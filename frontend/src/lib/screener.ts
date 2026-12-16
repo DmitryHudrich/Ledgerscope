@@ -151,3 +151,52 @@ export function activityWindows(events: ActivityEvent[], gapBlocks: number, padB
 export function windowSpans(windows: ActivityWindow[]): BlockSpan[] {
   return windows.map((window) => ({ from: window.from, to: window.to, source: 'auto' }));
 }
+
+export type LoadOrder = 'all' | 'contacts-first' | 'contacts-only';
+
+export interface ImportPlan {
+  addresses: string[];
+  spans: BlockSpan[];
+  points: BlockSpan[];
+  order: LoadOrder;
+  keepRanges: boolean;
+}
+
+const BLOCK_RANGE_RE = /^#?(\d+)(?:\s*(?:-|–|—|\.\.|:|\s)\s*#?(\d+))?$/;
+
+export function parseBlockRanges(raw: string): { spans: BlockSpan[]; invalid: string[] } {
+  const spans: BlockSpan[] = [];
+  const invalid: string[] = [];
+  for (const piece of raw.split(/[\n,;]+/)) {
+    const token = piece.trim().replace(/_/g, '');
+    if (!token) continue;
+    const match = BLOCK_RANGE_RE.exec(token);
+    const from = match ? Number(match[1]) : NaN;
+    const to = match ? Number(match[2] ?? match[1]) : NaN;
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)) {
+      invalid.push(piece.trim());
+      continue;
+    }
+    spans.push({ from: Math.min(from, to), to: Math.max(from, to), source: 'auto' });
+  }
+  return { spans, invalid };
+}
+
+export function joinSpans(spans: BlockSpan[]): BlockSpan[] {
+  if (spans.length === 0) return [];
+  return [{ from: Math.min(...spans.map((span) => span.from)), to: Math.max(...spans.map((span) => span.to)), source: 'auto' }];
+}
+
+export function contactBlocks(events: ActivityEvent[], within: BlockSpan[], perBlock: number, head: number | null): BlockSpan[] {
+  const slack = toBlocks(ESTIMATE_SLACK_SECONDS, perBlock);
+  const ceiling = head ?? Number.POSITIVE_INFINITY;
+  const inside = (block: number) => within.some((span) => block >= span.from && block <= span.to);
+  const points: BlockSpan[] = [];
+  for (const event of events) {
+    if (!event.counterparty || !inside(event.block)) continue;
+    const pad = event.exact ? 0 : slack;
+    const from = Math.max(event.block - pad, 0);
+    points.push({ from, to: Math.max(Math.min(event.block + pad, ceiling), from), source: 'auto' });
+  }
+  return points;
+}

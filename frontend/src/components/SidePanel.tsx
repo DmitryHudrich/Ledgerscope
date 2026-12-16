@@ -34,9 +34,16 @@ import { displayAddress, nativeSymbol } from '../lib/chain';
 import { BlockSpanText } from './BlockSpanText';
 import { CopyAddress } from './CopyAddress';
 
-export type WorkspacePanel = 'display' | 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline' | 'entities' | 'interplay' | 'registry' | 'claims' | 'rpc';
+export interface LabelFetchAction {
+  selected: number;
+  count: number;
+  busy: boolean;
+  onFetch: () => void;
+}
 
-export const WORKSPACE_PANELS: WorkspacePanel[] = ['addresses', 'advanced', 'display', 'timeline', 'filters', 'groups', 'entities', 'interplay', 'registry', 'claims', 'rpc', 'focus', 'legend', 'stats', 'tls', 'draw'];
+export type WorkspacePanel = 'display' | 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline' | 'entities' | 'interplay' | 'registry' | 'claims' | 'rpc' | 'labelsrc' | 'smartimport';
+
+export const WORKSPACE_PANELS: WorkspacePanel[] = ['addresses', 'smartimport', 'advanced', 'display', 'timeline', 'filters', 'groups', 'entities', 'interplay', 'registry', 'claims', 'labelsrc', 'rpc', 'focus', 'legend', 'stats', 'tls', 'draw'];
 
 export const WORKSPACE_TITLES: Record<WorkspacePanel, string> = {
   display: 'View settings',
@@ -55,6 +62,8 @@ export const WORKSPACE_TITLES: Record<WorkspacePanel, string> = {
   registry: 'Entity registry',
   claims: 'Review queue',
   rpc: 'RPC nodes',
+  labelsrc: 'Label sources',
+  smartimport: 'Smart import',
 };
 
 interface Props {
@@ -78,6 +87,7 @@ interface Props {
   groupsPanel?: ReactNode;
   advancedPanel?: ReactNode;
   addressesForm?: ReactNode;
+  labelFetch?: LabelFetchAction;
   focusPanel?: ReactNode;
   timelinePanel?: ReactNode;
   drawPanel?: ReactNode;
@@ -87,6 +97,8 @@ interface Props {
   registryPanel?: ReactNode;
   claimsPanel?: ReactNode;
   rpcPanel?: ReactNode;
+  labelSourcesPanel?: ReactNode;
+  smartImportPanel?: ReactNode;
   ipLinks?: Map<string, IpWalletLink[]>;
 }
 
@@ -121,6 +133,7 @@ export function WorkspacePanelBody({
   groupsPanel,
   advancedPanel,
   addressesForm,
+  labelFetch,
   focusPanel,
   timelinePanel,
   drawPanel,
@@ -130,6 +143,8 @@ export function WorkspacePanelBody({
   registryPanel,
   claimsPanel,
   rpcPanel,
+  labelSourcesPanel,
+  smartImportPanel,
   ipLinks,
 }: Props) {
   switch (panel) {
@@ -150,6 +165,7 @@ export function WorkspacePanelBody({
               onDone();
             }}
             onCenter={onCenter}
+            labelFetch={labelFetch}
           />
         </>
       );
@@ -213,10 +229,14 @@ export function WorkspacePanelBody({
       return <>{claimsPanel}</>;
     case 'rpc':
       return <>{rpcPanel}</>;
+    case 'labelsrc':
+      return <>{labelSourcesPanel}</>;
+    case 'smartimport':
+      return <>{smartImportPanel}</>;
   }
 }
 
-function AddressesPanel({ model, roots, maxDepth, onSelect, onCenter, onRemove, onDepthChange }: {
+function AddressesPanel({ model, roots, maxDepth, onSelect, onCenter, onRemove, onDepthChange, labelFetch }: {
   model: GraphModel;
   roots: GraphRoot[];
   maxDepth: number;
@@ -224,6 +244,7 @@ function AddressesPanel({ model, roots, maxDepth, onSelect, onCenter, onRemove, 
   onCenter: (id: string) => void;
   onRemove: (address: string) => void;
   onDepthChange: (address: string, depth: number) => void;
+  labelFetch?: LabelFetchAction;
 }) {
   return (
     <PanelSection className="border-b-0 px-3 py-4">
@@ -231,6 +252,16 @@ function AddressesPanel({ model, roots, maxDepth, onSelect, onCenter, onRemove, 
         <PanelTitle className="mb-0">Addresses</PanelTitle>
         <Badge>{formatCount(roots.length)}</Badge>
       </div>
+      {labelFetch && (
+        <Button
+          className="mb-3 h-7 w-full px-2 text-xs"
+          disabled={labelFetch.busy || labelFetch.count === 0}
+          title="Ask the label providers again for these addresses, even when they were asked before"
+          onClick={labelFetch.onFetch}
+        >
+          {labelFetch.selected > 0 ? `Fetch labels (${labelFetch.selected} selected)` : `Fetch labels (all ${labelFetch.count} on canvas)`}
+        </Button>
+      )}
       {roots.length === 0 ? (
         <p className="m-0 text-xs leading-relaxed text-text-muted">Add an address above to start an investigation.</p>
       ) : (

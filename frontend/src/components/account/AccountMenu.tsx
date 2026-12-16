@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Me } from '../../api/account';
 import { Button, Panel, cx, focusRing } from '../ui';
 
-export type AccountAction = 'canvases' | 'teams' | 'labels' | 'entities' | 'claims' | 'registry' | 'rpc' | 'tls' | 'profile' | 'info' | 'logout';
+export type AccountAction = 'canvases' | 'teams' | 'labels' | 'label-sources' | 'entities' | 'claims' | 'registry' | 'rpc' | 'tls' | 'profile' | 'info' | 'logout';
 
 interface Props {
   me: Me | null;

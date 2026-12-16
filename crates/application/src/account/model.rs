@@ -167,6 +167,23 @@ pub struct DiscoveredNode {
 }
 
 #[derive(Clone, Debug)]
+pub struct DiscoverStep {
+    pub total: usize,
+    pub probed: usize,
+    pub found: Option<DiscoveredNode>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Discovery {
+    pub running: bool,
+    pub total: usize,
+    pub probed: usize,
+    pub found: Vec<(DiscoveredNode, bool)>,
+    pub error: Option<String>,
+    pub started_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug)]
 pub struct RpcNode {
     pub id: RpcNodeId,
     pub user_id: UserId,

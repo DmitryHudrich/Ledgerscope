@@ -4,6 +4,8 @@ use axum::{
     http::StatusCode,
     routing::{delete, get, post},
 };
+use std::sync::Arc;
+
 use serde::Deserialize;
 use utoipa::IntoParams;
 
@@ -14,7 +16,7 @@ use crate::{
     auth::{CurrentUser, accounts},
     dto::account::{
         AddSharedRpcNodeRequest, DiscoverRequest, DiscoveredBatchRequest, DiscoveredBatchResponse,
-        DiscoveredNodeResponse, SharedRpcNodeResponse, UpdateSharedRpcNodeRequest, parse_id,
+        DiscoveryResponse, SharedRpcNodeResponse, UpdateSharedRpcNodeRequest, parse_id,
     },
     routes::{ApiError, ErrorResponse},
     state::AppState,
@@ -23,7 +25,7 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/rpc-pool", get(list).post(add))
-        .route("/rpc-pool/discover", post(discover))
+        .route("/rpc-pool/discover", get(discovery).post(discover))
         .route("/rpc-pool/discovered", post(add_discovered))
         .route("/rpc-pool/{node_id}", delete(remove).patch(update))
 }
@@ -38,6 +40,14 @@ fn admin(state: &AppState, current: &CurrentUser) -> Result<(), ApiError> {
             "only curators manage the shared rpc pool",
         ))
     }
+}
+
+fn shared(state: &AppState, current: &CurrentUser) -> Result<Arc<SharedRpcService>, ApiError> {
+    service(state, current)?;
+    accounts(state)?
+        .shared_rpc
+        .clone()
+        .ok_or_else(|| ApiError::unavailable("the shared rpc pool is off on this server"))
 }
 
 fn service<'a>(
@@ -171,8 +181,7 @@ pub(crate) async fn remove(
     tag = "rpc-pool",
     request_body = DiscoverRequest,
     responses(
-        (status = OK, description = "Public nodes of the chain that answered the probe, fastest first", body = Vec<DiscoveredNodeResponse>),
-        (status = BAD_REQUEST, description = "The chain is not served or the list could not be loaded", body = ErrorResponse),
+        (status = ACCEPTED, description = "Probing the public nodes of the chain started in the background, or the one already running is returned", body = DiscoveryResponse),
         (status = FORBIDDEN, description = "Only curators", body = ErrorResponse),
     ),
 )]
@@ -180,15 +189,41 @@ pub(crate) async fn discover(
     State(state): State<AppState>,
     current: CurrentUser,
     Json(request): Json<DiscoverRequest>,
-) -> Result<Json<Vec<DiscoveredNodeResponse>>, ApiError> {
-    let found = service(&state, &current)?
-        .discover(request.chain_id, request.refresh)
+) -> Result<(StatusCode, Json<DiscoveryResponse>), ApiError> {
+    let shared = shared(&state, &current)?;
+    let job = shared
+        .start_discovery(request.chain_id, request.refresh)
         .await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(DiscoveryResponse::new(request.chain_id, job)),
+    ))
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DiscoveryQuery {
+    chain_id: u64,
+}
+
+#[utoipa::path(
+    get,
+    path = "/rpc-pool/discover",
+    tag = "rpc-pool",
+    params(DiscoveryQuery),
+    responses(
+        (status = OK, description = "The last probe of the chain's public nodes: progress and the nodes that answered so far, fastest first; null when none was started since the server came up", body = Option<DiscoveryResponse>),
+        (status = FORBIDDEN, description = "Only curators", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn discovery(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Query(query): Query<DiscoveryQuery>,
+) -> Result<Json<Option<DiscoveryResponse>>, ApiError> {
+    let job = service(&state, &current)?.discovery(query.chain_id).await?;
     Ok(Json(
-        found
-            .into_iter()
-            .map(|(node, added)| DiscoveredNodeResponse::new(node, added))
-            .collect(),
+        job.map(|job| DiscoveryResponse::new(query.chain_id, job)),
     ))
 }
 

@@ -13,6 +13,8 @@ export interface ViewSettings {
   labelMode: StoredLabelMode;
   showFlow: boolean;
   showTransfers: boolean;
+  showTaint: boolean;
+  autoFetchLabels: boolean;
   showEntityLinks: boolean;
 }
 
@@ -30,6 +32,8 @@ const DEFAULTS: ViewSettings = {
   labelMode: 'auto',
   showFlow: true,
   showTransfers: true,
+  showTaint: true,
+  autoFetchLabels: true,
   showEntityLinks: true,
 };
 
@@ -53,6 +57,8 @@ export function readViewSettings(): ViewSettings {
       labelMode: LABEL_MODES.find((mode) => mode === record.labelMode) ?? DEFAULTS.labelMode,
       showFlow: typeof record.showFlow === 'boolean' ? record.showFlow : DEFAULTS.showFlow,
       showTransfers: typeof record.showTransfers === 'boolean' ? record.showTransfers : DEFAULTS.showTransfers,
+      showTaint: typeof record.showTaint === 'boolean' ? record.showTaint : DEFAULTS.showTaint,
+      autoFetchLabels: typeof record.autoFetchLabels === 'boolean' ? record.autoFetchLabels : DEFAULTS.autoFetchLabels,
       showEntityLinks: typeof record.showEntityLinks === 'boolean' ? record.showEntityLinks : DEFAULTS.showEntityLinks,
     };
   } catch {

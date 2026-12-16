@@ -33,6 +33,27 @@ pub async fn all(
     probes: &Semaphore,
     headers: &[NodeHeader],
 ) -> Vec<Probed> {
+    observed(
+        http,
+        candidates,
+        chain_id,
+        dialect,
+        probes,
+        headers,
+        &|_| {},
+    )
+    .await
+}
+
+pub async fn observed(
+    http: &Client,
+    candidates: Vec<Candidate>,
+    chain_id: u64,
+    dialect: Dialect,
+    probes: &Semaphore,
+    headers: &[NodeHeader],
+    observe: &(dyn Fn(Option<&Probed>) + Sync),
+) -> Vec<Probed> {
     futures::stream::iter(candidates)
         .map(|candidate| async move {
             let _permit = probes
@@ -61,6 +82,7 @@ pub async fn all(
             }
         })
         .buffer_unordered(PROBES_IN_FLIGHT)
+        .inspect(|probed| observe(probed.as_ref()))
         .filter_map(std::future::ready)
         .collect()
         .await

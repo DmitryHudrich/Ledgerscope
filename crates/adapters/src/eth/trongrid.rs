@@ -21,6 +21,8 @@ pub const API_KEY_HEADER: &str = "TRON-PRO-API-KEY";
 const MAX_PROBES: usize = 12;
 const PROBES_IN_FLIGHT: usize = 4;
 const PROBE_BUCKET_MS: u64 = 3_600_000;
+const SUSPENSION_SLACK: Duration = Duration::from_secs(1);
+const LONGEST_SUSPENSION: Duration = Duration::from_secs(30);
 const RETRY_WAITS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(3),
@@ -65,16 +67,33 @@ impl TronGridScreener {
         let mut waits = RETRY_WAITS.iter();
         loop {
             match self.attempt(build()).await {
-                Err(ScreenerError::RateLimited) => match waits.next() {
-                    Some(wait) => tokio::time::sleep(*wait).await,
+                Attempt::Done(done) => return done,
+                Attempt::Limited(hint) => match waits.next() {
+                    Some(wait) => {
+                        let wait = hint.map_or(*wait, |hint| {
+                            (hint + SUSPENSION_SLACK).min(LONGEST_SUSPENSION)
+                        });
+                        tokio::time::sleep(wait).await;
+                    }
                     None => return Err(ScreenerError::RateLimited),
                 },
-                done => return done,
             }
         }
     }
 
-    async fn attempt(&self, request: reqwest::RequestBuilder) -> Result<Value, ScreenerError> {
+    async fn attempt(&self, request: reqwest::RequestBuilder) -> Attempt {
+        match self.fetch(request).await {
+            Ok(body) => match refusal(&body) {
+                Some(ScreenerError::RateLimited) => Attempt::Limited(suspension(&body)),
+                Some(error) => Attempt::Done(Err(error)),
+                None => Attempt::Done(Ok(body)),
+            },
+            Err(Fetched::Limited(hint)) => Attempt::Limited(hint),
+            Err(Fetched::Failed(error)) => Attempt::Done(Err(error)),
+        }
+    }
+
+    async fn fetch(&self, request: reqwest::RequestBuilder) -> Result<Value, Fetched> {
         let request = match &self.api_key {
             Some(key) => request.header(API_KEY_HEADER, key),
             None => request,
@@ -83,23 +102,26 @@ impl TronGridScreener {
             .timeout(REQUEST_TIMEOUT)
             .send()
             .await
-            .map_err(|error| ScreenerError::Upstream(error.without_url().to_string()))?;
+            .map_err(|error| {
+                Fetched::Failed(ScreenerError::Upstream(error.without_url().to_string()))
+            })?;
 
         match response.status() {
             StatusCode::TOO_MANY_REQUESTS | StatusCode::FORBIDDEN => {
-                return Err(ScreenerError::RateLimited);
+                let body = response.json::<Value>().await.unwrap_or(Value::Null);
+                return Err(Fetched::Limited(suspension(&body)));
             }
             status if !status.is_success() => {
-                return Err(ScreenerError::Upstream(format!("answered {status}")));
+                return Err(Fetched::Failed(ScreenerError::Upstream(format!(
+                    "answered {status}"
+                ))));
             }
             _ => {}
         }
 
-        let body: Value = response
-            .json()
-            .await
-            .map_err(|error| ScreenerError::Upstream(error.without_url().to_string()))?;
-        refusal(&body).map_or(Ok(body), Err)
+        response.json().await.map_err(|error| {
+            Fetched::Failed(ScreenerError::Upstream(error.without_url().to_string()))
+        })
     }
 
     async fn pages(
@@ -218,6 +240,28 @@ impl TronGridScreener {
 
         known.into_iter().chain(found).collect()
     }
+}
+
+enum Attempt {
+    Done(Result<Value, ScreenerError>),
+    Limited(Option<Duration>),
+}
+
+enum Fetched {
+    Limited(Option<Duration>),
+    Failed(ScreenerError),
+}
+
+fn suspension(body: &Value) -> Option<Duration> {
+    let message = body["Error"].as_str().or_else(|| body["error"].as_str())?;
+    let lowered = message.to_ascii_lowercase();
+    let tail = &lowered[lowered.find("suspended for")? + "suspended for".len()..];
+    let digits: String = tail
+        .trim_start()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse::<u64>().ok().map(Duration::from_secs)
 }
 
 fn refusal(body: &Value) -> Option<ScreenerError> {
@@ -496,6 +540,14 @@ mod tests {
         assert!(native_event(&json!({"txID": 5}), &me()).is_none());
         assert!(token_event(&json!({"value": "x"}), &me()).is_none());
         assert!(internal_event(&json!({"internal_tx_id": "a"}), &me()).is_none());
+    }
+
+    #[test]
+    fn the_suspension_is_read_from_the_refusal() {
+        let body = json!({"Error": "The user exceeds the frequency limit(500), and the query server is suspended for 8 s"});
+        assert_eq!(super::suspension(&body), Some(Duration::from_secs(8)));
+        assert_eq!(super::suspension(&json!({"Error": "rate limit"})), None);
+        assert_eq!(super::suspension(&Value::Null), None);
     }
 
     #[test]

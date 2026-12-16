@@ -15,8 +15,8 @@ use crate::{
         StoreError,
         model::{
             Canvas, CanvasRecord, CanvasShare, CanvasSummary, CanvasVersion, Credentials,
-            DiscoveredNode, Member, Membership, PublicLink, RpcHeader, RpcNode, SharedRpcNode,
-            Team, User, UserLabel,
+            DiscoverStep, DiscoveredNode, Member, Membership, PublicLink, RpcHeader, RpcNode,
+            SharedRpcNode, Team, User, UserLabel,
         },
     },
     registry::Visibility,
@@ -233,7 +233,12 @@ pub trait SharedRpcStore: Send + Sync {
 pub trait RpcPoolControl: Send + Sync {
     async fn apply(&self, chain_id: u64, nodes: &[SharedRpcNode]) -> Result<(), String>;
 
-    async fn discover(&self, chain_id: u64, refresh: bool) -> Result<Vec<DiscoveredNode>, String>;
+    async fn discover(
+        &self,
+        chain_id: u64,
+        refresh: bool,
+        observe: &(dyn Fn(DiscoverStep) + Send + Sync),
+    ) -> Result<Vec<DiscoveredNode>, String>;
 }
 
 #[async_trait::async_trait]

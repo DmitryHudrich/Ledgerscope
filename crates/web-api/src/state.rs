@@ -3,7 +3,7 @@ mod networks;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -17,6 +17,7 @@ use adapters::eth::{
     RpcPoolConfig, RpcTxSource, TronGridScreener, TronTxSource, managed, networks::known_name,
     tron, trongrid,
 };
+use adapters::eth::{OnlineLabels, cryptolabel::CryptoLabelFetcher, tronscan::TronscanFetcher};
 use adapters::observe::PgObservations;
 use adapters::registry::PgRegistry;
 use application::account::{
@@ -125,11 +126,16 @@ pub struct ChainState {
     index_repo: Option<Arc<dyn EthTxRepository>>,
     pool: Arc<RpcPool>,
     screener: Option<Arc<dyn AddressScreener>>,
+    labels: Arc<dyn LabelProvider>,
 }
 
 impl ChainState {
     pub fn screener(&self) -> Option<&dyn AddressScreener> {
         self.screener.as_deref()
+    }
+
+    pub fn labels(&self) -> &Arc<dyn LabelProvider> {
+        &self.labels
     }
 
     pub fn meta(&self) -> &ChainMeta {
@@ -348,6 +354,7 @@ impl AppState {
                     .remove(&chain_id)
                     .unwrap_or_else(JsonLabelProvider::empty),
             ) as Arc<dyn LabelProvider>;
+            let label_provider = online_labels(config, chain_id, &http_client, label_provider);
 
             let classificator = Arc::new(FulliestEthTxClassificator::with_pools(Arc::new(
                 ChainPoolRegistry::new(rpc_source.clone(), storage.pools),
@@ -376,7 +383,7 @@ impl AppState {
                 storage.source,
                 classificator.clone(),
                 actor_resolver,
-                label_provider,
+                label_provider.clone(),
                 limits(&config.graph),
             )
             .with_scans(scans.for_chain(chain_id))
@@ -400,6 +407,7 @@ impl AppState {
                     index_repo,
                     pool,
                     screener,
+                    labels: label_provider,
                 },
             );
         }
@@ -622,7 +630,12 @@ fn pool_config(
 }
 
 fn node_headers(config: &Config, chain_id: u64, family: Family) -> Vec<NodeHeader> {
-    let key = config.screener.trongrid_api_key.trim();
+    let own = config.screener.trongrid_rpc_api_key.trim();
+    let key = if own.is_empty() {
+        config.screener.trongrid_api_key.trim()
+    } else {
+        own
+    };
     if family != Family::Tron || key.is_empty() {
         return Vec::new();
     }
@@ -700,6 +713,10 @@ fn meta(
     }
 }
 
+const DEFAULT_LABEL_RPS: u32 = 2;
+const TRONSCAN_LABELS_CACHE: &str = "cache/labels/tronscan.json";
+const CRYPTOLABEL_LABELS_CACHE: &str = "cache/labels/cryptolabel";
+
 fn labels(
     config: &Config,
     metas: &[ChainMeta],
@@ -713,6 +730,52 @@ fn labels(
     let chain_ids: Vec<u64> = metas.iter().map(|meta| meta.chain_id).collect();
     JsonLabelProvider::read_chains(Path::new(path), &chain_ids)
         .with_context(|| format!("failed to read the labels from {path}"))
+}
+
+fn online_labels(
+    config: &Config,
+    chain_id: u64,
+    http_client: &reqwest::Client,
+    base: Arc<dyn LabelProvider>,
+) -> Arc<dyn LabelProvider> {
+    let mut provider = base;
+
+    if adapters::eth::tronscan::serves(chain_id)
+        && let Some(fetcher) =
+            TronscanFetcher::new(http_client.clone(), &config.labels.tronscan_api_key)
+    {
+        let rps = config.labels.tronscan_rps.unwrap_or(DEFAULT_LABEL_RPS);
+        tracing::info!(
+            "labels of chain {chain_id} come from tronscan at {rps} requests per second"
+        );
+        provider = Arc::new(OnlineLabels::new(
+            Arc::new(fetcher),
+            rps,
+            Some(PathBuf::from(TRONSCAN_LABELS_CACHE)),
+            provider,
+        ));
+    }
+
+    if let Some(fetcher) = CryptoLabelFetcher::new(
+        http_client.clone(),
+        &config.labels.cryptolabel_api_key,
+        chain_id,
+    ) {
+        let rps = config.labels.cryptolabel_rps.unwrap_or(DEFAULT_LABEL_RPS);
+        tracing::info!(
+            "labels of chain {chain_id} come from cryptolabel at {rps} requests per second"
+        );
+        provider = Arc::new(OnlineLabels::new(
+            Arc::new(fetcher),
+            rps,
+            Some(PathBuf::from(format!(
+                "{CRYPTOLABEL_LABELS_CACHE}-{chain_id}.json"
+            ))),
+            provider,
+        ));
+    }
+
+    provider
 }
 
 async fn connect_store(config: &AccountsConfig) -> Option<Arc<PgAccounts>> {

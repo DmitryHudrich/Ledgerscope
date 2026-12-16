@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, MutexGuard},
+};
 
 use time::OffsetDateTime;
 
@@ -6,7 +9,7 @@ use domain::account::RpcNodeId;
 
 use crate::account::{
     AccountError, StoreError,
-    model::{DiscoveredNode, RpcHeader, SharedRpcNode},
+    model::{DiscoverStep, Discovery, RpcHeader, SharedRpcNode},
     ports::{RpcNodeProbe, RpcPoolControl, SharedRpcStore},
     rpc_nodes::{HeaderEdit, NO_SECRETS_KEY, clean_headers, clean_url, merge_headers},
 };
@@ -27,6 +30,7 @@ pub struct SharedRpcService {
     store: Arc<dyn SharedRpcStore>,
     probe: Arc<dyn RpcNodeProbe>,
     control: Arc<dyn RpcPoolControl>,
+    discoveries: Mutex<HashMap<u64, Discovery>>,
 }
 
 impl SharedRpcService {
@@ -39,6 +43,7 @@ impl SharedRpcService {
             store,
             probe,
             control,
+            discoveries: Mutex::new(HashMap::new()),
         }
     }
 
@@ -183,11 +188,66 @@ impl SharedRpcService {
         }
     }
 
-    pub async fn discover(
-        &self,
+    pub async fn start_discovery(
+        self: &Arc<Self>,
         chain_id: u64,
         refresh: bool,
-    ) -> Result<Vec<(DiscoveredNode, bool)>, AccountError> {
+    ) -> Result<Discovery, AccountError> {
+        {
+            let mut jobs = self.jobs();
+            if let Some(job) = jobs.get(&chain_id)
+                && job.running
+            {
+                return Ok(job.clone());
+            }
+            jobs.insert(
+                chain_id,
+                Discovery {
+                    running: true,
+                    total: 0,
+                    probed: 0,
+                    found: Vec::new(),
+                    error: None,
+                    started_at: OffsetDateTime::now_utc(),
+                },
+            );
+        }
+        let service = Arc::clone(self);
+        tokio::spawn(async move {
+            let observe = |step: DiscoverStep| {
+                let mut jobs = service.jobs();
+                if let Some(job) = jobs.get_mut(&chain_id) {
+                    job.total = step.total;
+                    job.probed = job.probed.max(step.probed);
+                    if let Some(node) = step.found
+                        && !job.found.iter().any(|(known, _)| known.url == node.url)
+                    {
+                        job.found.push((node, false));
+                    }
+                }
+            };
+            let outcome = service.control.discover(chain_id, refresh, &observe).await;
+            let mut jobs = service.jobs();
+            if let Some(job) = jobs.get_mut(&chain_id) {
+                job.running = false;
+                match outcome {
+                    Ok(found) => {
+                        job.probed = job.total;
+                        job.found = found.into_iter().map(|node| (node, false)).collect();
+                    }
+                    Err(error) => job.error = Some(error),
+                }
+            }
+        });
+        self.discovery(chain_id)
+            .await?
+            .ok_or(AccountError::NotFound("discovery"))
+    }
+
+    pub async fn discovery(&self, chain_id: u64) -> Result<Option<Discovery>, AccountError> {
+        let Some(mut job) = self.jobs().get(&chain_id).cloned() else {
+            return Ok(None);
+        };
         let kept: Vec<String> = self
             .store
             .list(Some(chain_id))
@@ -195,18 +255,20 @@ impl SharedRpcService {
             .into_iter()
             .map(|node| node.url.trim_end_matches('/').to_owned())
             .collect();
-        let found = self
-            .control
-            .discover(chain_id, refresh)
-            .await
-            .map_err(AccountError::Invalid)?;
-        Ok(found
-            .into_iter()
-            .map(|node| {
-                let added = kept.contains(&node.url.trim_end_matches('/').to_owned());
-                (node, added)
-            })
-            .collect())
+        for (node, added) in &mut job.found {
+            *added = kept.iter().any(|url| url == node.url.trim_end_matches('/'));
+        }
+        if job.running {
+            job.found
+                .sort_by_key(|(node, _)| (node.lagging, node.latency_ms));
+        }
+        Ok(Some(job))
+    }
+
+    fn jobs(&self) -> MutexGuard<'_, HashMap<u64, Discovery>> {
+        self.discoveries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn require_sealing(&self, headers: &[RpcHeader]) -> Result<(), AccountError> {

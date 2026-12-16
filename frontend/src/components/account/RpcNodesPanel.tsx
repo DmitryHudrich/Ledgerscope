@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ChainInfo } from '../../api/types';
 import {
   rpcNodeApi,
   rpcPoolApi,
-  type DiscoveredRpcNode,
   type PersonalRpcNode,
   type RpcHeaderInput,
   type SharedRpcNode,
 } from '../../api/account';
 import { formatRelative } from '../../lib/format';
+import { addPickedNodes, isBusy, setPickedNodes, startDiscovery, useDiscoveryJob, useDiscoveryJobs, watchDiscovery } from '../../lib/rpcDiscovery';
 import { FormError, errorText } from '../Modal';
 import { Button, Checkbox, Input, PanelSection, PanelTitle, cx, focusRing } from '../ui';
 import { RpcHeadersEditor, inputsOf, rowsOf, type HeaderRow } from './RpcHeadersEditor';
@@ -51,15 +51,22 @@ const poolApi: Api<SharedRpcNode> = {
 };
 
 export function RpcNodesPanel({ chains, chainId, curator, sealed }: Props) {
-  const [tab, setTab] = useState<Tab>('mine');
-  const [override, setOverride] = useState<number | null>(null);
-  const [version, setVersion] = useState(0);
+  const jobs = useDiscoveryJobs();
+  const [tab, setTab] = useState<Tab>(() => (curator && [...jobs.values()].some((job) => isBusy(job) || !job.seen) ? 'pool' : 'mine'));
+  const [override, setOverride] = useState<number | null>(() => {
+    const pending = [...jobs.values()].find((job) => isBusy(job) || !job.seen);
+    return curator && pending && pending.chainId !== chainId ? pending.chainId : null;
+  });
 
+  const firstChain = useRef(chainId);
   useEffect(() => {
+    if (firstChain.current === chainId) return;
+    firstChain.current = chainId;
     setOverride(null);
   }, [chainId]);
 
   const chain = override ?? chainId ?? chains[0]?.chain_id ?? 1;
+  const version = jobs.get(chain)?.added ?? 0;
   const name = chains.find((candidate) => candidate.chain_id === chain)?.name ?? `Chain ${chain}`;
 
   return (
@@ -99,7 +106,7 @@ export function RpcNodesPanel({ chains, chainId, curator, sealed }: Props) {
       ) : (
         <>
           <NodeList key={`pool-${chain}-${version}`} api={poolApi} chain={chain} shared sealed={sealed} />
-          <Discover key={`discover-${chain}`} chain={chain} onAdded={() => setVersion((current) => current + 1)} />
+          <Discover key={`discover-${chain}`} chain={chain} />
         </>
       )}
     </>
@@ -302,68 +309,43 @@ function NoKey() {
   );
 }
 
-function Discover({ chain, onAdded }: { chain: number; onAdded: () => void }) {
-  const [found, setFound] = useState<DiscoveredRpcNode[] | null>(null);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+function Discover({ chain }: { chain: number }) {
+  const job = useDiscoveryJob(chain);
+  const { found, picked, error, notice, probing, adding, total, probed } = job;
+  const percent = total > 0 ? Math.round((probed / total) * 100) : 0;
 
-  const load = async () => {
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const nodes = await rpcPoolApi.discover(chain, true);
-      setFound(nodes);
-      setPicked(new Set(nodes.filter((node) => !node.added && !node.lagging).map((node) => node.url)));
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy(false);
-    }
+  useEffect(() => watchDiscovery(chain), [chain]);
+
+  const toggle = (url: string) => {
+    const next = new Set(picked);
+    if (!next.delete(url)) next.add(url);
+    setPickedNodes(chain, next);
   };
-
-  const addPicked = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const result = await rpcPoolApi.addDiscovered(chain, [...picked]);
-      setNotice(`Added ${result.added.length}${result.failed.length > 0 ? `, ${result.failed.length} failed the check` : ''}.`);
-      setFound((nodes) =>
-        nodes?.map((node) => (picked.has(node.url) && !result.failed.some((failed) => failed.url === node.url) ? { ...node, added: true } : node)) ?? null,
-      );
-      setPicked(new Set());
-      onAdded();
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const toggle = (url: string) =>
-    setPicked((current) => {
-      const next = new Set(current);
-      if (!next.delete(url)) next.add(url);
-      return next;
-    });
 
   return (
     <PanelSection>
       <PanelTitle>Public nodes</PanelTitle>
-      <Button disabled={busy} onClick={() => void load()}>{busy && found === null ? 'Loading…' : 'Fetch from network'}</Button>
+      <Button disabled={probing} onClick={() => startDiscovery(chain)}>{probing ? 'Probing in the background…' : found === null ? 'Fetch from network' : 'Fetch again'}</Button>
       <p className="mb-0 mt-2 text-[11px] leading-relaxed text-text-muted">
-        Takes the public chainlist, probes every node of this chain and lists what answered. Pick the ones to keep.
+        Takes the public chainlist, probes every node of this chain and lists what answered as soon as it answers. Pick the ones to keep.
+        {probing ? ' It keeps running on the server if you close this panel.' : ''}
       </p>
+      {probing && total > 0 && (
+        <div className="mt-2 grid gap-1 text-[11px] tabular-nums text-text-muted">
+          <div className="flex justify-between"><span>{probed} of {total} probed · {found?.length ?? 0} answered</span><span>{percent}%</span></div>
+          <div className="h-1 overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--text-primary)_10%,transparent)]">
+            <div className="h-full bg-accent [transition:width_200ms_ease]" style={{ width: `${percent}%` }} />
+          </div>
+        </div>
+      )}
       <FormError message={error} />
       {notice && <p className="mb-0 mt-2 text-[12px] text-text-secondary">{notice}</p>}
-      {found !== null && found.length === 0 && <p className="mb-0 mt-2 text-[12px] text-text-muted">No public node answered.</p>}
+      {found !== null && found.length === 0 && !probing && <p className="mb-0 mt-2 text-[12px] text-text-muted">No public node answered.</p>}
       {found !== null && found.length > 0 && (
         <div className="mt-2 grid gap-2">
           <div className="grid max-h-[280px] gap-0.5 overflow-y-auto">
             {found.map((node) => (
-              <Checkbox key={node.url} checked={picked.has(node.url)} disabled={node.added} onChange={() => toggle(node.url)}>
+              <Checkbox key={node.url} checked={picked.has(node.url)} disabled={node.added || adding} onChange={() => toggle(node.url)}>
                 <span className="grid min-w-0 flex-1">
                   <span className="truncate font-mono-ui text-xs">{node.url.replace(/^https?:\/\//, '')}</span>
                   <span className="text-[11px] text-text-muted">
@@ -377,13 +359,14 @@ function Discover({ chain, onAdded }: { chain: number; onAdded: () => void }) {
           </div>
           <div className="flex items-center justify-between gap-2">
             <div className="flex gap-1">
-              <Button variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => setPicked(new Set(found.filter((node) => !node.added && !node.lagging).map((node) => node.url)))}>Fit</Button>
-              <Button variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => setPicked(new Set())}>None</Button>
+              <Button variant="ghost" className="h-6 px-1.5 text-[11px]" disabled={adding} onClick={() => setPickedNodes(chain, new Set(found.filter((node) => !node.added && !node.lagging).map((node) => node.url)))}>Fit</Button>
+              <Button variant="ghost" className="h-6 px-1.5 text-[11px]" disabled={adding} onClick={() => setPickedNodes(chain, new Set())}>None</Button>
             </div>
-            <Button variant="primary" disabled={busy || picked.size === 0} onClick={() => void addPicked()}>
-              {busy ? 'Checking…' : `Add selected (${picked.size})`}
+            <Button variant="primary" disabled={adding || picked.size === 0} onClick={() => addPickedNodes(chain)}>
+              {adding ? 'Checking in the background…' : `Add selected (${picked.size})`}
             </Button>
           </div>
+          {probing && <p className="m-0 text-[11px] text-text-muted">Nodes that fall behind the others are marked once the probe ends.</p>}
         </div>
       )}
     </PanelSection>

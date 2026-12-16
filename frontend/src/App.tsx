@@ -1,8 +1,9 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ApiError, RpcConfirmationRequired, canvasContext, fetchChains, fetchCoverage, fetchGraph, fetchHead, fetchHistogram, fetchTaint, setCanvasContext } from './api/client';
-import { canvasApi, isUserLabelSource, labelApi, type CanvasInfo, type CanvasVersion, type Me, type OwnerRequest, type UserLabel } from './api/account';
+import { canvasApi, isUserLabelSource, labelApi, type SourcedLabel, type CanvasInfo, type CanvasVersion, type Me, type OwnerRequest, type UserLabel } from './api/account';
 import type {
+  AddressLabel,
   ChainInfo,
   CoverageResponse,
   GraphResponse,
@@ -13,7 +14,7 @@ import type {
   TraceSettings,
 } from './api/types';
 import { TraceDialog } from './components/TraceDialog';
-import { ScreenerImport } from './components/ScreenerImport';
+import { SmartImportPanel } from './components/SmartImportPanel';
 import { EntitiesPanel, InterplayPanel } from './components/EntityPanels';
 import { mergeGraphs, withoutTaint } from './lib/mergeGraph';
 import { readTrace, writeTrace } from './lib/traceSettings';
@@ -57,7 +58,11 @@ import { type SaveState } from './components/account/CanvasControls';
 import { CanvasesDialog } from './components/account/CanvasesDialog';
 import { InfoDialog } from './components/account/InfoDialog';
 import { LabelsDialog } from './components/account/LabelsDialog';
+import { LabelSourcesPanel } from './components/account/LabelSourcesPanel';
+import { LabelFetchIndicator } from './components/LabelFetchIndicator';
+import { useLabelFetch } from './lib/useLabelFetch';
 import { RpcNodesPanel } from './components/account/RpcNodesPanel';
+import { RpcDiscoveryIndicator } from './components/RpcDiscoveryIndicator';
 import { TlsDeanonDialog } from './components/account/TlsDeanonDialog';
 import { NodeLabels } from './components/account/NodeLabels';
 import { ProfileDialog } from './components/account/ProfileDialog';
@@ -76,7 +81,7 @@ import { Modal, errorText } from './components/Modal';
 import { MonitorPanel } from './components/monitor/MonitorPanel';
 import { BuildProgress } from './components/monitor/BuildProgress';
 import { ScanProgress } from './components/monitor/ScanProgress';
-import { Button, Kbd, Panel, cx } from './components/ui';
+import { Button, Panel, cx } from './components/ui';
 import { GraphCanvas, type CanvasEntityLink, type CanvasLayout, type GraphHandle } from './graph/GraphCanvas';
 import { createHoverBus } from './graph/hoverBus';
 import { DEFAULT_ANNOTATION_STYLE, type Annotation, type AnnotationStyle, type AnnotationTool } from './graph/annotations';
@@ -94,6 +99,7 @@ import {
   type NodePosition,
 } from './graph/model';
 import { clampRange, indexedWithin, mergeSpans, sameRange, type BlockLimits, type BlockSpan } from './lib/blockRange';
+import type { ImportPlan } from './lib/screener';
 import { chainFamily, parseAddressInput, readStoredChain, setActiveChain, setAddressForm, storeChain } from './lib/chain';
 import {
   documentBytes,
@@ -144,6 +150,8 @@ const WORKSPACE_ICONS: Record<WorkspacePanel, React.ReactNode> = {
   registry: <IconBuilding />,
   claims: <IconInbox />,
   rpc: <IconServer />,
+  labelsrc: <IconTag />,
+  smartimport: <IconImport />,
 };
 
 type CanvasKind = CanvasLayout | 'entities';
@@ -341,7 +349,7 @@ export default function App() {
   const [response, setResponse] = useState<GraphResponse | null>(null);
   const [taintLayer, setTaintLayer] = useState<GraphResponse | null>(null);
   const [traceSeeds, setTraceSeeds] = useState<string[] | null>(null);
-  const [screenerOpen, setScreenerOpen] = useState(false);
+  const importFollowUp = useRef<{ roots: GraphRoot[]; ranges: BlockSpan[]; notice: string } | null>(null);
   const [traceSettings, setTraceSettings] = useState<TraceSettings>(readTrace);
   const [tracing, setTracing] = useState(false);
   const [coverage, setCoverage] = useState<CoverageResponse | null>(null);
@@ -383,6 +391,8 @@ export default function App() {
   const [labelMode, setLabelMode] = useState<LabelMode>(initialView.labelMode);
   const [showFlow, setShowFlow] = useState(initialView.showFlow);
   const [showTransfers, setShowTransfers] = useState(initialView.showTransfers);
+  const [showTaint, setShowTaint] = useState(initialView.showTaint);
+  const [autoFetchLabels, setAutoFetchLabels] = useState(initialView.autoFetchLabels);
   const [showEntityLinks, setShowEntityLinks] = useState(initialView.showEntityLinks);
   const [initialOutlines] = useState(readOutlines);
   const [showEntityOutlines, setShowEntityOutlines] = useState(initialOutlines.all);
@@ -404,8 +414,8 @@ export default function App() {
   const [blockFull, setBlockFull] = useState(initialView.blockFull);
   const [blockUniform, setBlockUniform] = useState(initialView.blockUniform);
   useEffect(() => {
-    writeViewSettings({ displayMode, timeline, entitiesView, graphView, blockStripes, blockNumbers, blockFull, blockUniform, labelMode, showFlow, showTransfers, showEntityLinks });
-  }, [displayMode, timeline, entitiesView, graphView, blockStripes, blockNumbers, blockFull, blockUniform, labelMode, showFlow, showTransfers, showEntityLinks]);
+    writeViewSettings({ displayMode, timeline, entitiesView, graphView, blockStripes, blockNumbers, blockFull, blockUniform, labelMode, showFlow, showTransfers, showTaint, autoFetchLabels, showEntityLinks });
+  }, [displayMode, timeline, entitiesView, graphView, blockStripes, blockNumbers, blockFull, blockUniform, labelMode, showFlow, showTransfers, showTaint, autoFetchLabels, showEntityLinks]);
   const collapsed = displayMode === 'entities';
   const [linkTool, setLinkTool] = useState(true);
   const [relating, setRelating] = useState<{ from: EntityRef; to: EntityRef } | null>(null);
@@ -610,7 +620,10 @@ export default function App() {
   const deferredFilters = useDeferredValue(filterState);
   const filters = useMemo<GraphFilters>(() => ({ ...deferredFilters, focus: '' }), [deferredFilters]);
   const hidden = useMemo(() => hiddenSets(removedNodeIds, hiddenTxs, groups), [groups, hiddenTxs, removedNodeIds]);
-  const shownResponse = useMemo(() => mergeGraphs(response, taintLayer), [response, taintLayer]);
+  const shownResponse = useMemo(
+    () => (showTaint ? mergeGraphs(response, taintLayer) : response ? withoutTaint(response) : null),
+    [response, showTaint, taintLayer],
+  );
   const visibleResponse = useMemo(() => (shownResponse ? withoutTxs(shownResponse, hidden.txs) : null), [hidden.txs, shownResponse]);
   const rawModel = useMemo(() => {
     if (!visibleResponse) return EMPTY_MODEL;
@@ -903,6 +916,7 @@ export default function App() {
       if (!sweep && requestedRoots.length === 0) return null;
       if (requestedScope !== scope) setScope(requestedScope);
       const id = (requestId.current += 1);
+      if (!confirmRpc) importFollowUp.current = null;
       inFlight.current?.abort();
       const controller = new AbortController();
       inFlight.current = controller;
@@ -1052,28 +1066,54 @@ export default function App() {
   );
 
   const screenerChain = chain?.screener ? chain : null;
+  const finishImport = useCallback((payload: GraphResponse | null) => {
+    const next = importFollowUp.current;
+    importFollowUp.current = null;
+    if (!payload || !next) return;
+    setRanges(next.ranges);
+    setActiveRange(Math.max(next.ranges.length - 1, 0));
+    void run(false, next.roots, 'roots', next.ranges).then((full) => {
+      if (!full) return;
+      setIncrementalLayoutVersion((version) => version + 1);
+      setNotice(next.notice);
+    });
+  }, [run]);
+
   const importFromScreener = useCallback(
-    (address: string, spans: BlockSpan[], keepRanges: boolean) => {
-      const known = roots.some((root) => root.address === address);
-      if (!known && roots.length >= limits.maxRoots) {
-        setNotice(`At most ${limits.maxRoots} investigation roots are allowed.`);
+    ({ addresses, spans, points, order, keepRanges }: ImportPlan) => {
+      const fresh = addresses.filter((address) => !roots.some((root) => root.address === address));
+      if (roots.length + fresh.length > limits.maxRoots) {
+        setNotice(`At most ${limits.maxRoots} investigation roots are allowed; this import would make ${roots.length + fresh.length}.`);
         return;
       }
-      const nextRanges = mergeSpans([...(keepRanges ? ranges : []), ...spans]);
-      const nextRoots = known ? roots : [...roots, { address, depth: 1 }];
-      setRanges(nextRanges);
-      setActiveRange(Math.max(nextRanges.length - 1, 0));
+      const base = keepRanges ? ranges : [];
+      const fullRanges = mergeSpans([...base, ...spans]);
+      const pointRanges = mergeSpans([...base, ...points]);
+      const firstRanges = order === 'all' ? fullRanges : pointRanges;
+      const nextRoots = [...roots, ...fresh.map((address) => ({ address, depth: 1 }))];
+      const wallets = `${addresses.length} wallet${addresses.length === 1 ? '' : 's'}`;
+      const done = order === 'contacts-only'
+        ? `Added ${wallets} over ${points.length} contact block${points.length === 1 ? '' : 's'}.`
+        : `Added ${wallets} over ${spans.length} range${spans.length === 1 ? '' : 's'}.`;
+      setRanges(firstRanges);
+      setActiveRange(Math.max(firstRanges.length - 1, 0));
       setRoots(nextRoots);
-      setScreenerOpen(false);
       const growing = !!response;
-      void run(false, nextRoots, 'roots', nextRanges).then((payload) => {
+      const request = run(false, nextRoots, 'roots', firstRanges);
+      if (order === 'contacts-first') importFollowUp.current = { roots: nextRoots, ranges: fullRanges, notice: done };
+      void request.then((payload) => {
         if (!payload) return;
         if (growing) setIncrementalLayoutVersion((version) => version + 1);
-        setSelectedId(address);
-        setNotice(`Added over ${spans.length} activity window${spans.length === 1 ? '' : 's'} from the screener.`);
+        setSelectedId(addresses[0] ?? null);
+        if (order === 'contacts-first') {
+          setNotice(`Contact blocks loaded for ${wallets}; loading the rest of the ranges…`);
+          finishImport(payload);
+        } else {
+          setNotice(done);
+        }
       });
     },
-    [limits.maxRoots, ranges, response, roots, run],
+    [finishImport, limits.maxRoots, ranges, response, roots, run],
   );
 
   const sweepBlocks = useCallback(() => {
@@ -1811,6 +1851,10 @@ export default function App() {
       openPanel('rpc');
       return;
     }
+    if (action === 'label-sources') {
+      openPanel('labelsrc');
+      return;
+    }
     setDialog(action);
   }, [account, openPanel, signedOut]);
 
@@ -1839,6 +1883,8 @@ export default function App() {
       { id: 'zoom-in', group: 'View', title: 'Zoom in', run: () => graph.current?.zoomBy(1.35) },
       { id: 'zoom-out', group: 'View', title: 'Zoom out', run: () => graph.current?.zoomBy(1 / 1.35) },
       { id: 'flow', group: 'View', title: showFlow ? 'Hide flow animation' : 'Show flow animation', run: () => setShowFlow((value) => !value) },
+      { id: 'auto-labels', group: 'View', title: autoFetchLabels ? 'Stop fetching labels automatically' : 'Fetch labels automatically', run: () => setAutoFetchLabels((value) => !value) },
+      { id: 'taint', group: 'View', title: showTaint ? 'Hide traces' : 'Show traces', run: () => setShowTaint((value) => !value) },
       { id: 'transfers', group: 'View', title: showTransfers ? 'Hide money flows' : 'Show money flows', run: () => setShowTransfers((value) => !value) },
       { id: 'entity-outlines', group: 'View', title: showEntityOutlines ? 'Hide entity outlines' : 'Outline entities on the canvas', run: () => setShowEntityOutlines((value) => !value) },
       { id: 'entity-links', group: 'View', title: showEntityLinks ? 'Hide entity data links' : 'Show entity data links', run: () => setShowEntityLinks((value) => !value) },
@@ -1848,7 +1894,7 @@ export default function App() {
       { id: 'timeline', group: 'View', title: timeline ? 'Close the timeline panel' : 'Open the timeline panel', run: () => showCanvas('timeline', !timeline) },
       ...(entitiesAvailable ? [{ id: 'entities-view', group: 'View', title: entitiesView ? 'Close the entities panel' : 'Open the entities panel', run: () => showCanvas('entities', !entitiesView) }] : []),
       { id: 'sweep', group: 'Graph', title: 'Sweep all transactions in the block range', run: sweepBlocks },
-      ...(screenerChain ? [{ id: 'screener', group: 'Graph', title: `Import wallet activity from ${screenerChain.screener}`, run: () => setScreenerOpen(true) }] : []),
+      ...(screenerChain ? [{ id: 'screener', group: 'Graph', title: `Smart import: wallet activity from ${screenerChain.screener}`, run: () => openPanel('smartimport') }] : []),
       ...(hasTaint ? [{ id: 'taint-clear', group: 'Graph', title: 'Clear taint layer', run: clearTaint }] : []),
       { id: 'new-canvas', group: 'Canvas', title: 'New empty canvas', run: newEmptyCanvas },
       { id: 'unpin', group: 'Canvas', title: 'Unpin all nodes', run: () => graph.current?.unpinAll() },
@@ -1879,6 +1925,7 @@ export default function App() {
         { id: 'save', group: 'Account', title: 'Save canvas', run: () => setDialog('save') },
         { id: 'teams', group: 'Account', title: 'Teams', run: () => accountAction('teams') },
         { id: 'labels', group: 'Account', title: 'Labels', run: () => accountAction('labels') },
+        { id: 'label-sources', group: 'Account', title: 'Label sources and refetch', run: () => accountAction('label-sources') },
         { id: 'entities', group: 'Registry', title: 'Entities', run: () => accountAction('entities') },
         { id: 'entities-panel', group: 'Registry', title: 'Entities on the canvas', run: () => openPanel('entities') },
         { id: 'interplay-panel', group: 'Registry', title: 'Entity interplay analysis', run: () => openPanel('interplay') },
@@ -1899,7 +1946,7 @@ export default function App() {
       const hotkey = paletteHotkeys[command.id];
       return hotkey && !command.keys ? { ...command, keys: hotkeyLabel(hotkey) } : command;
     });
-  }, [account.me, account.config?.enabled, accountAction, clearTaint, exportJson, frozen, hasTaint, monitorOpen, newEmptyCanvas, openPanel, screenerChain, setTheme, showEntityLinks, showEntityOutlines, showFlow, showTransfers, showCanvas, sweepBlocks, theme, timeline, graphView]);
+  }, [account.me, account.config?.enabled, accountAction, clearTaint, exportJson, frozen, hasTaint, monitorOpen, newEmptyCanvas, openPanel, screenerChain, setTheme, showEntityLinks, showEntityOutlines, showFlow, showTaint, autoFetchLabels, showTransfers, showCanvas, sweepBlocks, theme, timeline, graphView]);
 
   const openEntity = useCallback((id: string) => {
     setEntityTarget(id);
@@ -2012,6 +2059,41 @@ export default function App() {
     ? (model.links.find((link) => link.id === selectedLinkId) ?? entitiesModel.links.find((link) => link.id === selectedLinkId) ?? null)
     : null;
   const hasGraph = model.nodes.length > 0;
+  const canvasAddresses = useMemo(() => model.nodes.map((node) => node.id).filter((id) => !isEntityNode(id)), [model]);
+  const applyStoredLabels = useCallback((stored: SourcedLabel[]) => {
+    if (stored.length === 0) return;
+    const byAddress = new Map<string, AddressLabel[]>();
+    for (const label of stored) {
+      const key = label.address.toLowerCase();
+      const list = byAddress.get(key) ?? [];
+      list.push({ value: label.value, source: label.source });
+      byAddress.set(key, list);
+    }
+    setResponse((current) => {
+      if (!current) return current;
+      let changed = false;
+      const nodes = current.nodes.map((node) => {
+        const fresh = byAddress.get(node.address.toLowerCase());
+        if (!fresh) return node;
+        const merged = [...node.labels];
+        for (const label of fresh) {
+          if (!merged.some((known) => known.value === label.value && known.source === label.source)) merged.push(label);
+        }
+        if (merged.length === node.labels.length) return node;
+        changed = true;
+        return { ...node, labels: merged };
+      });
+      return changed ? { ...current, nodes } : current;
+    });
+  }, []);
+  const selectedAddressIds = useMemo(() => [...selectedIds].filter((id) => !isEntityNode(id) && model.byId.has(id)), [selectedIds, model]);
+  const labelFetch = useLabelFetch({
+    chainId,
+    signedIn: !!account.me && !publicView,
+    auto: autoFetchLabels,
+    canvasAddresses,
+    onStored: applyStoredLabels,
+  });
 
   const inspectorOpen = !!selectedNode || selectedIds.size > 1 || !!selectedLink || inspectorKept || pinned.includes('inspector');
   const openWindows: string[] = [
@@ -2079,12 +2161,12 @@ export default function App() {
       id: 'investigate',
       label: 'Investigate',
       icon: <IconSearch />,
-      active: openPanels.includes('addresses') || openPanels.includes('advanced') || openPanels.includes('timeline') || openPanels.includes('filters') || openPanels.includes('groups') || openPanels.includes('entities') || openPanels.includes('registry') || openPanels.includes('claims') || openPanels.includes('interplay'),
+      active: openPanels.includes('addresses') || openPanels.includes('advanced') || openPanels.includes('timeline') || openPanels.includes('filters') || openPanels.includes('groups') || openPanels.includes('entities') || openPanels.includes('registry') || openPanels.includes('claims') || openPanels.includes('labelsrc') || openPanels.includes('interplay') || openPanels.includes('smartimport'),
       badge: filterActivity.activeFilterCount + groups.length + (removedNodeIds.size > 0 || hiddenTxs.size > 0 ? 1 : 0),
       items: [
         panelItem('addresses', 'Addresses', <IconSearch />),
         ...(screenerChain
-          ? [{ id: 'screener', label: 'Import from screener…', icon: <IconImport />, active: screenerOpen, onClick: () => setScreenerOpen(true) } as RailEntry]
+          ? [panelItem('smartimport', 'Smart import', <IconImport />)]
           : []),
         panelItem('advanced', 'Block range', <IconFit />),
         panelItem('timeline', 'Show blocks', <IconTimeline />),
@@ -2096,6 +2178,7 @@ export default function App() {
               panelItem('entities', 'Entities on canvas', <IconBuilding />, { badge: graphEntities.data?.suggestions.length ?? 0 }),
               panelItem('registry', 'Entity registry', <IconBuilding />, { keys: hotkeyLabel('entities') }),
               panelItem('claims', 'Review queue', <IconInbox />, { keys: hotkeyLabel('claims') }),
+              panelItem('labelsrc', 'Label sources', <IconTag />),
               panelItem('interplay', 'Interplay', <IconUsers />),
             ] as RailEntry[]
           : []),
@@ -2330,6 +2413,22 @@ export default function App() {
         />
       )}
       claimsPanel={panel === 'claims' && account.me && <ClaimsPanel me={account.me} onOpenEntity={openEntity} />}
+      labelSourcesPanel={panel === 'labelsrc' && account.me && <LabelSourcesPanel chains={chains} chainId={chainId} canvasAddresses={canvasAddresses} labelFetch={labelFetch} />}
+      smartImportPanel={panel === 'smartimport' && (screenerChain ? (
+        <SmartImportPanel
+          key={screenerChain.chain_id}
+          chain={screenerChain}
+          initialAddress={selectedId && !isEntityNode(selectedId) ? selectedId : null}
+          head={blockLimits.head}
+          maxBlocks={limits.maxBlocks}
+          currentRanges={ranges}
+          hasRoots={roots.length > 0}
+          busy={loading}
+          onImport={importFromScreener}
+        />
+      ) : (
+        <p className="m-0 px-3 py-4 text-xs text-text-muted">This chain has no activity screener, so Smart import is not available on it.</p>
+      ))}
       rpcPanel={panel === 'rpc' && account.me && (
         <RpcNodesPanel chains={chains} chainId={chainId} curator={account.me.registry_curator ?? false} sealed={account.config?.rpc_secrets ?? false} />
       )}
@@ -2353,7 +2452,9 @@ export default function App() {
           ]}
           toggles={[
             { id: 'flow', label: 'Flow animation', hint: 'Animate movement along edges', checked: showFlow, onChange: setShowFlow },
+            { id: 'auto-labels', label: 'Fetch labels automatically', hint: 'Ask the label providers in the background for addresses that join the canvas', checked: autoFetchLabels, onChange: setAutoFetchLabels },
             { id: 'transfers', label: 'Money flows', hint: 'Draw transfer edges between addresses', checked: showTransfers, onChange: setShowTransfers },
+            { id: 'taint', label: 'Show traces', hint: 'Draw the trace layer over the graph; turning it off keeps the trace', checked: showTaint, onChange: setShowTaint },
           ]}
           markToggles={[
             { id: 'trace-mode', label: 'Manual trace mode', hint: 'Dim everything except the marked nodes and edges', checked: traceMode, onChange: setTraceMode },
@@ -2387,6 +2488,12 @@ export default function App() {
           applyDisabled={loading}
         />
       )}
+      labelFetch={account.me && !publicView && chainId !== null ? {
+        selected: selectedAddressIds.length,
+        count: canvasAddresses.length,
+        busy: labelFetch.progress.running,
+        onFetch: () => void labelFetch.fetchLabels(selectedAddressIds.length > 0 ? selectedAddressIds : canvasAddresses, { force: true }),
+      } : undefined}
       addressesForm={panel === 'addresses' && (
         <AddressForm
           chain={chain}
@@ -2681,6 +2788,7 @@ export default function App() {
       id: panel,
       title: WORKSPACE_TITLES[panel],
       icon: WORKSPACE_ICONS[panel],
+      keep: panel === 'smartimport',
       render: () => renderWorkspace(panel),
       onClose: () => closePanel(panel),
     })),
@@ -2865,8 +2973,14 @@ export default function App() {
         {pending && (
           <RpcConfirm
             confirmation={pending}
-            onConfirm={() => void run(true).then(refreshCoverage)}
-            onCancel={() => setPending(null)}
+            onConfirm={() => void run(true).then((payload) => {
+              void refreshCoverage();
+              finishImport(payload);
+            })}
+            onCancel={() => {
+              importFollowUp.current = null;
+              setPending(null);
+            }}
           />
         )}
 
@@ -2901,17 +3015,6 @@ export default function App() {
           </div>
         )}
 
-        {!loading && !error && !pending && !hasGraph && (
-          <div className="pointer-events-none absolute bottom-[var(--sheet-h)] left-[var(--investigation-w)] right-0 top-0 z-11 grid place-content-center p-6 text-center">
-            <div className="grid max-w-[420px] justify-items-center gap-2 px-6 py-[22px]">
-              <h2 className="m-0 text-base font-semibold">Start an investigation</h2>
-              <p className="m-0 text-[13px] text-text-secondary">Add an address to put it on the canvas.</p>
-              <Button variant="primary" className="pointer-events-auto mt-1" onClick={() => openPanel('addresses')}>Add addresses</Button>
-              <p className="m-0 text-xs text-text-muted">Explore transfers, counterparties and transaction paths.</p>
-              <div className="mt-2 text-[11px] text-text-muted"><Kbd>/</Kbd> filters · <Kbd>f</Kbd> fit · <Kbd>space</Kbd> freeze · <Kbd>?</Kbd> selection keys</div>
-            </div>
-          </div>
-        )}
         {shortcutsOpen && <ShortcutsHelp onClose={() => setShortcutsOpen(false)} />}
         {paletteOpen && <CommandPalette commands={paletteCommands} onClose={() => setPaletteOpen(false)} />}
 
@@ -2941,6 +3044,9 @@ export default function App() {
             <ScanProgress job={backgroundScan} calls={monitor.calls} onOpenMonitor={() => setMonitorOpen(true)} />
           </Panel>
         )}
+
+        <LabelFetchIndicator fetch={labelFetch} />
+        {account.me && <RpcDiscoveryIndicator chains={chains} onOpen={() => openPanel('rpc')} />}
 
         {notice && (
           <Panel className="absolute bottom-[calc(var(--sheet-h)+108px)] left-1/2 z-40 flex max-w-[560px] -translate-x-1/2 items-center gap-3 px-4 py-2.5 text-xs text-text-secondary shadow-pop" role="status">
@@ -3030,19 +3136,6 @@ export default function App() {
           }}
           onChanged={(address) => void refreshUserLabels([address]).catch(() => undefined)}
           onClose={() => setDialog(null)}
-        />
-      )}
-      {screenerOpen && screenerChain && (
-        <ScreenerImport
-          chain={screenerChain}
-          initialAddress={selectedId && !isEntityNode(selectedId) ? selectedId : null}
-          head={blockLimits.head}
-          maxBlocks={limits.maxBlocks}
-          currentRanges={ranges}
-          hasRoots={roots.length > 0}
-          busy={loading}
-          onImport={importFromScreener}
-          onClose={() => setScreenerOpen(false)}
         />
       )}
       {traceSeeds && traceSeeds.length > 0 && (

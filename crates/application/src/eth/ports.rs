@@ -112,7 +112,72 @@ pub trait LabelProvider: Send + Sync {
         &self,
         addresses: &[EthAddress],
     ) -> Result<HashMap<EthAddress, Vec<AddressLabel>>, io::Error>;
+
+    fn providers(&self) -> Vec<ProviderInfo> {
+        Vec::new()
+    }
+
+    fn stored(&self) -> Vec<StoredLabel> {
+        Vec::new()
+    }
+
+    async fn fetch(&self, request: FetchRequest) -> Result<RefetchProgress, RefetchError> {
+        let _ = request;
+        Err(RefetchError::Unsupported(
+            "no provider of this chain can be asked".to_owned(),
+        ))
+    }
+
+    fn progress(&self) -> RefetchProgress {
+        RefetchProgress::default()
+    }
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProviderInfo {
+    pub name: String,
+    pub refetchable: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoredLabel {
+    pub address: EthAddress,
+    pub value: String,
+    pub source: String,
+    pub fetched_at: Option<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FetchRequest {
+    pub addresses: Vec<EthAddress>,
+    pub force: bool,
+    pub provider: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RefetchProgress {
+    pub running: bool,
+    pub provider: Option<String>,
+    pub total: usize,
+    pub done: usize,
+    pub failed: usize,
+    pub note: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum RefetchError {
+    Unsupported(String),
+}
+
+impl std::fmt::Display for RefetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RefetchError::Unsupported(reason) => write!(f, "{reason}"),
+        }
+    }
+}
+
+impl std::error::Error for RefetchError {}
 
 #[async_trait::async_trait]
 pub trait EthRpcSource: Send + Sync {

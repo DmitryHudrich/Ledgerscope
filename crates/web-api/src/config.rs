@@ -84,6 +84,7 @@ impl Default for Config {
 pub struct ScreenerConfig {
     pub enabled: bool,
     pub trongrid_api_key: String,
+    pub trongrid_rpc_api_key: String,
     pub etherscan_api_key: String,
     pub max_events: usize,
 }
@@ -93,6 +94,7 @@ impl Default for ScreenerConfig {
         Self {
             enabled: true,
             trongrid_api_key: String::new(),
+            trongrid_rpc_api_key: String::new(),
             etherscan_api_key: String::new(),
             max_events: DEFAULT_SCREENER_MAX_EVENTS,
         }
@@ -104,6 +106,10 @@ impl std::fmt::Debug for ScreenerConfig {
         f.debug_struct("ScreenerConfig")
             .field("enabled", &self.enabled)
             .field("trongrid_api_key", &(!self.trongrid_api_key.is_empty()))
+            .field(
+                "trongrid_rpc_api_key",
+                &(!self.trongrid_rpc_api_key.is_empty()),
+            )
             .field("etherscan_api_key", &(!self.etherscan_api_key.is_empty()))
             .field("max_events", &self.max_events)
             .finish()
@@ -318,10 +324,29 @@ pub struct LogConfig {
     pub filter: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LabelsConfig {
     pub etherscan_json_path: String,
+    pub tronscan_api_key: String,
+    pub tronscan_rps: Option<u32>,
+    pub cryptolabel_api_key: String,
+    pub cryptolabel_rps: Option<u32>,
+}
+
+impl std::fmt::Debug for LabelsConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LabelsConfig")
+            .field("etherscan_json_path", &self.etherscan_json_path)
+            .field("tronscan_api_key", &(!self.tronscan_api_key.is_empty()))
+            .field("tronscan_rps", &self.tronscan_rps)
+            .field(
+                "cryptolabel_api_key",
+                &(!self.cryptolabel_api_key.is_empty()),
+            )
+            .field("cryptolabel_rps", &self.cryptolabel_rps)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -671,6 +696,19 @@ impl Config {
         if let Some(path) = env_set("ETHERSCAN_JSON_PATH") {
             self.labels.etherscan_json_path = path;
         }
+        if let Some(key) = env_set("TRONSCAN_API_KEY") {
+            self.labels.tronscan_api_key = key;
+        }
+        if let Some(key) = env_set("CRYPTOLABEL_API_KEY") {
+            self.labels.cryptolabel_api_key = key;
+        }
+        if let Some(rps) = env_set("CRYPTOLABEL_RPS") {
+            self.labels.cryptolabel_rps =
+                Some(rps.parse().context("CRYPTOLABEL_RPS must be a number")?);
+        }
+        if let Some(rps) = env_set("TRONSCAN_RPS") {
+            self.labels.tronscan_rps = Some(rps.parse().context("TRONSCAN_RPS must be a number")?);
+        }
         if let Some(persist) = env_set("STORAGE_PERSIST_TXS") {
             self.storage.persist_txs = parse_bool(&persist)
                 .with_context(|| format!("STORAGE_PERSIST_TXS must be a boolean, got {persist}"))?;
@@ -748,6 +786,9 @@ impl Config {
         if let Some(key) = env_set("TRONGRID_API_KEY") {
             self.screener.trongrid_api_key = key;
         }
+        if let Some(key) = env_set("TRONGRID_RPC_API_KEY") {
+            self.screener.trongrid_rpc_api_key = key;
+        }
         if let Some(key) = env_set("ETHERSCAN_API_KEY") {
             self.screener.etherscan_api_key = key;
         }
@@ -769,6 +810,14 @@ impl Config {
 
     fn validate(&self) -> anyhow::Result<()> {
         self.rpc.validate_shared()?;
+        anyhow::ensure!(
+            self.labels.tronscan_rps != Some(0),
+            "labels.tronscan_rps must be at least 1"
+        );
+        anyhow::ensure!(
+            self.labels.cryptolabel_rps != Some(0),
+            "labels.cryptolabel_rps must be at least 1"
+        );
         for (chain_id, network) in &self.chains.networks {
             network.rpc.validate_network(*chain_id)?;
         }

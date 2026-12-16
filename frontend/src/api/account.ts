@@ -164,6 +164,16 @@ export interface DiscoveredRpcNode {
   added: boolean;
 }
 
+export interface RpcDiscovery {
+  chain_id: number;
+  running: boolean;
+  total: number;
+  probed: number;
+  found: DiscoveredRpcNode[];
+  error: string | null;
+  started_at: string;
+}
+
 export interface DiscoveredBatch {
   added: SharedRpcNode[];
   failed: { url: string; reason: string }[];
@@ -265,6 +275,51 @@ export const labelApi = {
   delete: (id: string) => remove(`/labels/${id}`),
 };
 
+export interface LabelProvider {
+  name: string;
+  refetchable: boolean;
+  labels: number;
+}
+
+export interface SourcedLabel {
+  address: string;
+  value: string;
+  source: string;
+  fetched_at: number | null;
+}
+
+export interface RefetchProgress {
+  running: boolean;
+  provider: string | null;
+  total: number;
+  done: number;
+  failed: number;
+  note: string | null;
+}
+
+export interface LabelSources {
+  chain_id: number;
+  total: number;
+  providers: LabelProvider[];
+  labels: SourcedLabel[];
+  progress: RefetchProgress;
+}
+
+export const labelSourceApi = {
+  list: (chainId: number, options: { provider?: string; q?: string; limit?: number } = {}) => {
+    const params = new URLSearchParams({ chain: String(chainId) });
+    if (options.provider) params.set('provider', options.provider);
+    if (options.q) params.set('q', options.q);
+    if (options.limit) params.set('limit', String(options.limit));
+    return get<LabelSources>(`/label-sources?${params}`);
+  },
+  fetch: (chainId: number, addresses: string[], options: { force?: boolean; provider?: string } = {}) =>
+    post<RefetchProgress>('/label-sources/fetch', { chain: String(chainId), addresses, force: options.force ?? false, provider: options.provider }),
+  stored: (chainId: number, addresses: string[]) =>
+    post<{ chain_id: number; labels: SourcedLabel[] }>('/label-sources/labels', { chain: String(chainId), addresses }),
+  progress: (chainId: number) => get<RefetchProgress>(`/label-sources/progress?chain=${chainId}`),
+};
+
 export const rpcNodeApi = {
   list: (chainId?: number) => get<PersonalRpcNode[]>(`/rpc-nodes${chainId === undefined ? '' : `?chain_id=${chainId}`}`),
   add: (chainId: number, url: string, headers: RpcHeaderInput[] = []) =>
@@ -282,7 +337,8 @@ export const rpcPoolApi = {
     patch<SharedRpcNode>(`/rpc-pool/${id}`, change),
   delete: (id: string) => remove(`/rpc-pool/${id}`),
   discover: (chainId: number, refresh: boolean) =>
-    post<DiscoveredRpcNode[]>('/rpc-pool/discover', { chain_id: chainId, refresh }),
+    post<RpcDiscovery>('/rpc-pool/discover', { chain_id: chainId, refresh }),
+  discovery: (chainId: number) => get<RpcDiscovery | null>(`/rpc-pool/discover?chain_id=${chainId}`),
   addDiscovered: (chainId: number, urls: string[]) =>
     post<DiscoveredBatch>('/rpc-pool/discovered', { chain_id: chainId, urls }),
 };

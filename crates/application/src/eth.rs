@@ -19,7 +19,7 @@ pub mod etherscan_json_labels {
     use domain::eth::{AddressLabel, EthAddress};
     use serde::Deserialize;
 
-    use crate::eth::LabelProvider;
+    use crate::eth::{LabelProvider, ProviderInfo, StoredLabel};
 
     const SOURCE: &str = "etherscan-json";
 
@@ -126,6 +126,27 @@ pub mod etherscan_json_labels {
                 })
                 .collect())
         }
+
+        fn providers(&self) -> Vec<ProviderInfo> {
+            vec![ProviderInfo {
+                name: SOURCE.to_owned(),
+                refetchable: false,
+            }]
+        }
+
+        fn stored(&self) -> Vec<StoredLabel> {
+            self.data
+                .iter()
+                .flat_map(|(address, labels)| {
+                    labels.iter().map(|label| StoredLabel {
+                        address: *address,
+                        value: label.value().to_owned(),
+                        source: label.source().to_owned(),
+                        fetched_at: None,
+                    })
+                })
+                .collect()
+        }
     }
 }
 
@@ -141,8 +162,8 @@ pub use index::FetchingTxIndex;
 pub use lowlevel::{LowLevelGraph, LowLevelNode};
 pub use ports::{
     ActorRepository, ActorResolver, AddressScreener, EthRpcSource, EthTxCache, EthTxIndex,
-    EthTxRepository, EthTxSource, LabelProvider, PoolRegistry, PoolRepository, ScreenedActivity,
-    ScreenerError,
+    EthTxRepository, EthTxSource, FetchRequest, LabelProvider, PoolRegistry, PoolRepository,
+    ProviderInfo, RefetchError, RefetchProgress, ScreenedActivity, ScreenerError, StoredLabel,
 };
 pub use registry::ChainPoolRegistry;
 pub use scan::{NoScans, ScanBoard, ScanJob, ScanObserver, Transfer, report_transfer};

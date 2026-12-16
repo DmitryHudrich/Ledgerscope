@@ -16,9 +16,9 @@ pub use labels::{
     label_source,
 };
 pub use model::{
-    Canvas, CanvasRecord, CanvasShare, CanvasSummary, CanvasVersion, Credentials, DiscoveredNode,
-    Member, Membership, Opened, PublicLink, RpcHeader, RpcNode, SharedRpcNode, Team, User,
-    UserLabel, VisibleCanvas,
+    Canvas, CanvasRecord, CanvasShare, CanvasSummary, CanvasVersion, Credentials, DiscoverStep,
+    DiscoveredNode, Discovery, Member, Membership, Opened, PublicLink, RpcHeader, RpcNode,
+    SharedRpcNode, Team, User, UserLabel, VisibleCanvas,
 };
 pub use ports::{
     CanvasStore, LabelStore, PasswordHasher, RpcNodeProbe, RpcNodeStore, RpcPoolControl,

@@ -6,7 +6,7 @@ use tokio::sync::Semaphore;
 
 use crate::eth::{
     chainlist::Chainlist,
-    rpc::pool::{Discovered, ManagedNode, RpcPool, RpcPoolConfig},
+    rpc::pool::{DiscoverTick, Discovered, ManagedNode, RpcPool, RpcPoolConfig},
 };
 
 const PROBES_IN_FLIGHT: usize = 64;
@@ -81,7 +81,12 @@ impl RpcFleet {
         pool.rescan(&self.probes).await
     }
 
-    pub async fn discover(&self, chain_id: u64, refresh: bool) -> Result<Vec<Discovered>, String> {
+    pub async fn discover(
+        &self,
+        chain_id: u64,
+        refresh: bool,
+        observe: &(dyn Fn(DiscoverTick) + Sync),
+    ) -> Result<Vec<Discovered>, String> {
         let pool = self
             .pool(chain_id)
             .ok_or_else(|| format!("chain {chain_id} is not served here"))?;
@@ -91,7 +96,7 @@ impl RpcFleet {
                 .await
                 .map_err(|error| error.to_string())?;
         }
-        Ok(pool.discover(&self.probes).await)
+        Ok(pool.discover(&self.probes, observe).await)
     }
 
     pub fn pools(&self) -> impl Iterator<Item = &Arc<RpcPool>> {

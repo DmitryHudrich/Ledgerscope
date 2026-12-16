@@ -8,6 +8,10 @@ log:
 
 labels:
   etherscan_json_path: ${ETHERSCAN_JSON_PATH:-labels.json}
+  tronscan_api_key: ${TRONSCAN_API_KEY:-}
+  tronscan_rps: ${TRONSCAN_RPS:-2}
+  cryptolabel_api_key: ${CRYPTOLABEL_API_KEY:-}
+  cryptolabel_rps: ${CRYPTOLABEL_RPS:-2}
 
 rpc:
   rps: ${ETH_RPC_RPS:-15}
@@ -59,6 +63,7 @@ graph:
 screener:
   enabled: ${SCREENER_ENABLED:-true}
   trongrid_api_key: ${TRONGRID_API_KEY:-}
+  trongrid_rpc_api_key: ${TRONGRID_RPC_API_KEY:-}
   etherscan_api_key: ${ETHERSCAN_API_KEY:-}
   max_events: ${SCREENER_MAX_EVENTS:-2000}
 

@@ -3,8 +3,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use utoipa::ToSchema;
 
 use application::account::{
-    CanvasShare, CanvasVersion, DiscoveredNode, HeaderEdit, LabelBatchItem, Member, Membership,
-    Opened, PublicLink, RpcHeader, RpcNode, SharedRpcNode, User, VisibleCanvas, VisibleLabel,
+    CanvasShare, CanvasVersion, DiscoveredNode, Discovery, HeaderEdit, LabelBatchItem, Member,
+    Membership, Opened, PublicLink, RpcHeader, RpcNode, SharedRpcNode, User, VisibleCanvas,
+    VisibleLabel,
 };
 use application::registry::SharedTeam;
 use domain::{
@@ -785,6 +786,35 @@ impl DiscoveredBatchResponse {
                 .into_iter()
                 .map(|(url, reason)| FailedNodeResponse { url, reason })
                 .collect(),
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DiscoveryResponse {
+    chain_id: u64,
+    running: bool,
+    total: usize,
+    probed: usize,
+    found: Vec<DiscoveredNodeResponse>,
+    error: Option<String>,
+    started_at: String,
+}
+
+impl DiscoveryResponse {
+    pub fn new(chain_id: u64, job: Discovery) -> Self {
+        Self {
+            chain_id,
+            running: job.running,
+            total: job.total,
+            probed: job.probed,
+            found: job
+                .found
+                .into_iter()
+                .map(|(node, added)| DiscoveredNodeResponse::new(node, added))
+                .collect(),
+            error: job.error,
+            started_at: stamp(job.started_at),
         }
     }
 }

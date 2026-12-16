@@ -1,6 +1,7 @@
 pub mod account;
 pub mod graph_entities;
 pub mod info;
+pub mod label_sources;
 pub mod monitor;
 pub mod registry;
 pub mod screener;

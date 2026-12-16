@@ -6,7 +6,7 @@ use std::{
     io,
     sync::{
         Arc, Mutex, OnceLock, RwLock,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
     task::{Context, Poll},
     time::Duration,
@@ -119,6 +119,12 @@ pub struct Discovered {
     pub latency: Duration,
     pub head: u64,
     pub lagging: bool,
+}
+
+pub struct DiscoverTick {
+    pub total: usize,
+    pub probed: usize,
+    pub found: Option<Discovered>,
 }
 
 struct Tried<'a> {
@@ -315,7 +321,11 @@ impl RpcPool {
             .collect()
     }
 
-    pub async fn discover(&self, probes: &Semaphore) -> Vec<Discovered> {
+    pub async fn discover(
+        &self,
+        probes: &Semaphore,
+        observe: &(dyn Fn(DiscoverTick) + Sync),
+    ) -> Vec<Discovered> {
         let dialect = self.config.dialect;
         let mut seen = HashSet::new();
         let listed = self
@@ -335,13 +345,33 @@ impl RpcPool {
             })
             .collect();
 
-        let probed = probe::all(
+        let total = candidates.len();
+        let done = AtomicUsize::new(0);
+        observe(DiscoverTick {
+            total,
+            probed: 0,
+            found: None,
+        });
+        let probed = probe::observed(
             &self.http,
             candidates,
             self.config.chain_id,
             dialect,
             probes,
             &self.config.headers,
+            &|probed| {
+                let probed_now = done.fetch_add(1, Ordering::Relaxed) + 1;
+                observe(DiscoverTick {
+                    total,
+                    probed: probed_now,
+                    found: probed.map(|probed| Discovered {
+                        url: probed.url.clone(),
+                        latency: probed.latency,
+                        head: probed.head,
+                        lagging: false,
+                    }),
+                });
+            },
         )
         .await;
 
