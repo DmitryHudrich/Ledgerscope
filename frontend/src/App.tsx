@@ -349,6 +349,10 @@ export default function App() {
   const [response, setResponse] = useState<GraphResponse | null>(null);
   const [taintLayer, setTaintLayer] = useState<GraphResponse | null>(null);
   const [traceSeeds, setTraceSeeds] = useState<string[] | null>(null);
+  const updateGraphs = useCallback((update: (graph: GraphResponse) => GraphResponse) => {
+    setResponse((current) => (current ? update(current) : current));
+    setTaintLayer((current) => (current ? update(current) : current));
+  }, []);
   const importFollowUp = useRef<{ roots: GraphRoot[]; ranges: BlockSpan[]; notice: string } | null>(null);
   const [traceSettings, setTraceSettings] = useState<TraceSettings>(readTrace);
   const [tracing, setTracing] = useState(false);
@@ -1617,8 +1621,8 @@ export default function App() {
         fresh.get(label.address.toLowerCase())?.push(label);
       }
     }
-    setResponse((current) => (current ? withUserLabels(current, fresh) : current));
-  }, [account.me, chainId]);
+    updateGraphs((graph) => withUserLabels(graph, fresh));
+  }, [account.me, chainId, updateGraphs]);
 
   const openCanvas = useCallback(async (id: string, at?: string): Promise<boolean> => {
     const before = canvasContext();
@@ -1627,9 +1631,8 @@ export default function App() {
       setCanvasContext(opened.canvas.id, opened.canvas.access !== 'view');
       const document = parseDocument(opened.document);
       const print = applyDocument(document);
-      if (document.graph) {
-        void refreshUserLabels(document.graph.nodes.map((node) => node.address), document.chain_id).catch(() => undefined);
-      }
+      const saved = [...document.graph?.nodes ?? [], ...document.trace?.nodes ?? []];
+      void refreshUserLabels([...new Set(saved.map((node) => node.address))], document.chain_id).catch(() => undefined);
       const fromAutosave = opened.opened?.kind === 'autosave';
       setCanvas(opened.canvas);
       setOpenedVersion(opened.opened);
@@ -1783,10 +1786,9 @@ export default function App() {
     account.setMe(me);
     setDialog(null);
     if (!canvas) void restoreSession(me);
-    if (response) {
-      void refreshUserLabels(response.nodes.map((node) => node.address)).catch(() => undefined);
-    }
-  }, [account, canvas, refreshUserLabels, response, restoreSession]);
+    const shown = [...response?.nodes ?? [], ...taintLayer?.nodes ?? []];
+    void refreshUserLabels([...new Set(shown.map((node) => node.address))]).catch(() => undefined);
+  }, [account, canvas, refreshUserLabels, response, restoreSession, taintLayer]);
 
   useEffect(() => {
     if (sessionRestored.current || !chainsLoaded || !account.ready) return;
@@ -1840,8 +1842,8 @@ export default function App() {
     account.setMe(null);
     setDialog(null);
     detachCanvas();
-    setResponse((current) => (current ? withoutUserLabels(current) : current));
-  }, [account, detachCanvas]);
+    updateGraphs(withoutUserLabels);
+  }, [account, detachCanvas, updateGraphs]);
 
   const accountAction = useCallback((action: AccountAction) => {
     if (action === 'logout') {
@@ -2079,8 +2081,7 @@ export default function App() {
       list.push({ value: label.value, source: label.source });
       byAddress.set(key, list);
     }
-    setResponse((current) => {
-      if (!current) return current;
+    updateGraphs((current) => {
       let changed = false;
       const nodes = current.nodes.map((node) => {
         const fresh = byAddress.get(node.address.toLowerCase());
@@ -2095,7 +2096,7 @@ export default function App() {
       });
       return changed ? { ...current, nodes } : current;
     });
-  }, []);
+  }, [updateGraphs]);
   const selectedAddressIds = useMemo(() => [...selectedIds].filter((id) => !isEntityNode(id) && model.byId.has(id)), [selectedIds, model]);
   const labelFetch = useLabelFetch({
     chainId,
@@ -2423,7 +2424,7 @@ export default function App() {
         />
       )}
       claimsPanel={panel === 'claims' && account.me && <ClaimsPanel me={account.me} onOpenEntity={openEntity} />}
-      labelSourcesPanel={panel === 'labelsrc' && account.me && <LabelSourcesPanel chains={chains} chainId={chainId} canvasAddresses={canvasAddresses} labelFetch={labelFetch} />}
+      labelSourcesPanel={panel === 'labelsrc' && account.me && <LabelSourcesPanel chains={chains} chainId={chainId} canvasAddresses={canvasAddresses} selectedAddresses={selectedAddressIds} labelFetch={labelFetch} />}
       smartImportPanel={panel === 'smartimport' && (screenerChain ? (
         <SmartImportPanel
           key={screenerChain.chain_id}
@@ -2563,10 +2564,8 @@ export default function App() {
           fadedCount={[...selectedIds].filter((id) => dimmed.has(id)).length}
           onSignIn={() => setDialog('auth')}
           onOpenEntity={openEntity}
-          onRegistryChanged={(address, info) => setResponse((current) => (
-            current ? withRegistryLabel(current, address, info) : current
-          ))}
-          onLabelsChanged={(fresh) => setResponse((current) => (current ? withUserLabels(current, fresh) : current))}
+          onRegistryChanged={(address, info) => updateGraphs((graph) => withRegistryLabel(graph, address, info))}
+          onLabelsChanged={(fresh) => updateGraphs((graph) => withUserLabels(graph, fresh))}
           onIsolate={(id) => select(id)}
           onDeselect={(id) => {
             const next = new Set(selectedIds);
@@ -2669,9 +2668,7 @@ export default function App() {
                 address={selectedNode.id}
                 readOnly={publicView}
                 onOpenEntity={openEntity}
-                      onChanged={(address, info) => setResponse((current) => (
-                  current ? withRegistryLabel(current, address, info) : current
-                ))}
+                      onChanged={(address, info) => updateGraphs((graph) => withRegistryLabel(graph, address, info))}
               />
               <NodeLabels
                 me={account.me}
@@ -2679,9 +2676,7 @@ export default function App() {
                 address={selectedNode.id}
                 readOnly={publicView}
                 onSignIn={() => setDialog('auth')}
-                onChanged={(address, labels) => setResponse((current) => (
-                  current ? withUserLabels(current, new Map([[address.toLowerCase(), labels]])) : current
-                ))}
+                onChanged={(address, labels) => updateGraphs((graph) => withUserLabels(graph, new Map([[address.toLowerCase(), labels]])))}
               />
             </>
           ) : null}

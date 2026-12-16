@@ -14,6 +14,7 @@ interface Props {
   chains: ChainInfo[];
   chainId: number | null;
   canvasAddresses: string[];
+  selectedAddresses: string[];
   labelFetch: LabelFetch;
 }
 
@@ -26,7 +27,7 @@ const selectClass = cx(
   focusRing,
 );
 
-export function LabelSourcesPanel({ chains, chainId, canvasAddresses, labelFetch }: Props) {
+export function LabelSourcesPanel({ chains, chainId, canvasAddresses, selectedAddresses, labelFetch }: Props) {
   const [data, setData] = useState<LabelSources | null>(null);
   const [provider, setProvider] = useState('');
   const [query, setQuery] = useState('');
@@ -85,6 +86,8 @@ export function LabelSourcesPanel({ chains, chainId, canvasAddresses, labelFetch
     }
     return [...byAddress.entries()];
   }, [data]);
+
+  const chosen = [...new Set([...selectedAddresses, ...selected])];
 
   if (chainId === null) {
     return (
@@ -155,8 +158,8 @@ export function LabelSourcesPanel({ chains, chainId, canvasAddresses, labelFetch
       <PanelSection>
         <PanelTitle>Ask again</PanelTitle>
         <div className="grid gap-2">
-          <Button className="h-7 px-2 text-xs" disabled={running || selected.size === 0} onClick={() => void start([...selected])}>
-            Refetch selected ({selected.size})
+          <Button className="h-7 px-2 text-xs" disabled={running || chosen.length === 0} title="Addresses selected on the canvas and ticked in the list below" onClick={() => void start(chosen)}>
+            Refetch selected ({chosen.length})
           </Button>
           {confirming === 'all' ? (
             <div className="grid gap-1.5 rounded-ui-sm border border-hairline p-2">

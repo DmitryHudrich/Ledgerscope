@@ -81,6 +81,12 @@ export function useLabelFetch({ chainId, signedIn, auto, canvasAddresses, onStor
     }
   }, []);
 
+  useEffect(() => {
+    if (chainId === null || !signedIn || canvasAddresses.length === 0) return;
+    const timer = window.setTimeout(() => pullStored(chainId), DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [chainId, signedIn, canvasAddresses, pullStored]);
+
   const done = progress.done;
   const pulledAt = useRef({ done: 0, at: 0 });
 

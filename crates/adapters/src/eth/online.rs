@@ -33,6 +33,14 @@ pub enum Answer {
 pub trait LabelFetcher: Send + Sync {
     fn name(&self) -> &str;
 
+    fn requests(&self) -> usize {
+        1
+    }
+
+    fn revision(&self) -> u32 {
+        0
+    }
+
     async fn fetch(&self, address: &EthAddress) -> Answer;
 }
 
@@ -40,6 +48,8 @@ pub trait LabelFetcher: Send + Sync {
 struct Entry {
     labels: Vec<String>,
     at: u64,
+    #[serde(default)]
+    revision: u32,
 }
 
 #[derive(Default)]
@@ -72,7 +82,7 @@ fn now() -> u64 {
         .unwrap_or_default()
 }
 
-fn load(name: &str, path: &PathBuf) -> HashMap<EthAddress, Entry> {
+fn load(name: &str, revision: u32, path: &PathBuf) -> HashMap<EthAddress, Entry> {
     let raw = match std::fs::read_to_string(path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return HashMap::new(),
@@ -90,6 +100,7 @@ fn load(name: &str, path: &PathBuf) -> HashMap<EthAddress, Entry> {
     };
     let stored: HashMap<EthAddress, Entry> = parsed
         .into_iter()
+        .filter(|(_, entry)| !entry.labels.is_empty() || entry.revision >= revision)
         .filter_map(|(address, entry)| Some((EthAddress::from_str(&address).ok()?, entry)))
         .collect();
     tracing::info!("loaded the {name} labels of {} addresses", stored.len());
@@ -122,7 +133,7 @@ impl OnlineLabels {
     ) -> Self {
         let store = path
             .as_ref()
-            .map(|path| load(fetcher.name(), path))
+            .map(|path| load(fetcher.name(), fetcher.revision(), path))
             .unwrap_or_default();
         Self {
             shared: Arc::new(Shared {
@@ -158,7 +169,12 @@ impl Shared {
     }
 
     fn remember(&self, address: EthAddress, labels: Vec<String>) {
-        self.entries().insert(address, Entry { labels, at: now() });
+        let entry = Entry {
+            labels,
+            at: now(),
+            revision: self.fetcher.revision(),
+        };
+        self.entries().insert(address, entry);
     }
 
     async fn persist(&self) {
@@ -196,7 +212,7 @@ impl Shared {
     }
 
     async fn lookup(&self, address: &EthAddress) -> Answer {
-        let _permit = self.limiter.acquire(1).await;
+        let _permit = self.limiter.acquire(self.fetcher.requests()).await;
         self.fetcher.fetch(address).await
     }
 
@@ -652,6 +668,47 @@ mod tests {
             })
             .await;
         assert!(matches!(refused, Err(RefetchError::Unsupported(_))));
+    }
+
+    struct Revised(Arc<Scripted>);
+
+    #[async_trait::async_trait]
+    impl LabelFetcher for Revised {
+        fn name(&self) -> &str {
+            "scripted"
+        }
+
+        fn revision(&self) -> u32 {
+            1
+        }
+
+        async fn fetch(&self, address: &EthAddress) -> Answer {
+            self.0.fetch(address).await
+        }
+    }
+
+    #[tokio::test]
+    async fn an_empty_answer_of_an_older_revision_is_asked_again() {
+        let directory = std::env::temp_dir().join(format!("online-revision-{}", now()));
+        let path = directory.join("scripted.json");
+        let wanted = addresses(2);
+
+        let first = provider(scripted(Mood::Empty), Some(path.clone()));
+        first.shared.remember(wanted[0], Vec::new());
+        first.shared.remember(wanted[1], vec!["Binance".to_owned()]);
+        first.shared.persist().await;
+
+        let fetcher = scripted(Mood::Empty);
+        let second = OnlineLabels::new(
+            Arc::new(Revised(fetcher.clone())),
+            1000,
+            Some(path),
+            Arc::new(Nothing),
+        );
+        second.fetch(request(wanted, false)).await.expect("started");
+        settle(&second).await;
+        assert_eq!(fetcher.asked.load(Ordering::Relaxed), 1);
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[tokio::test]

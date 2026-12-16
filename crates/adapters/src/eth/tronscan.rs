@@ -64,13 +64,44 @@ impl LabelFetcher for TronscanFetcher {
         SOURCE
     }
 
+    fn requests(&self) -> usize {
+        2
+    }
+
+    fn revision(&self) -> u32 {
+        1
+    }
+
     async fn fetch(&self, address: &EthAddress) -> Answer {
-        let Ok(mut url) = self.base.join("api/account/tag") else {
-            return Answer::Failed;
+        let text = address.tron_base58();
+        let account = self
+            .ask(
+                "api/account/tag",
+                &[("address", &text), ("type", BASIC_TAGS)],
+            )
+            .await;
+        match account {
+            Ok(body) => {
+                let found = tags(&body);
+                if !found.is_empty() {
+                    return Answer::Labels(found);
+                }
+            }
+            Err(answer) => return answer,
+        }
+        match self.ask("api/contract", &[("contract", &text)]).await {
+            Ok(body) => Answer::Labels(contract_tags(&body)),
+            Err(answer) => answer,
+        }
+    }
+}
+
+impl TronscanFetcher {
+    async fn ask(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, Answer> {
+        let Ok(mut url) = self.base.join(path) else {
+            return Err(Answer::Failed);
         };
-        url.query_pairs_mut()
-            .append_pair("address", &address.tron_base58())
-            .append_pair("type", BASIC_TAGS);
+        url.query_pairs_mut().extend_pairs(query);
 
         let response = self
             .client
@@ -83,26 +114,32 @@ impl LabelFetcher for TronscanFetcher {
             Ok(response) => response,
             Err(error) => {
                 tracing::debug!("tronscan did not answer: {}", error.without_url());
-                return Answer::Failed;
+                return Err(Answer::Failed);
             }
         };
 
         match response.status() {
             StatusCode::OK => {}
-            StatusCode::TOO_MANY_REQUESTS => return Answer::Cooldown(cooldown_of(&response)),
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Answer::Rejected,
-            StatusCode::BAD_REQUEST => return Answer::Labels(Vec::new()),
+            StatusCode::TOO_MANY_REQUESTS => {
+                return Err(Answer::Cooldown(cooldown_of(&response)));
+            }
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(Answer::Rejected),
+            StatusCode::BAD_REQUEST => return Ok(Value::Null),
             status => {
                 tracing::debug!("tronscan answered {status}");
-                return Answer::Failed;
+                return Err(Answer::Failed);
             }
         }
 
-        match response.json::<Value>().await {
-            Ok(body) => Answer::Labels(tags(&body)),
-            Err(_) => Answer::Failed,
-        }
+        response.json::<Value>().await.map_err(|_| Answer::Failed)
     }
+}
+
+fn contract_tags(body: &Value) -> Vec<String> {
+    body.get("data")
+        .and_then(|data| data.get(0))
+        .map(tags)
+        .unwrap_or_default()
 }
 
 fn tags(body: &Value) -> Vec<String> {
@@ -154,6 +191,21 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!(found[0], "Same");
         assert_eq!(found[1].chars().count(), LONGEST_LABEL);
+    }
+
+    #[test]
+    fn a_contract_keeps_its_tags_in_the_first_record() {
+        let body = json!({"data": [{
+            "name": "UniversalRouter",
+            "publicTag": "SUN: SunSwap UniversalRouter",
+            "blueTag": "SUN"
+        }]});
+        assert_eq!(
+            contract_tags(&body),
+            vec!["SUN: SunSwap UniversalRouter", "SUN"]
+        );
+        assert!(contract_tags(&json!({"data": []})).is_empty());
+        assert!(contract_tags(&json!(null)).is_empty());
     }
 
     #[test]
