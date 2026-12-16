@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "ledgerscope": {
+      "type": "stdio",
+      "command": "cargo",
+      "args": ["run", "--quiet", "--release", "-p", "ledgerscope-mcp"],
+      "env": {
+        "LEDGERSCOPE_API_URL": "${LEDGERSCOPE_API_URL:-http://127.0.0.1:3000}",
+        "LEDGERSCOPE_API_KEY": "${LEDGERSCOPE_API_KEY:-}",
+        "LEDGERSCOPE_CANVAS_ID": "${LEDGERSCOPE_CANVAS_ID:-}",
+        "LEDGERSCOPE_MCP_READ_ONLY": "${LEDGERSCOPE_MCP_READ_ONLY:-false}",
+        "LEDGERSCOPE_MCP_TAGS": "${LEDGERSCOPE_MCP_TAGS:-}"
+      }
+    }
+  }
+}

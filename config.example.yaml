@@ -105,3 +105,8 @@ accounts:
       provider: null
       agent: null
       user: null
+  local_agent:
+    enabled: ${LOCAL_AGENT:-true}
+    email: ${LOCAL_AGENT_EMAIL:-agent@ledgerscope.local}
+    name: Local agent
+    key_file: ${LOCAL_AGENT_KEY_FILE:-.ledgerscope/agent.key}

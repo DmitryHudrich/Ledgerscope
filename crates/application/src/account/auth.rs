@@ -85,6 +85,24 @@ impl AuthService {
         self.open_session(user).await
     }
 
+    pub async fn ensure_user(&self, email: &str, name: &str) -> Result<User, AccountError> {
+        let email = Email::parse(email)?;
+        if let Some(user) = self.users.by_email(&email).await? {
+            return Ok(user);
+        }
+        let name = DisplayName::parse(name)?;
+        let password = Password::parse(&self.tokens.mint())?;
+        let hash = self.hash(password).await?;
+        let user = User {
+            id: UserId::new(),
+            email,
+            name,
+            created_at: OffsetDateTime::now_utc(),
+        };
+        self.users.insert(&user, &hash).await?;
+        Ok(user)
+    }
+
     pub async fn login(&self, email: &str, password: &str) -> Result<Session, AccountError> {
         let credentials = match Email::parse(email) {
             Ok(email) => self.users.credentials(&email).await?,

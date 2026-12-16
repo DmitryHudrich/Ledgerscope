@@ -1,6 +1,7 @@
 mod auth;
 mod config;
 mod dto;
+mod local_agent;
 mod openapi;
 mod routes;
 mod state;
@@ -39,12 +40,14 @@ async fn main() -> Result<(), anyhow::Error> {
         .init();
 
     let state = state::AppState::from_config(&config).await?;
-    let app = routes::router(state);
 
     let listener = tokio::net::TcpListener::bind(&config.server.bind_addr)
         .await
         .with_context(|| format!("failed to bind {}", config.server.bind_addr))?;
-    tracing::info!("listening on {}", listener.local_addr().unwrap());
+    let bound = listener.local_addr()?;
+    tracing::info!("listening on {bound}");
+    local_agent::provision(&state, &config.accounts.local_agent, bound).await;
+    let app = routes::router(state);
     axum::serve(listener, app).await?;
     Ok(())
 }

@@ -84,6 +84,7 @@ impl utoipa::Modify for ObserverAuth {
         routes::canvases::public_canvas,
         routes::label_sources::label_sources,
         routes::label_sources::fetch,
+        routes::label_sources::stored_labels,
         routes::label_sources::progress,
         routes::labels::labels,
         routes::labels::create_label,

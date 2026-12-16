@@ -10,6 +10,7 @@
 - `crates/web-api` (бинарь `web-api`): axum, OpenAPI через utoipa, роуты в `src/routes/*`, DTO в `src/dto/*`, конфиг с интерполяцией `${VAR:-default}`.
 - `crates/deeptls` (`deeptls`): классификатор TLS-трафика (kNN, фичи, симулятор).
 - `crates/observer` (бинарь `observer`): SNI passthrough, http/socks-прокси, pcap-сниффер за фичей `pcap`.
+- `crates/mcp` (бинарь `ledgerscope-mcp`): stdio MCP-сервер, при старте читает `/openapi.json` у web-api и отдаёт каждую операцию как tool (кроме auth, api-keys, public, SSE и приёма TLS-наблюдений). Подключён в `.mcp.json` и включён в `.claude/settings.json`. Без `LEDGERSCOPE_API_KEY` берёт ключ из `.ledgerscope/agent.key`: его при старте выпускает web-api (`accounts.local_agent`, только при bind на loopback, пользователь `agent@ledgerscope.local`, source_kind agent). OpenAPI кэшируется в `.ledgerscope/openapi.json`. Новый роут попадает в MCP, только если он есть в `openapi.rs`.
 - `frontend/`: React 19 + Vite + Tailwind, граф на d3-force и canvas. Dev-сервер проксирует `/api/*` на `127.0.0.1:3000`.
 - `infra/`: docker compose (api, web/Caddy, clickhouse, postgres, redis, devnet-профили). Подробности в `infra/README.md`.
 

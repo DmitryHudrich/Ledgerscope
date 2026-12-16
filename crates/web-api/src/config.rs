@@ -130,6 +130,27 @@ pub struct AccountsConfig {
     pub rpc_secrets_key: SecretText,
     pub observer: ObserverConfig,
     pub registry: RegistryConfig,
+    pub local_agent: LocalAgentConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LocalAgentConfig {
+    pub enabled: bool,
+    pub email: String,
+    pub name: String,
+    pub key_file: String,
+}
+
+impl Default for LocalAgentConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            email: "agent@ledgerscope.local".to_owned(),
+            name: "Local agent".to_owned(),
+            key_file: ".ledgerscope/agent.key".to_owned(),
+        }
+    }
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -240,6 +261,7 @@ impl Default for AccountsConfig {
             rpc_secrets_key: SecretText::default(),
             observer: ObserverConfig::default(),
             registry: RegistryConfig::default(),
+            local_agent: LocalAgentConfig::default(),
         }
     }
 }

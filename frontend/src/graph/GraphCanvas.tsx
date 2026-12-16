@@ -343,6 +343,8 @@ export function GraphCanvas({
     return [{ id: link.id, source, target, lines: link.lines, relation: link.relation }];
   }), [entityLinks, model, language]);
   const axis = useRef<TimeScale | null>(null);
+  const lanesRef = useRef<Map<string, number> | null>(null);
+  const laneStretch = useRef(1);
 
   const hoverBusRef = useRef(hoverBus);
   hoverBusRef.current = hoverBus;
@@ -436,10 +438,12 @@ export function GraphCanvas({
     if (lanes && timeline && !restoring) {
       for (const node of nodes) {
         if (node.fy !== undefined && node.fy !== null) continue;
-        node.y = lanes.get(node.id) ?? node.y;
+        const lane = lanes.get(node.id);
+        node.y = lane === undefined ? node.y : lane * laneStretch.current;
         node.x = node.firstSeen > 0 ? timeline.x(node.firstSeen) : timeline.maxX + 160;
       }
     }
+    lanesRef.current = lanes;
     const stepped = nodes.filter((node) => node.taintStep !== null);
     const center = stepped.length > 0
       ? stepped.reduce((sum, node) => sum + (node.taintStep ?? 0), 0) / stepped.length
@@ -453,7 +457,7 @@ export function GraphCanvas({
         : forceX(0).strength(0.035);
     const sim = forceSimulation<GraphNode, GraphLink>(nodes)
       .force('x', xForce)
-      .force('y', lanes ? forceY<GraphNode>((node) => lanes.get(node.id) ?? 0).strength(1) : forceY(0).strength(0.035));
+      .force('y', lanes ? forceY<GraphNode>((node) => (lanes.get(node.id) ?? 0) * laneStretch.current).strength(1) : forceY(0).strength(0.035));
     if (!lanes) {
       sim
         .force(
@@ -506,7 +510,8 @@ export function GraphCanvas({
           if (node.fx !== undefined && node.fx !== null) continue;
           if (node.fy !== undefined && node.fy !== null) continue;
           node.x = node.firstSeen > 0 ? timeline.x(node.firstSeen) : timeline.maxX + 160;
-          node.y = lanes.get(node.id) ?? node.y;
+          const lane = lanes.get(node.id);
+          node.y = lane === undefined ? node.y : lane * laneStretch.current;
           node.vx = 0;
           node.vy = 0;
         }
@@ -821,6 +826,23 @@ export function GraphCanvas({
       fitMode.current = 'off';
       const point = localPoint(event);
       const t = transform.current;
+      const lanes = lanesRef.current;
+      if (event.shiftKey && lanes && layoutRef.current === 'timeline') {
+        const delta = event.deltaY !== 0 ? event.deltaY : event.deltaX;
+        const stretch = clamp(laneStretch.current * Math.exp(-delta * (event.deltaMode === 1 ? 0.05 : 0.0016)), 0.1, 10);
+        const ratio = stretch / laneStretch.current;
+        const worldY = (point.y - t.y) / t.k;
+        t.y = point.y - worldY * ratio * t.k;
+        laneStretch.current = stretch;
+        for (const node of live.current.model.nodes) {
+          if (node.fx !== undefined && node.fx !== null) continue;
+          if (node.fy !== undefined && node.fy !== null) continue;
+          const lane = lanes.get(node.id);
+          if (lane !== undefined) node.y = lane * stretch;
+        }
+        dirty.current = true;
+        return;
+      }
       const factor = Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.05 : 0.0016));
       const k = clamp(t.k * factor, MIN_ZOOM, MAX_ZOOM);
 
