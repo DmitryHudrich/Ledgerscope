@@ -1,5 +1,5 @@
 import { edgeEndpoints, edgeTransfer } from '../api/edges';
-import type { GraphEdge, GraphNode, GraphResponse, GraphTag } from '../api/types';
+import type { GraphEdge, GraphNode, GraphResponse, GraphTag, TaintInfo } from '../api/types';
 
 function edgeKey(edge: GraphEdge): string {
   const ends = edgeEndpoints(edge);
@@ -64,6 +64,34 @@ export function mergeGraphs(base: GraphResponse | null, layer: GraphResponse | n
     truncated: base.truncated || layer.truncated,
     taint: layer.taint,
   };
+}
+
+function union<T>(previous: T[], next: T[], key: (item: T) => string): T[] {
+  const out = new Map<string, T>();
+  for (const item of previous) out.set(key(item).toLowerCase(), item);
+  for (const item of next) out.set(key(item).toLowerCase(), item);
+  return [...out.values()];
+}
+
+function mergeTaint(previous: TaintInfo, next: TaintInfo): TaintInfo {
+  const text = (value: string) => value;
+  return {
+    ...next,
+    direction: (previous.direction ?? 'forward') === (next.direction ?? 'forward') ? next.direction : 'both',
+    seeds: union(previous.seeds, next.seeds, text),
+    sinks: union(previous.sinks, next.sinks, text),
+    transit: union(previous.transit, next.transit, text),
+    flows: union(previous.flows, next.flows, (flow) => [flow.tx_hash, flow.kind, flow.from, flow.to, flow.asset.kind, flow.asset.id, flow.amount, flow.direction ?? 'forward'].join('|')),
+    holdings: union(previous.holdings, next.holdings, (holding) => [holding.address, holding.asset.kind, holding.asset.id].join('|')),
+    origins: union(previous.origins ?? [], next.origins ?? [], (origin) => [origin.address, origin.asset.kind, origin.asset.id, origin.upstream].join('|')),
+    received: union(previous.received ?? [], next.received ?? [], (received) => [received.asset.kind, received.asset.id].join('|')),
+  };
+}
+
+export function mergeTraces(previous: GraphResponse | null, next: GraphResponse): GraphResponse {
+  const merged = mergeGraphs(previous, next) ?? next;
+  if (!previous?.taint || !next.taint) return { ...merged, taint: next.taint ?? previous?.taint };
+  return { ...merged, taint: mergeTaint(previous.taint, next.taint) };
 }
 
 export function withoutTaint(graph: GraphResponse): GraphResponse {

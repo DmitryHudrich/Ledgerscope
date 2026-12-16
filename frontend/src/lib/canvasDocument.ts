@@ -32,6 +32,7 @@ export interface CanvasDocument {
   annotations: Annotation[];
   positions: Record<string, SavedPosition>;
   graph: GraphResponse | null;
+  trace: GraphResponse | null;
 }
 
 export interface CanvasState {
@@ -50,6 +51,7 @@ export interface CanvasState {
   annotations: Annotation[];
   positions: Map<string, NodePosition>;
   graph: GraphResponse | null;
+  trace: GraphResponse | null;
 }
 
 function round(value: number): number {
@@ -82,6 +84,7 @@ export function toDocument(state: CanvasState, withGraph = true): CanvasDocument
     annotations: state.annotations,
     positions,
     graph: withGraph ? state.graph : null,
+    trace: state.trace,
   };
 }
 
@@ -100,6 +103,9 @@ export function fingerprint(state: CanvasState): string {
     groups: state.groups,
     dimmed: [...state.dimmed].sort(),
     annotations: state.annotations,
+    trace: state.trace
+      ? [state.trace.nodes.length, state.trace.edges.length, state.trace.taint?.flows.length, state.trace.taint?.seeds, state.trace.taint?.direction]
+      : null,
   });
 }
 
@@ -220,6 +226,7 @@ export function parseDocument(raw: unknown): CanvasDocument {
     annotations: parseAnnotations(raw.annotations),
     positions,
     graph: isGraph(raw.graph) ? raw.graph : null,
+    trace: isGraph(raw.trace) ? raw.trace : null,
   };
 }
 

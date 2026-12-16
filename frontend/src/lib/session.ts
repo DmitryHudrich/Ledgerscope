@@ -40,7 +40,7 @@ export function writeSession(document: CanvasDocument): void {
   try {
     localStorage.setItem(SESSION_KEY, JSON.stringify(document));
   } catch {
-    return;
+    if (document.trace) writeSession({ ...document, trace: null });
   }
 }
 

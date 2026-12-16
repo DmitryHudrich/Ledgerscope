@@ -16,7 +16,7 @@ import type {
 import { TraceDialog } from './components/TraceDialog';
 import { SmartImportPanel } from './components/SmartImportPanel';
 import { EntitiesPanel, InterplayPanel } from './components/EntityPanels';
-import { mergeGraphs, withoutTaint } from './lib/mergeGraph';
+import { mergeGraphs, mergeTraces, withoutTaint } from './lib/mergeGraph';
 import { readTrace, writeTrace } from './lib/traceSettings';
 import { useGraphEntities } from './lib/useGraphEntities';
 import { collapseByEntity, entityIdOf, entityNodeId, isEntityNode } from './graph/entityView';
@@ -632,8 +632,8 @@ export default function App() {
   }, [visibleResponse, filters]);
 
   useEffect(() => {
-    if (rawModel.nodes.length > 0) restored.current = null;
-  }, [rawModel]);
+    if (rawModel.nodes.length > 0 && (response || roots.length === 0)) restored.current = null;
+  }, [rawModel, response, roots.length]);
   const addressModel = useMemo(() => withoutNodes(rawModel, hidden.nodes), [rawModel, hidden.nodes]);
   const entityAddresses = useMemo(() => addressModel.nodes.map((node) => node.id), [addressModel]);
   const graphEntities = useGraphEntities(chainId, entityAddresses, !!account.me && !publicView);
@@ -1007,6 +1007,7 @@ export default function App() {
     snapped.current = false;
     setChainId(picked.chain_id);
     setResponse(null);
+    setTaintLayer(null);
     setPending(null);
     setError(null);
     setLoading(false);
@@ -1142,7 +1143,8 @@ export default function App() {
       });
       setTraceSeeds(null);
       setResponse((current) => (current ? withoutTaint(current) : current));
-      setTaintLayer(layer);
+      setTaintLayer((current) => mergeTraces(current, layer));
+      setShowTaint(true);
       setIncrementalLayoutVersion((version) => version + 1);
       const flows = layer.taint?.flows.length ?? 0;
       const origins = layer.taint?.origins?.length ?? 0;
@@ -1507,18 +1509,25 @@ export default function App() {
     dimmed,
     annotations,
     positions: positionsOf(modelRef.current),
-    graph: shownResponse,
-  }), [annotations, chainId, defaultChain, dimmed, filterState, groups, hiddenTxs, labelMode, ranges, removedNodeIds, shownResponse, roots, scope, selection, showFlow]);
+    graph: response,
+    trace: taintLayer,
+  }), [annotations, chainId, defaultChain, dimmed, filterState, groups, hiddenTxs, labelMode, ranges, removedNodeIds, response, taintLayer, roots, scope, selection, showFlow]);
 
   const currentPrint = useMemo(() => fingerprint(canvasState()), [canvasState]);
   const saveState: SaveState = saving ? 'saving' : saveError ? 'error' : canvas && savedPrint === currentPrint ? 'clean' : 'dirty';
 
   const documentForSave = useCallback((): { document: CanvasDocument; trimmed: boolean } => {
     const state = canvasState();
-    const shared = { ...state, graph: state.graph ? withoutUserLabels(state.graph) : null };
+    const shared = {
+      ...state,
+      graph: state.graph ? withoutUserLabels(state.graph) : null,
+      trace: state.trace ? withoutUserLabels(state.trace) : null,
+    };
     const full = toDocument(shared, true);
     if (documentBytes(full) <= SNAPSHOT_BUDGET) return { document: full, trimmed: false };
-    return { document: toDocument(shared, false), trimmed: true };
+    const lean = toDocument(shared, false);
+    if (documentBytes(lean) <= SNAPSHOT_BUDGET) return { document: lean, trimmed: true };
+    return { document: { ...lean, trace: null }, trimmed: true };
   }, [canvasState]);
 
   const applyDocument = useCallback((document: CanvasDocument) => {
@@ -1544,7 +1553,7 @@ export default function App() {
     setSelectedIds(new Set());
     setSelectedLinkId(null);
     setScope(document.scope === 'blocks' ? 'blocks' : 'roots');
-    setTaintLayer(null);
+    setTaintLayer(document.trace);
     setTraceSeeds(null);
     setRoots(document.roots);
     setRanges(document.ranges);
@@ -1589,6 +1598,7 @@ export default function App() {
       annotations: document.annotations,
       positions,
       graph: document.graph,
+      trace: document.trace,
     });
   }, [chainId, chains]);
 
@@ -2454,7 +2464,7 @@ export default function App() {
             { id: 'flow', label: 'Flow animation', hint: 'Animate movement along edges', checked: showFlow, onChange: setShowFlow },
             { id: 'auto-labels', label: 'Fetch labels automatically', hint: 'Ask the label providers in the background for addresses that join the canvas', checked: autoFetchLabels, onChange: setAutoFetchLabels },
             { id: 'transfers', label: 'Money flows', hint: 'Draw transfer edges between addresses', checked: showTransfers, onChange: setShowTransfers },
-            { id: 'taint', label: 'Show traces', hint: 'Draw the trace layer over the graph; turning it off keeps the trace', checked: showTaint, onChange: setShowTaint },
+            { id: 'taint', label: 'Show traces', hint: 'Draw traced links over the graph; turning it off hides them without losing them', checked: showTaint, onChange: setShowTaint },
           ]}
           markToggles={[
             { id: 'trace-mode', label: 'Manual trace mode', hint: 'Dim everything except the marked nodes and edges', checked: traceMode, onChange: setTraceMode },
@@ -2926,7 +2936,7 @@ export default function App() {
           </Modal>
         )}
 
-        {(hasTaint || displayMode !== 'addresses' || !showTransfers) && (
+        {(displayMode !== 'addresses' || !showTransfers) && (
           <Panel
             className="absolute bottom-[calc(var(--sheet-h)+8px)] left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 p-1 text-xs text-text-secondary"
             role="status"
@@ -2938,15 +2948,6 @@ export default function App() {
             )}
             {!showTransfers && (
               <Button variant="ghost" className="h-7 px-2" onClick={() => setShowTransfers(true)}>Transfers hidden ×</Button>
-            )}
-            {hasTaint && (
-              <>
-                <span className="px-2">
-                  Taint layer{shownResponse?.taint?.direction ? ` · ${shownResponse.taint.direction}` : ''}
-                  {shownResponse?.taint ? ` · ${shownResponse.taint.flows.length} transfers` : ''}
-                </span>
-                <Button variant="ghost" className="h-7 px-2" onClick={clearTaint}>Clear</Button>
-              </>
             )}
           </Panel>
         )}
