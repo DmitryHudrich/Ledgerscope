@@ -9,13 +9,14 @@ interface Props {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  width?: 'sm' | 'md' | 'lg';
+  width?: 'sm' | 'md' | 'lg' | 'xl';
 }
 
 const widths = {
   sm: 'max-w-[400px]',
   md: 'max-w-[520px]',
   lg: 'max-w-[720px]',
+  xl: 'max-w-[960px]',
 };
 
 export function Modal({ title, subtitle, onClose, children, footer, width = 'md' }: Props) {

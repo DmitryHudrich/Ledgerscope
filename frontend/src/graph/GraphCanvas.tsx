@@ -1,6 +1,6 @@
-import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { assignLanes, laneGap } from './timelineLanes';
-import type { HoverBus } from './hoverBus';
+import { txKey, type HoverBus } from './hoverBus';
 import { useLanguage } from '../i18n';
 import {
   forceCollide,
@@ -19,8 +19,10 @@ import { Dot } from '../components/ui';
 import {
   contentBounds,
   drawScene,
+  findEntityLinkAt,
   findLinkAt,
   findNodeAt,
+  groupsAt,
   toWorld,
   type LabelMode,
   type SceneEntityLink,
@@ -41,11 +43,13 @@ import { edgeSwap, swapSummary } from '../api/edges';
 import { useAddressForm } from '../lib/useAddressForm';
 import type { IpWalletLink } from '../api/tls';
 import { humanize, type GraphEntity } from '../api/registry';
+import { addressName } from '../lib/labelDisplay';
 
 export interface GraphHandle {
   fit(): void;
   zoomBy(factor: number): void;
   centerOn(id: string): void;
+  frame(ids: readonly string[]): void;
   reheat(): void;
   unpinAll(): void;
   exportPng(filename: string): void;
@@ -61,6 +65,7 @@ interface Props {
   selectedIds: Set<string>;
   selectedLinkIds: Set<string>;
   marked?: { nodes: Set<string>; links: Set<string> } | null;
+  nodeColors?: ReadonlyMap<string, readonly string[]> | null;
   nodeLabels: Map<string, string>;
   annotationTool: AnnotationTool;
   annotations: Annotation[];
@@ -80,10 +85,15 @@ interface Props {
   frozen: boolean;
   incrementalLayoutVersion: number;
   restoredLayoutVersion?: number;
+  steady?: boolean;
+  onProbe?: (id: string | null, at: { x: number; y: number } | null, zoom: number, pressed?: boolean) => void;
   groups?: GraphGroup[];
+  splitOutlines?: boolean;
   fade?: SceneFade | null;
   showTransfers?: boolean;
   entityLinks?: CanvasEntityLink[];
+  activeEntityLink?: string | null;
+  onSelectEntityLink?: (id: string) => void;
   layout?: CanvasLayout;
   onSelect: (id: string | null, mode?: SelectMode) => void;
   onSelectLink: (id: string | null, mode?: SelectMode) => void;
@@ -93,7 +103,29 @@ interface Props {
   cameraKey?: string;
   hoverBus?: HoverBus;
   resolveFocus?: (id: string) => readonly string[];
+  follow?: boolean;
   handle: RefObject<GraphHandle | null>;
+}
+
+interface SharedLayout {
+  moves: number;
+  stretch: number;
+}
+
+const SHARED = new WeakMap<GraphModel, SharedLayout>();
+
+function sharedOf(model: GraphModel): SharedLayout {
+  const known = SHARED.get(model);
+  if (known) return known;
+  const created = { moves: 0, stretch: 1 };
+  SHARED.set(model, created);
+  return created;
+}
+
+function announceMove(model: GraphModel, stretch?: number) {
+  const shared = sharedOf(model);
+  shared.moves += 1;
+  if (stretch !== undefined) shared.stretch = stretch;
 }
 
 function timelineSlots(links: GraphLink[], nodes: GraphNode[]): SlotInput[] {
@@ -127,6 +159,7 @@ export interface CanvasEntityLink {
   to: string;
   lines: string[];
   relation: boolean;
+  pairs: string[];
 }
 
 const linkIndex = new WeakMap<GraphModel, Map<string, GraphLink>>();
@@ -138,6 +171,12 @@ function linkById(model: GraphModel, id: string): GraphLink | null {
     linkIndex.set(model, index);
   }
   return index.get(id) ?? null;
+}
+
+function linkByTx(model: GraphModel, txs: readonly string[]): GraphLink | null {
+  if (txs.length === 0) return null;
+  const wanted = new Set(txs);
+  return model.links.find((link) => link.txs.some((tx) => wanted.has(txKey(tx.tx_hash)))) ?? null;
 }
 
 const MIN_ZOOM = 0.04;
@@ -228,6 +267,7 @@ export function GraphCanvas({
   selectedIds,
   selectedLinkIds,
   marked = null,
+  nodeColors = null,
   nodeLabels,
   annotationTool,
   annotations,
@@ -247,10 +287,15 @@ export function GraphCanvas({
   frozen,
   incrementalLayoutVersion,
   restoredLayoutVersion = 0,
+  steady = false,
+  onProbe,
   groups,
+  splitOutlines = false,
   fade = null,
   showTransfers = true,
   entityLinks,
+  activeEntityLink = null,
+  onSelectEntityLink,
   layout = 'graph',
   onSelect,
   onSelectLink,
@@ -259,6 +304,7 @@ export function GraphCanvas({
   connectMode = false,
   cameraKey = CAMERA_STORAGE_KEY,
   hoverBus,
+  follow = false,
   resolveFocus,
   handle,
 }: Props) {
@@ -300,11 +346,14 @@ export function GraphCanvas({
 
   const hoveredNode = useRef<GraphNode | null>(null);
   const hoveredLink = useRef<GraphLink | null>(null);
+  const hoveredZone = useRef<string[]>([]);
   const focusMix = useRef(0);
   const retained = useRef<{ nodes: Set<string>; links: Set<string> } | null>(null);
   const lasso = useRef<Array<{ x: number; y: number }> | null>(null);
   const marquee = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
   const connecting = useRef<{ from: GraphNode; x: number; y: number; over: GraphNode | null } | null>(null);
+  const probeRef = useRef(onProbe);
+  probeRef.current = onProbe;
   const connectRef = useRef({ onConnect, connectMode });
   connectRef.current = { onConnect, connectMode };
   const draftAnnotation = useRef<Annotation | null>(null);
@@ -317,6 +366,11 @@ export function GraphCanvas({
   const fitMode = useRef<'off' | 'once'>('once');
 
   const [hover, setHover] = useState<Hover | null>(null);
+  const tooltipAt = useRef<{ x: number; y: number } | null>(null);
+  const placeTip = useRef<((point: { x: number; y: number }) => void) | null>(null);
+  useLayoutEffect(() => {
+    if (hover && tooltipAt.current) placeTip.current?.(tooltipAt.current);
+  }, [hover]);
 
   const sceneGroups = useMemo<SceneGroup[]>(() => (groups ?? [])
     .filter((group) => !group.hidden)
@@ -326,6 +380,7 @@ export function GraphCanvas({
         id: group.id,
         name: group.name,
         color: group.color,
+        split: splitOutlines && group.id.startsWith('entity:'),
         nodes: group.nodes.flatMap((id) => {
           const node = model.byId.get(id);
           return node ? [node] : [];
@@ -333,18 +388,22 @@ export function GraphCanvas({
         links: txs.size === 0 ? [] : model.links.filter((link) => link.txs.some((tx) => txs.has(tx.tx_hash.toLowerCase()))),
       };
     })
-    .filter((group) => group.nodes.length > 0 || group.links.length > 0), [groups, model]);
+    .filter((group) => group.nodes.length > 0 || group.links.length > 0), [groups, model, splitOutlines]);
 
   const language = useLanguage();
   const sceneEntityLinks = useMemo<SceneEntityLink[]>(() => (entityLinks ?? []).flatMap((link) => {
     const source = model.byId.get(link.from);
     const target = model.byId.get(link.to);
     if (!source || !target || source === target) return [];
-    return [{ id: link.id, source, target, lines: link.lines, relation: link.relation }];
-  }), [entityLinks, model, language]);
+    return [{ id: link.id, source, target, lines: link.lines, relation: link.relation, lit: link.id === activeEntityLink }];
+  }), [activeEntityLink, entityLinks, model, language]);
+  const selectEntityLink = useRef(onSelectEntityLink);
+  selectEntityLink.current = onSelectEntityLink;
+  const hoveredEntityLink = useRef<string | null>(null);
   const axis = useRef<TimeScale | null>(null);
   const lanesRef = useRef<Map<string, number> | null>(null);
   const laneStretch = useRef(1);
+  const seenMoves = useRef(0);
 
   const hoverBusRef = useRef(hoverBus);
   hoverBusRef.current = hoverBus;
@@ -374,11 +433,11 @@ export function GraphCanvas({
     };
   }, [hoverBus, hoverOwner]);
 
-  const live = useRef({ model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull });
-  live.current = { model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull };
+  const live = useRef({ nodeColors, model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull });
+  live.current = { nodeColors, model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull };
   useEffect(() => {
     dirty.current = true;
-  }, [fade, sceneGroups, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull]);
+  }, [nodeColors, fade, sceneGroups, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull]);
 
   const addressForm = useAddressForm();
   useEffect(() => {
@@ -398,14 +457,28 @@ export function GraphCanvas({
     const restoring = restoredLayoutVersion !== handledRestoredVersion.current;
     handledRestoredVersion.current = restoredLayoutVersion;
     renderedModel.current = model;
-    hoveredNode.current = null;
-    hoveredLink.current = null;
-    setHover(null);
-    hoverBusRef.current?.set(hoverOwner, null, null);
+    const still = steady && previous !== null;
+    const held = still && hoveredNode.current ? model.byId.get(hoveredNode.current.id) ?? null : null;
+    hoveredNode.current = held;
+    const heldLink = still && !held && hoveredLink.current ? linkById(model, hoveredLink.current.id) : null;
+    hoveredLink.current = heldLink;
+    setHover(held ? { type: 'node', node: held } : heldLink ? { type: 'link', link: heldLink } : null);
+    hoverBusRef.current?.set(hoverOwner, held?.id ?? null, heldLink?.id ?? null, heldLink?.txs.map((tx) => txKey(tx.tx_hash)));
 
     if (nodes.length === 0) {
       simulation.current?.stop();
       simulation.current = null;
+      dirty.current = true;
+      return;
+    }
+
+    if (follow) {
+      const scale = layout === 'timeline' ? timeScale(timelineSlots(model.links, nodes), blockUniform) : null;
+      axis.current = scale;
+      lanesRef.current = scale ? assignLanes(nodes, model.links, laneGap(nodes), (stamp) => scale.x(stamp), scale.maxX + 160) : null;
+      const keepCamera = restoredCamera.current;
+      restoredCamera.current = false;
+      fitMode.current = still || preserveExisting || keepCamera ? 'off' : 'once';
       dirty.current = true;
       return;
     }
@@ -481,9 +554,9 @@ export function GraphCanvas({
       .alphaMin(0.01);
 
     sim.stop();
-    if (restoring || (reshaped && fresh === 0)) sim.alpha(0);
+    if (still || restoring || (reshaped && fresh === 0)) sim.alpha(0);
     else if (reshaped) sim.alpha(0.3);
-    const budget = restoring || (reshaped && fresh === 0) ? 0 : reshaped ? RESHAPE_TICKS : preserveExisting
+    const budget = still || restoring || (reshaped && fresh === 0) ? 0 : reshaped ? RESHAPE_TICKS : preserveExisting
       ? nodes.length > 1200
         ? 45
         : nodes.length > 400
@@ -516,19 +589,21 @@ export function GraphCanvas({
           node.vy = 0;
         }
       }
+      announceMove(model);
       dirty.current = true;
     });
+    announceMove(model, laneStretch.current);
 
     const keepCamera = restoredCamera.current && nodes.length > 0;
     if (keepCamera) restoredCamera.current = false;
-    fitMode.current = preserveExisting || keepCamera ? 'off' : 'once';
+    fitMode.current = still || preserveExisting || keepCamera ? 'off' : 'once';
     dirty.current = true;
 
     return () => {
       sim.on('tick', null);
       sim.stop();
     };
-  }, [incrementalLayoutVersion, restoredLayoutVersion, model, layout, layoutKey]);
+  }, [incrementalLayoutVersion, restoredLayoutVersion, model, layout, layoutKey, follow]);
 
   useEffect(() => {
     const sim = simulation.current;
@@ -614,6 +689,12 @@ export function GraphCanvas({
       if (width === 0 || height === 0) return;
 
       const state = live.current;
+      const placed = sharedOf(state.model);
+      if (placed.moves !== seenMoves.current) {
+        seenMoves.current = placed.moves;
+        laneStretch.current = placed.stretch;
+        dirty.current = true;
+      }
       const shared = hoverBusRef.current?.get();
       const foreign = shared && shared.owner !== hoverOwner ? shared : null;
       const focusOf = (id: string | null | undefined): string[] => {
@@ -623,7 +704,7 @@ export function GraphCanvas({
       };
       const hoverIds = hoveredNode.current ? [hoveredNode.current.id] : focusOf(foreign?.node);
       const hoverNodeId = hoverIds[0] ?? null;
-      const hoverLink = hoveredLink.current ?? (!hoverNodeId && foreign?.link ? linkById(state.model, foreign.link) : null);
+      const hoverLink = hoveredLink.current ?? (!hoverNodeId && foreign?.link ? linkById(state.model, foreign.link) ?? linkByTx(state.model, foreign.txs) : null);
       const activeIds = hoverIds.length > 0 ? hoverIds : focusOf(state.selectedId);
       const active = activeIds.length === 1 ? activeIds[0] : null;
 
@@ -644,8 +725,11 @@ export function GraphCanvas({
         }
         if (hoverLink && !hoverNodeId) {
           linkIds.add(hoverLink.id);
-          nodeIds.add(hoverLink.source.id);
-          nodeIds.add(hoverLink.target.id);
+          for (const end of [hoverLink.source.id, hoverLink.target.id]) {
+            nodeIds.add(end);
+            for (const neighbor of state.model.neighbors.get(end) ?? []) nodeIds.add(neighbor);
+            for (const link of state.model.linksByNode.get(end) ?? []) linkIds.add(link.id);
+          }
           for (const id of state.selectedIds) nodeIds.add(id);
           for (const link of state.model.links) {
             if (!state.selectedLinkIds.has(link.id)) continue;
@@ -674,7 +758,12 @@ export function GraphCanvas({
       lastFlowFrame = time;
       dirty.current = false;
 
+      const litGroups = new Set(hoveredZone.current);
+      if (hoverNodeId) {
+        for (const group of state.sceneGroups) if (group.nodes.some((node) => node.id === hoverNodeId)) litGroups.add(group.id);
+      }
       drawScene(ctx, {
+        litGroups,
         model: state.model,
         palette: state.palette,
         transform: transform.current,
@@ -686,6 +775,7 @@ export function GraphCanvas({
         selectedIds: state.selectedIds,
         selectedLinkIds: state.selectedLinkIds,
         marked: state.marked,
+        nodeColors: state.nodeColors,
         nodeLabels: state.nodeLabels,
         highlightNodes: sets ? sets.nodes : null,
         highlightLinks: sets ? sets.links : null,
@@ -702,7 +792,7 @@ export function GraphCanvas({
         groups: state.sceneGroups,
         fade: state.fade,
         showTransfers: state.showTransfers,
-        entityLinks: state.sceneEntityLinks,
+        entityLinks: hoveredEntityLink.current ? state.sceneEntityLinks.map((link) => (link.id === hoveredEntityLink.current ? { ...link, lit: true } : link)) : state.sceneEntityLinks,
         timeAxis: axis.current,
         // The canvas owns the background so drawGrid uses the exact same
         // world transform as nodes and links rather than a screen-fixed CSS pattern.
@@ -804,22 +894,27 @@ export function GraphCanvas({
       findNodeAt(live.current.model, target, transform.current.k, layoutRef.current === 'timeline' ? axis.current : null);
     let groupEdit: { originals: Annotation[]; origin: { x: number; y: number }; bounds: ReturnType<typeof annotationsGeometryBounds>; handle?: 'nw' | 'ne' | 'sw' | 'se' } | null = null;
     let moved = 0;
+    const current = (node: GraphNode) => live.current.model.byId.get(node.id) ?? node;
 
     const localPoint = (event: PointerEvent | WheelEvent) => {
       const rect = canvas.getBoundingClientRect();
       return { x: event.clientX - rect.left, y: event.clientY - rect.top };
     };
 
+    const entityLinkAt = (world: { x: number; y: number }, part: 'label' | 'line') => (selectEntityLink.current ? findEntityLinkAt(live.current.sceneEntityLinks, world, transform.current.k, part) : null);
+
     const placeTooltip = (point: { x: number; y: number }) => {
+      tooltipAt.current = point;
       const tip = tooltipRef.current;
       if (!tip) return;
       const { width, height } = size.current;
       const flipX = point.x > width - tip.offsetWidth - 28;
       const flipY = point.y > height - tip.offsetHeight - 28;
-      const x = flipX ? point.x - tip.offsetWidth - 16 : point.x + 16;
-      const y = flipY ? point.y - tip.offsetHeight - 16 : point.y + 16;
+      const x = Math.max(4, flipX ? point.x - tip.offsetWidth - 16 : point.x + 16);
+      const y = Math.max(4, flipY ? Math.min(point.y - tip.offsetHeight - 16, height - tip.offsetHeight - 4) : point.y + 16);
       tip.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
     };
+    placeTip.current = placeTooltip;
 
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
@@ -840,6 +935,7 @@ export function GraphCanvas({
           const lane = lanes.get(node.id);
           if (lane !== undefined) node.y = lane * stretch;
         }
+        announceMove(live.current.model, stretch);
         dirty.current = true;
         return;
       }
@@ -924,6 +1020,7 @@ export function GraphCanvas({
         return;
       }
       if (node) {
+        probeRef.current?.(node.id, null, transform.current.k, true);
         const selected = live.current.selectedIds.has(node.id);
         const base = selected
           ? live.current.model.nodes.filter((candidate) => live.current.selectedIds.has(candidate.id))
@@ -1053,13 +1150,15 @@ export function GraphCanvas({
         const dx = layoutRef.current === 'timeline' ? 0 : world.x - dragOrigin.x;
         const dy = world.y - dragOrigin.y;
         for (const position of dragPositions) {
-          position.node.fx = position.x + dx;
-          position.node.fy = position.y + dy;
-          position.node.x = position.x + dx;
-          position.node.y = position.y + dy;
-          position.node.vx = 0;
-          position.node.vy = 0;
+          const node = current(position.node);
+          node.fx = position.x + dx;
+          node.fy = position.y + dy;
+          node.x = position.x + dx;
+          node.y = position.y + dy;
+          node.vx = 0;
+          node.vy = 0;
         }
+        announceMove(live.current.model);
         moved += Math.abs(event.movementX) + Math.abs(event.movementY);
         placeTooltip(point);
         dirty.current = true;
@@ -1115,15 +1214,28 @@ export function GraphCanvas({
         }
       }
       const node = findNodeAt(live.current.model, world, transform.current.k, layoutRef.current === 'timeline' ? axis.current : null);
-      const link = node || !live.current.showTransfers ? null : findLinkAt(live.current.model, world, transform.current.k, layoutRef.current === 'timeline' ? axis.current : null);
+      const named = node ? null : entityLinkAt(world, 'label');
+      const link = node || named || !live.current.showTransfers ? null : findLinkAt(live.current.model, world, transform.current.k, layoutRef.current === 'timeline' ? axis.current : null);
+      const bond = node || link ? null : named ?? entityLinkAt(world, 'line');
+      const bondChanged = (bond?.id ?? null) !== hoveredEntityLink.current;
+      if (bondChanged) {
+        hoveredEntityLink.current = bond?.id ?? null;
+        dirty.current = true;
+      }
       placeTooltip(point);
+      const zone = node ? [] : groupsAt(live.current.model, world);
+      if (zone.join() !== hoveredZone.current.join()) {
+        hoveredZone.current = zone;
+        dirty.current = true;
+      }
+      probeRef.current?.(node?.id ?? null, world, transform.current.k);
 
-      if (node === hoveredNode.current && link === hoveredLink.current) return;
+      if (node === hoveredNode.current && link === hoveredLink.current && !bondChanged) return;
       hoveredNode.current = node;
       hoveredLink.current = link;
-      hoverBusRef.current?.set(hoverOwner, node?.id ?? null, link?.id ?? null);
+      hoverBusRef.current?.set(hoverOwner, node?.id ?? null, link?.id ?? null, link?.txs.map((tx) => txKey(tx.tx_hash)));
       dirty.current = true;
-      canvas.style.cursor = node ? 'pointer' : link ? 'crosshair' : 'default';
+      canvas.style.cursor = node || bond ? 'pointer' : link ? 'crosshair' : 'default';
       setHover(node ? { type: 'node', node } : link ? { type: 'link', link } : null);
     };
 
@@ -1179,7 +1291,7 @@ export function GraphCanvas({
 
       if (dragNodes) {
         if (wasClick) {
-          for (const node of dragNodes) {
+          for (const node of dragNodes.map(current)) {
             node.fx = null;
             node.fy = null;
           }
@@ -1242,9 +1354,12 @@ export function GraphCanvas({
         marquee.current = null;
       } else if (wasClick && downAt) {
         const world = toWorld(transform.current, downAt.x, downAt.y);
-        const link = live.current.showTransfers ? findLinkAt(live.current.model, world, transform.current.k, layoutRef.current === 'timeline' ? axis.current : null) : null;
+        const named = entityLinkAt(world, 'label');
+        const link = !named && live.current.showTransfers ? findLinkAt(live.current.model, world, transform.current.k, layoutRef.current === 'timeline' ? axis.current : null) : null;
+        const bond = link ? null : named ?? entityLinkAt(world, 'line');
         const mode = modeOf(event);
-        if (link) onSelectLink(link.id, mode);
+        if (bond) selectEntityLink.current?.(bond.id);
+        else if (link) onSelectLink(link.id, mode);
         else if (mode === 'replace') onSelectLink(null);
       }
 
@@ -1265,6 +1380,15 @@ export function GraphCanvas({
     };
 
     const onPointerLeave = () => {
+      if (hoveredEntityLink.current) {
+        hoveredEntityLink.current = null;
+        dirty.current = true;
+      }
+      if (hoveredZone.current.length > 0) {
+        hoveredZone.current = [];
+        dirty.current = true;
+      }
+      probeRef.current?.(null, null, transform.current.k);
       if (!hoveredNode.current && !hoveredLink.current) return;
       hoveredNode.current = null;
       hoveredLink.current = null;
@@ -1321,6 +1445,21 @@ export function GraphCanvas({
         t.k = clamp(Math.max(t.k, 1.1), MIN_ZOOM, MAX_ZOOM);
         t.x = size.current.width / 2 - node.x * t.k;
         t.y = size.current.height / 2 - node.y * t.k;
+        dirty.current = true;
+      },
+      frame(ids: readonly string[]) {
+        const nodes = ids.flatMap((id) => live.current.model.byId.get(id) ?? []);
+        if (nodes.length === 0) return;
+        fitMode.current = 'off';
+        const minX = Math.min(...nodes.map((node) => node.x));
+        const maxX = Math.max(...nodes.map((node) => node.x));
+        const minY = Math.min(...nodes.map((node) => node.y));
+        const maxY = Math.max(...nodes.map((node) => node.y));
+        const { width, height } = size.current;
+        const t = transform.current;
+        t.k = clamp(Math.min(width / (maxX - minX + 240), height / (maxY - minY + 240), 1.4), MIN_ZOOM, MAX_ZOOM);
+        t.x = width / 2 - ((minX + maxX) / 2) * t.k;
+        t.y = height / 2 - ((minY + maxY) / 2) * t.k;
         dirty.current = true;
       },
       reheat() {
@@ -1564,7 +1703,7 @@ function LinkTip({ link }: { link: GraphLink }) {
         </span>
       </div>
       <div className="mb-[7px] mt-[3px] break-all font-mono-ui text-xs">
-        {shortAddress(link.source.id, 8, 4)} → {shortAddress(link.target.id, 8, 4)}
+        {addressName(link.source.id, 8, 4)} → {addressName(link.target.id, 8, 4)}
       </div>
       <dl className="m-0 grid gap-[3px] text-xs [&>div]:flex [&>div]:items-baseline [&>div]:justify-between [&>div]:gap-3 [&_dt]:min-w-0 [&_dt]:truncate [&_dd]:shrink-0 [&_dd]:whitespace-nowrap [&_dd]:m-0 [&_dd]:tabular-nums [&_dt]:text-text-muted">
         {swaps.slice(0, TIP_ASSETS).map((swap, index) => (
@@ -1661,6 +1800,7 @@ function renderPng(
     selectedId: string | null;
     sceneGroups?: SceneGroup[];
     fade?: SceneFade | null;
+    nodeColors?: ReadonlyMap<string, readonly string[]> | null;
   },
 ): HTMLCanvasElement | null {
   const bounds = contentBounds(state.model);
@@ -1699,6 +1839,7 @@ function renderPng(
     showFlow: false,
     groups: state.sceneGroups,
     fade: state.fade,
+    nodeColors: state.nodeColors,
   });
 
   return canvas;

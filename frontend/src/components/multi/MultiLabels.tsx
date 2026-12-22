@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { labelApi, labelOwnerName, type Me, type UserLabel } from '../../api/account';
 import { chunked } from '../../lib/bulk';
-import { formatCount, shortAddress } from '../../lib/format';
+import { formatCount } from '../../lib/format';
 import { BulkLabels } from '../account/BulkLabels';
 import { CopyAddress } from '../CopyAddress';
 import { errorText } from '../Modal';
 import { Button, Input, PanelSection, PanelTitle } from '../ui';
+import { addressName, isLabelHidden } from '../../lib/labelDisplay';
 
 interface Props {
   me: Me | null;
@@ -92,10 +93,10 @@ export function MultiLabels({ me, chainId, addresses, readOnly, onSignIn, onChan
             {shown.map((address) => (
               <div key={address} className="grid gap-1 rounded-ui-sm border border-hairline px-2 py-1.5">
                 <div className="flex items-center gap-1 font-mono-ui text-[11px] text-text-secondary">
-                  <span className="min-w-0 flex-1 truncate" title={address}>{shortAddress(address, 10, 6)}</span>
+                  <span className="min-w-0 flex-1 truncate" title={address}>{addressName(address, 10, 6)}</span>
                   <CopyAddress address={address} />
                 </div>
-                {(labels.get(address.toLowerCase()) ?? []).map((label) => (
+                {(labels.get(address.toLowerCase()) ?? []).filter((label) => !isLabelHidden(address, label.value, chainId)).map((label) => (
                   <div key={label.id} className="group grid gap-0.5">
                     {editing === label.id ? (
                       <form

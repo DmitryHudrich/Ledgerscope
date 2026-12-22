@@ -3,9 +3,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { fetchUsage, type Usage } from '../../api/info';
 import { formatBytes, formatCount, formatRelative, splitBytes } from '../../lib/format';
 import { FormError, Modal, errorText } from '../Modal';
+import { CoverageChart } from '../raw/CoverageChart';
+import { RawBackfill } from '../raw/RawBackfill';
 import { Button, MetaList, PanelTitle, Stat, StatGrid } from '../ui';
 
 interface Props {
+  chains: Array<{ chain_id: number; name: string }>;
+  chainId: number | null;
+  curator: boolean;
   onClose: () => void;
 }
 
@@ -14,7 +19,7 @@ function BytesStat({ label, bytes }: { label: string; bytes: number }) {
   return <Stat label={label} value={value} unit={unit} />;
 }
 
-export function InfoDialog({ onClose }: Props) {
+export function InfoDialog({ chains, chainId, curator, onClose }: Props) {
   const [usage, setUsage] = useState<Usage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -46,6 +51,7 @@ export function InfoDialog({ onClose }: Props) {
       title="Info"
       subtitle={since ? `Server up since ${since}` : undefined}
       onClose={onClose}
+      width="lg"
       footer={<Button disabled={busy} onClick={() => void load()}>Refresh</Button>}
     >
       <div className="grid gap-5">
@@ -102,6 +108,10 @@ export function InfoDialog({ onClose }: Props) {
             <p className="m-0 text-[11px] text-text-muted">Request and response bodies to rpc nodes, retries included. Counted since the server started.</p>
           </section>
         )}
+
+        <CoverageChart chains={chains} chainId={chainId} curator={curator} />
+
+        {curator && <RawBackfill chains={chains} chainId={chainId} />}
 
         <FormError message={error} />
       </div>

@@ -4,7 +4,7 @@ import { ApiError, fetchActivity } from '../api/client';
 import type { ActivityEvent, ChainInfo } from '../api/types';
 import { mergeSpans, spanBlocks, type BlockSpan } from '../lib/blockRange';
 import { addressHint, displayAddress, parseAddressList } from '../lib/chain';
-import { formatCount, formatTimestamp, formatUnits, shortAddress } from '../lib/format';
+import { formatCount, formatTimestamp, formatUnits } from '../lib/format';
 import {
   GAP_PRESETS,
   PAD_PRESETS,
@@ -21,6 +21,7 @@ import {
 } from '../lib/screener';
 import { FormError, errorText } from './Modal';
 import { Button, Checkbox, FieldLabel, Input, PanelSection, PanelTitle, cx } from './ui';
+import { addressName } from '../lib/labelDisplay';
 
 interface Props {
   chain: ChainInfo;
@@ -428,7 +429,7 @@ export function SmartImportPanel({ chain, initialAddress, head, maxBlocks, curre
                     onChange={() => toggleWallet(wallet.address)}
                   />
                   <span className="grid min-w-0 flex-1">
-                    <span className="truncate font-mono-ui text-text-primary" title={displayAddress(wallet.address)}>{shortAddress(displayAddress(wallet.address), 8, 6)}</span>
+                    <span className="truncate font-mono-ui text-text-primary" title={displayAddress(wallet.address)}>{addressName(wallet.address, 8, 6)}</span>
                     <span className={cx('truncate text-[11px]', wallet.error ? 'text-critical' : 'text-text-muted')}>
                       {wallet.error ?? wallet.note ?? (wallet.loaded ? `${formatCount(wallet.loaded.events.length)} transfers` : wallet.loading ? 'Scanning…' : '')}
                       {wallet.loaded?.cutoffMs != null && !wallet.error && ` · back to ${formatTimestamp(Math.floor(wallet.loaded.cutoffMs / 1000))}`}
@@ -454,7 +455,7 @@ export function SmartImportPanel({ chain, initialAddress, head, maxBlocks, curre
             <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-text-secondary">
               {multi
                 ? <span className="text-text-primary">{included.length} of {wallets.length} wallets</span>
-                : <span className="font-mono-ui text-text-primary">{shortAddress(displayAddress(wallets[0].address), 8, 6)}</span>}
+                : <span className="font-mono-ui text-text-primary">{addressName(wallets[0].address, 8, 6)}</span>}
               <span>{formatCount(events.length)} transfers in {formatCount(windows.length)} windows</span>
               {sources.length > 0 && <span className="text-text-muted">via {sources.join(', ')}</span>}
             </div>
@@ -513,7 +514,7 @@ export function SmartImportPanel({ chain, initialAddress, head, maxBlocks, curre
                           </span>
                           {multi && (
                             <span className="truncate font-mono-ui text-[11px] text-text-secondary" title={inWindow.map((address) => displayAddress(address)).join('\n')}>
-                              {inWindow.slice(0, 2).map((address) => shortAddress(displayAddress(address), 6, 4)).join(', ')}
+                              {inWindow.slice(0, 2).map((address) => addressName(address, 6, 4)).join(', ')}
                               {inWindow.length > 2 && <span className="font-sans text-text-muted"> +{inWindow.length - 2} more</span>}
                             </span>
                           )}

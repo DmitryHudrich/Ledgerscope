@@ -10,7 +10,6 @@ import {
   formatEth,
   formatTimestamp,
   formatUnits,
-  shortAddress,
 } from '../lib/format';
 import {
   IconClose,
@@ -33,6 +32,7 @@ import {
 import { displayAddress, nativeSymbol } from '../lib/chain';
 import { BlockSpanText } from './BlockSpanText';
 import { CopyAddress } from './CopyAddress';
+import { addressName } from '../lib/labelDisplay';
 
 export interface LabelFetchAction {
   selected: number;
@@ -41,12 +41,11 @@ export interface LabelFetchAction {
   onFetch: () => void;
 }
 
-export type WorkspacePanel = 'display' | 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline' | 'entities' | 'interplay' | 'registry' | 'claims' | 'rpc' | 'labelsrc' | 'smartimport';
+export type WorkspacePanel = 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline' | 'entities' | 'interplay' | 'registry' | 'claims' | 'rpc' | 'labelsrc' | 'smartimport';
 
-export const WORKSPACE_PANELS: WorkspacePanel[] = ['addresses', 'smartimport', 'advanced', 'display', 'timeline', 'filters', 'groups', 'entities', 'interplay', 'registry', 'claims', 'labelsrc', 'rpc', 'focus', 'legend', 'stats', 'tls', 'draw'];
+export const WORKSPACE_PANELS: WorkspacePanel[] = ['addresses', 'smartimport', 'advanced', 'timeline', 'filters', 'groups', 'entities', 'interplay', 'registry', 'claims', 'labelsrc', 'rpc', 'focus', 'legend', 'stats', 'tls', 'draw'];
 
 export const WORKSPACE_TITLES: Record<WorkspacePanel, string> = {
-  display: 'View settings',
   advanced: 'Block range',
   addresses: 'Addresses',
   filters: 'Filters',
@@ -91,7 +90,6 @@ interface Props {
   focusPanel?: ReactNode;
   timelinePanel?: ReactNode;
   drawPanel?: ReactNode;
-  displayPanel?: ReactNode;
   entitiesPanel?: ReactNode;
   interplayPanel?: ReactNode;
   registryPanel?: ReactNode;
@@ -137,7 +135,6 @@ export function WorkspacePanelBody({
   focusPanel,
   timelinePanel,
   drawPanel,
-  displayPanel,
   entitiesPanel,
   interplayPanel,
   registryPanel,
@@ -217,8 +214,6 @@ export function WorkspacePanelBody({
       return <>{timelinePanel}</>;
     case 'draw':
       return <>{drawPanel}</>;
-    case 'display':
-      return <>{displayPanel}</>;
     case 'entities':
       return <>{entitiesPanel}</>;
     case 'interplay':
@@ -279,7 +274,7 @@ function AddressesPanel({ model, roots, maxDepth, onSelect, onCenter, onRemove, 
                 >
                   <Dot tone={node?.kind ?? 'eoa'} />
                   <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap font-mono-ui text-[11px]">
-                    {shortAddress(root.address, 7, 4)}
+                    {addressName(root.address, 7, 4)}
                   </span>
                 </button>
                 <CopyAddress address={root.address} />
@@ -346,7 +341,7 @@ function TlsPanel({ model, ipLinks, onSelect, onCenter }: {
               onClick={() => { onSelect(address); onCenter(address); }}
             >
               <span className="overflow-hidden text-ellipsis whitespace-nowrap font-mono-ui text-[11px] font-medium">
-                {shortAddress(address, 8, 6)}
+                {addressName(address, 8, 6)}
               </span>
               {links.slice(0, 4).map((link) => (
                 <span key={link.src_ip} className="flex items-center justify-between gap-2 pl-2 font-mono-ui text-[11px] text-text-secondary">

@@ -1,6 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
 
-import { isUserLabelSource } from '../api/account';
 import type { ChainFamily } from '../api/types';
 
 import {
@@ -28,6 +27,7 @@ import {
   focusRing,
 } from './ui';
 import { arkhamLink, displayAddress, explorerLink, nativeSymbol } from '../lib/chain';
+import { addressName } from '../lib/labelDisplay';
 
 interface Props {
   node: GraphNode;
@@ -122,12 +122,7 @@ export function DetailsDrawer({
     });
   }, [node, model]);
 
-  const serverLabels = useMemo(
-    () => node.systemLabels.filter((label) => !isUserLabelSource(label.source)),
-    [node.systemLabels],
-  );
   const primaryLabel = getPrimarySystemLabel(node.systemLabels);
-  const primaryServerLabel = getPrimarySystemLabel(serverLabels);
 
   const peers = useMemo<Peer[]>(() => {
     const byId = new Map<string, Peer>();
@@ -243,25 +238,6 @@ export function DetailsDrawer({
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {labelsSlot}
         <TagList tags={node.tags} onPickTag={onPickTag} />
-        {serverLabels.length > 0 && (
-          <PanelSection>
-            <PanelTitle>System labels</PanelTitle>
-            <div className="flex flex-wrap gap-1.5">
-              {serverLabels.map((label, index) => (
-                <span
-                  key={`${label.source}:${label.value}:${index}`}
-                  className="inline-flex max-w-full items-center rounded-ui-sm border border-hairline bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] px-2 py-1 text-[11px] text-text-primary"
-                  title={label.source ? `Source: ${label.source}` : undefined}
-                >
-                  <span className="truncate">{label.value}</span>
-                </span>
-              ))}
-            </div>
-            {primaryServerLabel?.source && (
-              <p className="mb-0 mt-2 text-[10px] text-text-muted">Source: {primaryServerLabel.source}</p>
-            )}
-          </PanelSection>
-        )}
         {node.taint && (
           <PanelSection>
             <PanelTitle>Taint · {TAINT_ROLE[node.taint]}</PanelTitle>
@@ -456,7 +432,7 @@ export function DetailsDrawer({
                 >
                   <Dot tone={peer.kind} />
                   <span className="overflow-hidden text-ellipsis font-mono-ui text-xs">
-                    {shortAddress(peer.id, 10, 6)}
+                    {addressName(peer.id, 10, 6)}
                   </span>
                   <span className="text-xs tabular-nums text-text-secondary">
                     {peer.hasEth ? (

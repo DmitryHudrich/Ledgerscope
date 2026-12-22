@@ -2,10 +2,10 @@ import { useState } from 'react';
 
 import type { TraceDirection, TraceSettings } from '../api/types';
 import { displayAddress, parseAddressList } from '../lib/chain';
-import { shortAddress } from '../lib/format';
 import { DIRECTION_TITLE } from '../lib/traceSettings';
 import { Modal } from './Modal';
 import { Button, Field, FieldLabel, Input, cx } from './ui';
+import { addressName } from '../lib/labelDisplay';
 
 interface Props {
   seeds: string[];
@@ -54,7 +54,7 @@ export function TraceDialog({ seeds, initial, maxDepth, busy, onTrace, onClose }
     <Modal
       title="Trace funds"
       subtitle={seeds.length === 1
-        ? <span className="font-mono-ui">{shortAddress(displayAddress(seeds[0]), 10, 8)}</span>
+        ? <span className="font-mono-ui">{addressName(seeds[0], 10, 8)}</span>
         : `${seeds.length} selected addresses`}
       onClose={onClose}
       footer={(

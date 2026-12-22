@@ -6,6 +6,7 @@ import { Button, Panel, cx, focusRing } from '../ui';
 interface Tab {
   id: string;
   title: string;
+  copy: number;
   icon: ReactNode;
 }
 
@@ -104,7 +105,7 @@ export function TabOverflow({ tabs, activeId, onPick }: Props) {
               }}
             >
               <span className="grid size-4 flex-none place-content-center [&_svg]:size-[13px]">{tab.icon}</span>
-              <span className="min-w-0 flex-1 truncate">{tab.title}</span>
+              <span className="min-w-0 flex-1 truncate">{tab.title}{tab.copy > 1 && <span data-no-i18n>{` ${tab.copy}`}</span>}</span>
             </button>
           ))}
         </Panel>

@@ -149,12 +149,20 @@ function resume(chainId: number) {
   );
 }
 
+const addingNow = new Map<number, AbortController>();
+
+export function cancelAddingNodes(chainId: number) {
+  addingNow.get(chainId)?.abort();
+}
+
 export function addPickedNodes(chainId: number) {
   const current = jobs.get(chainId);
   if (!current || current.adding || current.picked.size === 0) return;
   const urls = [...current.picked];
   patch(chainId, (job) => ({ ...job, adding: true, error: null, notice: null }));
-  rpcPoolApi.addDiscovered(chainId, urls).then(
+  const controller = new AbortController();
+  addingNow.set(chainId, controller);
+  rpcPoolApi.addDiscovered(chainId, urls, controller.signal).then(
     (result) => patch(chainId, (job) => {
       const failed = new Set(result.failed.map((item) => item.url));
       return settle({
@@ -166,7 +174,7 @@ export function addPickedNodes(chainId: number) {
         added: job.added + 1,
       });
     }),
-    (cause) => patch(chainId, (job) => settle({ ...job, adding: false, error: errorText(cause) })),
+    (cause) => patch(chainId, (job) => settle({ ...job, adding: false, error: controller.signal.aborted ? null : errorText(cause) })),
   );
 }
 

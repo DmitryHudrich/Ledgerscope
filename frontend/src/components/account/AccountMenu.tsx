@@ -19,7 +19,7 @@ function initials(name: string): string {
 
 const ITEMS: Array<{ action: AccountAction; label: string; hint?: string }> = [
   { action: 'profile', label: 'Profile', hint: 'Name, password, sessions' },
-  { action: 'info', label: 'Info', hint: 'Stored transactions, rpc traffic' },
+  { action: 'info', label: 'Info', hint: 'Stored data, raw data loading, rpc traffic' },
 ];
 
 export function AccountMenu({ me, onSignIn, onAction }: Props) {

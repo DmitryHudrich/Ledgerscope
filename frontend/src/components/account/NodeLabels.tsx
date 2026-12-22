@@ -5,6 +5,17 @@ import { scopeRequest } from '../../api/registry';
 import { ScopePicker, ShareTeams } from '../registry/common';
 import { errorText } from '../Modal';
 import { Button, Input, PanelSection, PanelTitle, cx, focusRing } from '../ui';
+import {
+  LabelVersions,
+  SourceFields,
+  SourceLine,
+  blankSource,
+  draftOf,
+  sourceInput,
+  sourceProblem,
+  type SourceDraft,
+} from './LabelSource';
+import { isLabelHidden, useLabelDisplay } from '../../lib/labelDisplay';
 
 interface Props {
   me: Me | null;
@@ -23,8 +34,13 @@ export function NodeLabels({ me, chainId, address, readOnly, onSignIn, onChanged
   const [shared, setShared] = useState<string[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
+  const [editNote, setEditNote] = useState('');
+  const [editSource, setEditSource] = useState<SourceDraft>(blankSource);
+  const [source, setSource] = useState<SourceDraft>(blankSource);
+  const [history, setHistory] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useLabelDisplay();
 
   const reload = useCallback(async () => {
     if (!me || chainId === null) {
@@ -39,6 +55,7 @@ export function NodeLabels({ me, chainId, address, readOnly, onSignIn, onChanged
   useEffect(() => {
     setError(null);
     setEditing(null);
+    setHistory(null);
     reload().catch((cause) => setError(errorText(cause)));
   }, [reload]);
 
@@ -73,7 +90,9 @@ export function NodeLabels({ me, chainId, address, readOnly, onSignIn, onChanged
     event.preventDefault();
     if (chainId === null) return;
     void attempt(async () => {
-      await labelApi.create(chainId, address, value, note, scopeRequest(owner), shared);
+      const problem = sourceProblem(source);
+      if (problem) throw new Error(problem);
+      await labelApi.create(chainId, address, value, note, scopeRequest(owner), shared, sourceInput(source));
       setValue('');
       setNote('');
     });
@@ -83,35 +102,66 @@ export function NodeLabels({ me, chainId, address, readOnly, onSignIn, onChanged
     <PanelSection>
       <PanelTitle>Labels</PanelTitle>
       <div className="grid gap-1.5">
-        {labels.map((label) => (
+        {labels.filter((label) => !isLabelHidden(address, label.value, chainId)).map((label) => (
           <div key={label.id} className="group grid gap-0.5 rounded-ui-sm border border-hairline px-2 py-1.5">
             {editing === label.id ? (
               <form
-                className="flex gap-1.5"
+                className="grid gap-1.5"
                 onSubmit={(event) => {
                   event.preventDefault();
                   void attempt(async () => {
-                    await labelApi.update(label.id, editValue, label.note);
+                    const problem = sourceProblem(editSource);
+                    if (problem) throw new Error(problem);
+                    await labelApi.update(label.id, editValue, editNote, undefined, sourceInput(editSource));
                     setEditing(null);
                   });
                 }}
               >
-                <Input className="h-7 min-w-0 flex-1 text-xs" maxLength={64} value={editValue} autoFocus onChange={(event) => setEditValue(event.target.value)} />
-                <Button type="submit" className="h-7 px-2 text-xs" disabled={busy}>Save</Button>
+                <Input className="h-7 text-xs" maxLength={64} value={editValue} autoFocus aria-label="Label" onChange={(event) => setEditValue(event.target.value)} />
+                <Input className="h-7 text-xs" maxLength={500} placeholder="Note" aria-label="Note" value={editNote} onChange={(event) => setEditNote(event.target.value)} />
+                <SourceFields value={editSource} onChange={setEditSource} compact />
+                <div className="flex gap-1.5">
+                  <Button type="submit" className="h-7 px-2 text-xs" disabled={busy || !editValue.trim()}>Save</Button>
+                  <Button variant="ghost" className="h-7 px-2 text-xs" onClick={() => setEditing(null)}>Cancel</Button>
+                </div>
               </form>
             ) : (
               <div className="flex items-center gap-2">
                 <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{label.value}</span>
                 <span className="text-[10px] uppercase tracking-[0.06em] text-text-muted">{labelOwnerName(label)}</span>
-                {label.writable && (
-                  <span className="flex gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
-                    <Button variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => { setEditing(label.id); setEditValue(label.value); }}>Edit</Button>
-                    <Button variant="ghost" className="h-6 px-1.5 text-[11px] text-critical" disabled={busy} onClick={() => void attempt(() => labelApi.delete(label.id))}>Delete</Button>
-                  </span>
-                )}
+                <span className="flex gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
+                  <Button variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => setHistory(history === label.id ? null : label.id)}>Versions</Button>
+                  {label.writable && (
+                    <>
+                      <Button
+                        variant="ghost"
+                        className="h-6 px-1.5 text-[11px]"
+                        onClick={() => {
+                          setEditing(label.id);
+                          setEditValue(label.value);
+                          setEditNote(label.note);
+                          setEditSource(draftOf(label.source));
+                        }}
+                      >
+                        Edit
+                      </Button>
+                      <Button variant="ghost" className="h-6 px-1.5 text-[11px] text-critical" disabled={busy} onClick={() => void attempt(() => labelApi.delete(label.id))}>Delete</Button>
+                    </>
+                  )}
+                </span>
               </div>
             )}
             {label.note && editing !== label.id && <span className="text-[11px] text-text-secondary">{label.note}</span>}
+            {editing !== label.id && <SourceLine source={label.source} />}
+            {history === label.id && (
+              <LabelVersions
+                label={label}
+                onChanged={(next) => {
+                  if (!next) setHistory(null);
+                  void attempt(async () => undefined);
+                }}
+              />
+            )}
           </div>
         ))}
         <form className="grid gap-1.5" onSubmit={add}>
@@ -122,6 +172,7 @@ export function NodeLabels({ me, chainId, address, readOnly, onSignIn, onChanged
           {value.trim() && (
             <>
               <Input className="h-8 text-xs" placeholder="Note, optional" maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} />
+              <SourceFields value={source} onChange={setSource} compact />
               <ScopePicker me={me} value={owner} onChange={setOwner} label="Who sees this label" />
               <ShareTeams scope={owner} value={shared} onChange={setShared} />
             </>

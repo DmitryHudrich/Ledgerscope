@@ -129,6 +129,10 @@ const EVM_EXPLORERS: Record<number, { host: string; name: string }> = {
   43114: { host: 'snowtrace.io', name: 'Snowtrace' },
 };
 
+export type LinkKind = 'address' | 'tx';
+
+const TX_HASH_RE = /^(0x)?[0-9a-f]{64}$/i;
+
 export interface ExplorerLink {
   url: string;
   name: string;
@@ -136,27 +140,37 @@ export interface ExplorerLink {
 
 export function explorerLink(
   chain: { chain_id: number; family: ChainFamily; network: string; slug?: string; name?: string } | null,
-  address: string,
+  value: string,
+  kind: LinkKind = 'address',
 ): ExplorerLink | null {
   if (!chain) return null;
+  if (kind === 'tx' && !TX_HASH_RE.test(value)) return null;
+  const address = value;
   if (chain.family === 'tron') {
     const base58 = EVM_ADDRESS_RE.test(address) ? toTronBase58(address) : TRON_BASE58_RE.test(address) ? address : null;
-    if (!base58) return null;
+    if (kind === 'address' && !base58) return null;
     const label = `${chain.slug ?? ''} ${chain.name ?? ''}`.toLowerCase();
     const prefix = chain.network === 'mainnet' ? '' : label.includes('nile') ? 'nile.' : label.includes('shasta') ? 'shasta.' : null;
     if (prefix === null) return null;
-    return { url: `https://${prefix}tronscan.org/#/address/${base58}`, name: 'Tronscan' };
+    const path = kind === 'tx' ? `transaction/${value.replace(/^0x/, '')}` : `address/${base58}`;
+    return { url: `https://${prefix}tronscan.org/#/${path}`, name: 'Tronscan' };
   }
   const explorer = EVM_EXPLORERS[chain.chain_id];
-  if (!explorer || !EVM_ADDRESS_RE.test(address)) return null;
-  return { url: `https://${explorer.host}/address/${address}`, name: explorer.name };
+  if (!explorer || (kind === 'address' && !EVM_ADDRESS_RE.test(address))) return null;
+  return { url: `https://${explorer.host}/${kind}/${value}`, name: explorer.name };
 }
 
 export function arkhamLink(
   chain: { family: ChainFamily } | null,
   address: string,
+  kind: LinkKind = 'address',
 ): ExplorerLink | null {
   if (!chain) return null;
+  if (kind === 'tx') {
+    if (!TX_HASH_RE.test(address)) return null;
+    const hash = chain.family === 'tron' ? address.replace(/^0x/, '') : address;
+    return { url: `https://intel.arkm.com/explorer/tx/${hash}`, name: 'Arkham' };
+  }
   let target: string | null = null;
   if (chain.family === 'tron') {
     target = EVM_ADDRESS_RE.test(address) ? toTronBase58(address) : TRON_BASE58_RE.test(address) ? address : null;

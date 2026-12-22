@@ -133,9 +133,51 @@ export interface UserLabel {
   shared_with: SharedTeam[];
   shared_via: string | null;
   writable: boolean;
+  source: LabelSource;
   created_by: string;
   created_at: string;
   updated_at: string;
+}
+
+export type LabelSourceKind = 'user' | 'provider' | 'agent' | 'heuristic';
+
+export interface LabelSource {
+  kind: LabelSourceKind;
+  name: string;
+  reference: string;
+  confidence: number;
+  evidence: string;
+}
+
+export interface LabelSourceInput {
+  kind?: LabelSourceKind;
+  name?: string;
+  reference?: string;
+  confidence?: number;
+  evidence?: string;
+}
+
+export interface LabelVersion {
+  id: string;
+  label_id: string;
+  value: string;
+  note: string;
+  source: LabelSource;
+  changed_by: string;
+  changed_by_name: string;
+  created_at: string;
+  current: boolean;
+}
+
+export const LABEL_SOURCE_KINDS: Array<{ id: LabelSourceKind; label: string; hint: string }> = [
+  { id: 'user', label: 'Person', hint: 'An investigator, a witness, a victim, a court record' },
+  { id: 'provider', label: 'External service', hint: 'Arkham, TRM, Elliptic, Tronscan, an exchange answer' },
+  { id: 'agent', label: 'Agent', hint: 'Claude or another agent working through the API' },
+  { id: 'heuristic', label: 'Heuristic', hint: 'An algorithm: name it and its version' },
+];
+
+export function sourceKindName(kind: LabelSourceKind): string {
+  return LABEL_SOURCE_KINDS.find((entry) => entry.id === kind)?.label ?? kind;
 }
 
 export interface PersonalRpcNode {
@@ -188,22 +230,22 @@ export const ROLE_TITLE: Record<TeamRole, string> = {
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
 
-async function send<T>(path: string, method: string, body?: unknown): Promise<T> {
+async function send<T>(path: string, method: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await call(path, {
     method,
     headers: body === undefined ? undefined : JSON_HEADERS,
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  }, signal);
   if (!response.ok) throw await failure(response);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 
 const get = <T>(path: string) => send<T>(path, 'GET');
-const post = <T>(path: string, body?: unknown) => send<T>(path, 'POST', body);
+const post = <T>(path: string, body?: unknown, signal?: AbortSignal) => send<T>(path, 'POST', body, signal);
 const patch = <T>(path: string, body: unknown) => send<T>(path, 'PATCH', body);
 const put = <T>(path: string, body: unknown) => send<T>(path, 'PUT', body);
-const remove = (path: string) => send<void>(path, 'DELETE');
+const remove = <T = void>(path: string) => send<T>(path, 'DELETE');
 
 export const accountApi = {
   config: () => get<AuthConfig>('/auth/config'),
@@ -266,13 +308,21 @@ export const labelApi = {
     const suffix = params.size > 0 ? `?${params}` : '';
     return get<UserLabel[]>(`/labels${suffix}`);
   },
-  create: (chainId: number, address: string, value: string, note: string, scope: ScopeRequest, shareWith: string[] = []) =>
-    post<UserLabel>('/labels', { chain_id: chainId, address, value, note, scope, share_with: shareWith }),
+  create: (chainId: number, address: string, value: string, note: string, scope: ScopeRequest, shareWith: string[] = [], source?: LabelSourceInput) =>
+    post<UserLabel>('/labels', { chain_id: chainId, address, value, note, scope, share_with: shareWith, source }),
   createMany: (chainId: number, addresses: string[], value: string, note: string, scope: ScopeRequest, shareWith: string[] = []) =>
     post<LabelBatch>('/labels/batch', { chain_id: chainId, addresses, value, note, scope, share_with: shareWith }),
-  update: (id: string, value: string, note: string, shareWith?: string[]) =>
-    patch<UserLabel>(`/labels/${id}`, shareWith === undefined ? { value, note } : { value, note, share_with: shareWith }),
+  update: (id: string, value: string, note: string, shareWith?: string[], source?: LabelSourceInput) =>
+    patch<UserLabel>(`/labels/${id}`, {
+      value,
+      note,
+      ...(shareWith === undefined ? {} : { share_with: shareWith }),
+      ...(source === undefined ? {} : { source }),
+    }),
   delete: (id: string) => remove(`/labels/${id}`),
+  versions: (id: string) => get<LabelVersion[]>(`/labels/${id}/versions`),
+  deleteVersion: (id: string, versionId: string) =>
+    remove<{ label: UserLabel | null }>(`/labels/${id}/versions/${versionId}`),
 };
 
 export interface LabelProvider {
@@ -290,6 +340,7 @@ export interface SourcedLabel {
 
 export interface RefetchProgress {
   running: boolean;
+  paused: boolean;
   provider: string | null;
   total: number;
   done: number;
@@ -306,6 +357,8 @@ export interface LabelSources {
 }
 
 export const labelSourceApi = {
+  control: (chainId: number, action: 'pause' | 'resume' | 'cancel') =>
+    post<RefetchProgress>('/label-sources/control', { chain: String(chainId), action }),
   list: (chainId: number, options: { provider?: string; q?: string; limit?: number } = {}) => {
     const params = new URLSearchParams({ chain: String(chainId) });
     if (options.provider) params.set('provider', options.provider);
@@ -338,9 +391,10 @@ export const rpcPoolApi = {
   delete: (id: string) => remove(`/rpc-pool/${id}`),
   discover: (chainId: number, refresh: boolean) =>
     post<RpcDiscovery>('/rpc-pool/discover', { chain_id: chainId, refresh }),
+  cancelDiscovery: (chainId: number) => remove(`/rpc-pool/discover?chain_id=${chainId}`),
   discovery: (chainId: number) => get<RpcDiscovery | null>(`/rpc-pool/discover?chain_id=${chainId}`),
-  addDiscovered: (chainId: number, urls: string[]) =>
-    post<DiscoveredBatch>('/rpc-pool/discovered', { chain_id: chainId, urls }),
+  addDiscovered: (chainId: number, urls: string[], signal?: AbortSignal) =>
+    post<DiscoveredBatch>('/rpc-pool/discovered', { chain_id: chainId, urls }, signal),
 };
 
 export function ownerName(owner: Owner | LabelOwner): string {

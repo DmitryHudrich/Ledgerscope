@@ -15,7 +15,7 @@ import {
 import { chunked, outcomeText, runBulk } from '../../lib/bulk';
 import { errorText } from '../Modal';
 import { Button, PanelSection, PanelTitle } from '../ui';
-import { DEFAULT_PROVENANCE, EntityPicker, ProvenanceFields, ScopePicker, Select } from './common';
+import { Labeled, DEFAULT_PROVENANCE, EntityPicker, ProvenanceFields, ScopePicker, Select, fieldGrid } from './common';
 
 interface Props {
   me: Me | null;
@@ -117,21 +117,29 @@ export function BulkRegistry({ me, chainId, addresses, readOnly, preset = null, 
                 <Button variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => setPicked(null)}>Change</Button>
               </div>
             ) : newName ? (
-              <div className="flex items-center gap-1.5 text-xs">
-                <span className="min-w-0 flex-1 truncate">New: <b>{newName}</b></span>
-                <Select aria-label="Kind" value={newKind} onChange={(event) => setNewKind(event.target.value as EntityKind)}>
-                  {Object.entries(KIND_TITLE).map(([kind, title]) => <option key={kind} value={kind}>{title}</option>)}
-                </Select>
-                <Button variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => setNewName(null)}>×</Button>
+              <div className="grid gap-2">
+                <div className="flex items-start gap-1.5 text-xs">
+                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">New: <b>{newName}</b></span>
+                  <Button variant="ghost" icon aria-label="Pick an existing entity" title="Pick an existing entity" onClick={() => setNewName(null)}>×</Button>
+                </div>
+                <Labeled title="Kind">
+                  <Select aria-label="Kind" value={newKind} onChange={(event) => setNewKind(event.target.value as EntityKind)}>
+                    {Object.entries(KIND_TITLE).map(([kind, title]) => <option key={kind} value={kind}>{title}</option>)}
+                  </Select>
+                </Labeled>
               </div>
             ) : (
               <EntityPicker onPick={setPicked} onCreate={setNewName} />
             )}
-            <div className="flex gap-1.5">
-              <Select className="min-w-0 flex-1" aria-label="Role" value={role} onChange={(event) => setRole(event.target.value as AddressRole)}>
-                {ROLES.map((item) => <option key={item} value={item}>{item === 'unknown' ? 'Role: unknown' : humanize(item)}</option>)}
-              </Select>
-              <ScopePicker me={me} value={scope} onChange={setScope} />
+            <div className={fieldGrid}>
+              <Labeled title="Role">
+                <Select aria-label="Role" value={role} onChange={(event) => setRole(event.target.value as AddressRole)}>
+                  {ROLES.map((item) => <option key={item} value={item}>{humanize(item)}</option>)}
+                </Select>
+              </Labeled>
+              <Labeled title="Who sees it">
+                <ScopePicker me={me} value={scope} onChange={setScope} />
+              </Labeled>
             </div>
             <ProvenanceFields value={provenance} onChange={setProvenance} />
             <div className="flex gap-1.5">

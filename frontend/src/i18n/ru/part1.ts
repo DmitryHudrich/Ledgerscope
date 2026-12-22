@@ -168,8 +168,6 @@ export const part1: Record<string, string> = {
   'view ×': 'вид ×',
   'Dragging an entity onto another relates them. Turn off to move entities.': 'Перетаскивание entity на другую создаёт связь между ними. Выключите, чтобы двигать entity.',
   'Dragging moves entities. Hold Alt and drag to relate them.': 'Перетаскивание двигает entity. Зажмите Alt и перетащите, чтобы создать связь.',
-  'Drag to relate: on': 'Связь перетаскиванием: вкл',
-  'Drag to relate: off': 'Связь перетаскиванием: выкл',
   'No entities among these addresses yet': 'Среди этих адресов пока нет entity',
   'Transfers hidden ×': 'Переводы скрыты ×',
   'Taint layer': 'Слой заражения',

@@ -4,11 +4,12 @@ import type { ChainInfo } from '../../api/types';
 import { labelSourceApi, type LabelSources } from '../../api/account';
 import type { LabelFetch } from '../../lib/useLabelFetch';
 import { displayAddress } from '../../lib/chain';
-import { formatRelative, shortAddress } from '../../lib/format';
+import { formatRelative } from '../../lib/format';
 import { CopyAddress } from '../CopyAddress';
 import { IconSearch } from '../Icons';
 import { FormError, errorText } from '../Modal';
 import { Button, Checkbox, PanelSection, PanelTitle, cx, focusRing } from '../ui';
+import { addressName, isLabelHidden } from '../../lib/labelDisplay';
 
 interface Props {
   chains: ChainInfo[];
@@ -80,6 +81,7 @@ export function LabelSourcesPanel({ chains, chainId, canvasAddresses, selectedAd
   const groups = useMemo(() => {
     const byAddress = new Map<string, LabelSources['labels']>();
     for (const label of data?.labels ?? []) {
+      if (isLabelHidden(label.address, label.value)) continue;
       const list = byAddress.get(label.address);
       if (list) list.push(label);
       else byAddress.set(label.address, [label]);
@@ -236,7 +238,7 @@ export function LabelSourcesPanel({ chains, chainId, canvasAddresses, selectedAd
                   onChange={() => toggle(address)}
                 />
                 <span className="font-mono-ui text-[11px] text-text-muted" title={displayAddress(address)}>
-                  {shortAddress(displayAddress(address), 8, 6)}
+                  {addressName(address, 8, 6)}
                 </span>
                 <CopyAddress address={address} className="ml-0.5" />
               </div>

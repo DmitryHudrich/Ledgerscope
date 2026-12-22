@@ -28,8 +28,7 @@ import {
   type RelationKind,
   type Risk,
 } from '../../api/registry';
-import { displayAddress } from '../../lib/chain';
-import { formatRelative, shortAddress } from '../../lib/format';
+import { formatRelative } from '../../lib/format';
 import { FormError, errorText } from '../Modal';
 import { IconChevron, IconHighlight, IconLock, IconPencil, IconSameValue, IconSearch } from '../Icons';
 import { Button, Field as FormField, FieldLabel, Input, cx, focusRing } from '../ui';
@@ -48,6 +47,7 @@ import {
   percent,
   useDebounced,
 } from './common';
+import { addressName } from '../../lib/labelDisplay';
 
 export interface CanvasBridge {
   valueAddresses: (field: string, value: string) => string[];
@@ -318,7 +318,7 @@ function BatchFailures({ batch }: { batch: AddressBatch | null }) {
       {summary && <span className="text-text-secondary">{summary}</span>}
       {batch.failed.map((item) => (
         <span key={`${item.chain_id}:${item.address}`} className="text-critical [overflow-wrap:anywhere]">
-          {shortAddress(item.address, 8, 6)}: {item.error}
+          {addressName(item.address, 8, 6)}: {item.error}
         </span>
       ))}
     </div>
@@ -671,7 +671,7 @@ function EntityCard({ me, id, categories, fields, chains, defaultChain, chainNam
                 title={item.target.address ?? ''}
                 onClick={() => onFocusAddress(item.chain_id, item.target.address ?? '')}
               >
-                {shortAddress(displayAddress(item.target.address ?? ''), 8, 6)}
+                {addressName(item.target.address ?? '', 8, 6)}
               </button>
               <span className="min-w-0 truncate text-text-muted">{item.role !== 'unknown' ? humanize(item.role) : ''}</span>
               <span className="col-span-2 text-[10px] text-text-muted @[26rem]:col-span-1 @[26rem]:whitespace-nowrap @[26rem]:text-xs">
@@ -937,7 +937,7 @@ function FactForm({ me, entity, field, onDone, onCancel }: {
 const MAX_SELECTION_ENTITIES = 10;
 const MAX_SELECTION_PAIRS = (MAX_SELECTION_ENTITIES * (MAX_SELECTION_ENTITIES - 1)) / 2;
 
-function RelationEditor({ me, relation, onDone, onCancel }: {
+export function RelationEditor({ me, relation, onDone, onCancel }: {
   me: Me;
   relation: Relation;
   onDone: () => void;

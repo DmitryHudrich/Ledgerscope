@@ -22,6 +22,7 @@ import type { GraphEntitiesState } from '../lib/useGraphEntities';
 import { CopyAddress } from './CopyAddress';
 import { errorText } from './Modal';
 import { Badge, Button, Input, PanelSection, PanelTitle, cx } from './ui';
+import { addressName } from '../lib/labelDisplay';
 
 const MAX_TRANSFERS = 50_000;
 
@@ -437,7 +438,7 @@ function EntityCard({ graph, open, onCanvas, edges, hidden, highlighted, onUnhig
                       disabled={!onCanvas.has(member.id)}
                       onClick={() => onCenter(member.id)}
                     >
-                      {shortAddress(member.id, 8, 6)}
+                      {addressName(member.id, 8, 6)}
                     </button>
                     <CopyAddress address={member.id} />
                     <span className="text-text-muted">{member.role.replace(/_/g, ' ')} · {member.path}{member.primary ? '' : ' · shared'}</span>

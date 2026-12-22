@@ -19,6 +19,133 @@ export function entityIdOf(nodeId: string): string | null {
   return isEntityNode(nodeId) ? nodeId.slice(ENTITY_PREFIX.length) : null;
 }
 
+const PEEK_LIMIT = 150;
+const PEEK_RING = 24;
+const PEEK_REACH = 90;
+
+export function peekedIds(model: GraphModel, focus: string): string[] {
+  return model.byId.has(focus) ? [focus, ...[...(model.neighbors.get(focus) ?? [])].slice(0, PEEK_LIMIT)] : [];
+}
+
+export function ringAround(known: ReadonlyMap<string, GraphNode>, members: GraphModel, focus: string, around: ReadonlySet<string>): ReadonlyMap<string, GraphNode> {
+  const centre = known.get(focus);
+  const added = members.nodes.filter((node) => around.has(node.id) && !known.has(node.id));
+  if (!centre || added.length === 0) return known;
+  const out = new Map(known);
+  let placed = 0;
+  for (let ring = 0; placed < added.length; ring += 1) {
+    const radius = 80 + ring * 46;
+    const room = Math.min(Math.floor((Math.PI * 2 * radius) / PEEK_RING), added.length - placed);
+    for (let index = 0; index < room; index += 1) {
+      const angle = ((index + (ring % 2) / 2) / room) * Math.PI * 2 - Math.PI / 2;
+      const node = added[placed + index];
+      out.set(node.id, { ...node, x: centre.x + Math.cos(angle) * radius, y: centre.y + Math.sin(angle) * radius, fx: null, fy: null });
+    }
+    placed += room;
+  }
+  return out;
+}
+
+export function graftAround(known: ReadonlyMap<string, GraphNode>, members: GraphModel): ReadonlyMap<string, GraphNode> {
+  const out = new Map(known);
+  const shifts = new Map<string, { dx: number; dy: number }>();
+  let dx = 0;
+  let dy = 0;
+  for (const node of members.nodes) {
+    const at = known.get(node.id);
+    if (!at) continue;
+    const shift = { dx: at.x - node.x, dy: at.y - node.y };
+    shifts.set(node.id, shift);
+    dx += shift.dx;
+    dy += shift.dy;
+  }
+  if (shifts.size === 0) return known;
+  const mean = { dx: dx / shifts.size, dy: dy / shifts.size };
+  const queue = [...shifts.keys()];
+  for (let index = 0; index < queue.length; index += 1) {
+    const shift = shifts.get(queue[index]) ?? mean;
+    for (const near of members.neighbors.get(queue[index]) ?? []) {
+      if (shifts.has(near)) continue;
+      shifts.set(near, shift);
+      queue.push(near);
+    }
+  }
+  for (const node of members.nodes) {
+    if (known.has(node.id)) continue;
+    const shift = shifts.get(node.id) ?? mean;
+    out.set(node.id, { ...node, x: node.x + shift.dx, y: node.y + shift.dy, fx: null, fy: null });
+  }
+  return out;
+}
+
+export function routeTo(model: GraphModel, target: string, starts: Iterable<string>): string[] | null {
+  if (!model.byId.has(target)) return null;
+  const goals = new Set([...starts].filter((id) => model.byId.has(id)));
+  if (goals.has(target)) return [target];
+  const next = new Map<string, string | null>([[target, null]]);
+  const queue = [target];
+  for (let index = 0; index < queue.length; index += 1) {
+    const id = queue[index];
+    for (const near of model.neighbors.get(id) ?? []) {
+      if (next.has(near)) continue;
+      next.set(near, id);
+      if (goals.has(near)) {
+        const route: string[] = [];
+        for (let step: string | null = near; step !== null; step = next.get(step) ?? null) route.push(step);
+        return route;
+      }
+      queue.push(near);
+    }
+  }
+  return null;
+}
+
+const ROUTE_STEP = 130;
+const ROUTE_ANGLES = 24;
+
+export function placeRoute(known: ReadonlyMap<string, GraphNode>, members: GraphModel, route: readonly string[]): ReadonlyMap<string, GraphNode> {
+  if (!route.some((id) => !known.has(id))) return known;
+  const out = new Map(known);
+  const taken = members.nodes.flatMap((node) => known.get(node.id) ?? []);
+  for (let index = 1; index < route.length; index += 1) {
+    const from = out.get(route[index - 1]);
+    const node = members.byId.get(route[index]);
+    if (!from || !node || out.has(node.id)) continue;
+    let best = { x: from.x + ROUTE_STEP, y: from.y };
+    let room = -1;
+    for (let turn = 0; turn < ROUTE_ANGLES; turn += 1) {
+      const angle = (turn / ROUTE_ANGLES) * Math.PI * 2;
+      const x = from.x + Math.cos(angle) * ROUTE_STEP;
+      const y = from.y + Math.sin(angle) * ROUTE_STEP;
+      let clear = Infinity;
+      for (const other of taken) if (other.id !== from.id) clear = Math.min(clear, Math.hypot(other.x - x, other.y - y));
+      if (clear > room) {
+        room = clear;
+        best = { x, y };
+      }
+    }
+    const placed = { ...node, ...best, fx: null, fy: null };
+    out.set(node.id, placed);
+    taken.push(placed);
+  }
+  return out;
+}
+
+export function strayed(known: ReadonlyMap<string, GraphNode>, model: GraphModel, focus: string, at: { x: number; y: number }, zoom: number): boolean {
+  const from = known.get(focus);
+  if (!from) return true;
+  const reach = PEEK_REACH / zoom;
+  return [focus, ...(model.neighbors.get(focus) ?? [])].every((id) => {
+    const to = known.get(id);
+    if (!to) return true;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const length = dx * dx + dy * dy;
+    const along = length === 0 ? 0 : Math.max(0, Math.min(1, ((at.x - from.x) * dx + (at.y - from.y) * dy) / length));
+    return Math.hypot(at.x - from.x - dx * along, at.y - from.y - dy * along) > reach;
+  });
+}
+
 function mergeFlows(into: Map<string, AssetFlow>, flows: Iterable<AssetFlow>): void {
   for (const flow of flows) {
     const known = into.get(flow.key);
@@ -101,9 +228,8 @@ function toneOf(a: LinkTone, b: LinkTone): LinkTone {
   return 'mixed';
 }
 
-export function collapseByEntity(model: GraphModel, owner: Map<string, Owner>, only = false): GraphModel {
-  if (model.nodes.length === 0) return model;
-  if (owner.size === 0 && !only) return model;
+export function collapseByEntity(model: GraphModel, owner: Map<string, Owner>): GraphModel {
+  if (model.nodes.length === 0 || owner.size === 0) return model;
 
   const groups = new Map<string, { owner: Owner; members: GraphNode[] }>();
   for (const node of model.nodes) {
@@ -113,13 +239,13 @@ export function collapseByEntity(model: GraphModel, owner: Map<string, Owner>, o
     if (group) group.members.push(node);
     else groups.set(who.id, { owner: who, members: [node] });
   }
-  if (groups.size === 0 && !only) return model;
+  if (groups.size === 0) return model;
 
   const mapped = new Map<string, GraphNode>();
   const nodes: GraphNode[] = [];
   const supers = new Set<GraphNode>();
   for (const node of model.nodes) {
-    if (owner.has(node.id) || only) continue;
+    if (owner.has(node.id)) continue;
     const copy: GraphNode = {
       ...node,
       inCount: 0,

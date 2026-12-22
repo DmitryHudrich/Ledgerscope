@@ -1,5 +1,6 @@
 import type {
   ButtonHTMLAttributes,
+  CSSProperties,
   ComponentPropsWithoutRef,
   ElementType,
   HTMLAttributes,
@@ -94,6 +95,21 @@ export function RangeInput({ className, ...props }: InputHTMLAttributes<HTMLInpu
     <input
       type="range"
       className={cx('w-full accent-accent', focusRing, className)}
+      {...props}
+    />
+  );
+}
+
+export function PercentSlider({ value, className, style, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'min' | 'max' | 'step' | 'value'> & { value: number }) {
+  return (
+    <input
+      type="range"
+      min={0}
+      max={100}
+      step={5}
+      value={value}
+      className={cx('slider', focusRing, className)}
+      style={{ '--fill': `calc(${value}% + ${6 - value * 0.12}px)`, ...style } as CSSProperties}
       {...props}
     />
   );

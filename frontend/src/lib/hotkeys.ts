@@ -4,7 +4,7 @@ export type HotkeyId =
   | 'tool-select' | 'tool-text' | 'tool-arrow' | 'tool-rectangle' | 'tool-ellipse' | 'tool-pencil'
   | 'panel-addresses' | 'panel-advanced' | 'panel-timeline' | 'panel-filters' | 'panel-groups' | 'panel-legend'
   | 'panel-stats' | 'panel-tls' | 'panel-focus' | 'panel-draw' | 'panel-display'
-  | 'monitor' | 'transactions'
+  | 'monitor' | 'transactions' | 'entity-keep' | 'entity-keep-path'
   | 'export-png' | 'export-json'
   | 'save' | 'snapshot' | 'canvases'
   | 'entities' | 'claims' | 'registry' | 'labels-mine' | 'teams' | 'rpc' | 'tls-deanon';
@@ -30,6 +30,8 @@ export const HOTKEYS: Hotkey[] = [
   { id: 'freeze', combo: 'Space', title: 'Freeze or resume layout', group: 'View' },
   { id: 'unpin', combo: 'U', title: 'Unpin dragged nodes', group: 'View' },
   { id: 'mark-selection', combo: 'Shift+H', title: 'Mark or unmark the selection (manual trace)', group: 'View' },
+  { id: 'entity-keep', combo: 'Shift+E', title: 'Keep the selected addresses in the entity view', group: 'View' },
+  { id: 'entity-keep-path', combo: 'Alt+Shift+E', title: 'Keep the selected addresses and the path to them in the entity view', group: 'View' },
   { id: 'flow', combo: 'W', title: 'Flow animation', group: 'View' },
   { id: 'labels', combo: 'L', title: 'Cycle label mode', group: 'View' },
 
@@ -61,7 +63,7 @@ export const HOTKEYS: Hotkey[] = [
   { id: 'snapshot', combo: 'Ctrl+Shift+S', title: 'Snapshot', group: 'Canvas' },
   { id: 'canvases', combo: 'Ctrl+O', title: 'Open canvases', group: 'Canvas' },
 
-  { id: 'entities', combo: 'Alt+Shift+E', title: 'Entities', group: 'Registry' },
+  { id: 'entities', combo: 'Alt+Shift+O', title: 'Entities', group: 'Registry' },
   { id: 'claims', combo: 'Alt+Shift+R', title: 'Review queue', group: 'Registry' },
   { id: 'registry', combo: 'Alt+Shift+G', title: 'Registry settings', group: 'Registry' },
   { id: 'labels-mine', combo: 'Alt+Shift+L', title: 'My labels', group: 'Registry' },

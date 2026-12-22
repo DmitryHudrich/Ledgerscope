@@ -11,17 +11,25 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
-import { IconChevron, IconClose, IconDockBottom, IconDockCenter, IconDockLeft, IconDockRight, IconFloat, IconGrip } from '../Icons';
+import { IconChevron, IconClose, IconCopy, IconDockBottom, IconDockCenter, IconDockLeft, IconDockRight, IconFloat, IconGrip } from '../Icons';
 import { PinButton } from '../PinButton';
 import { TabOverflow } from './TabOverflow';
 import { Button, cx, focusRing } from '../ui';
 import {
   DOCK_LIMITS,
+  MAX_COPIES,
+  copiesIn,
+  copyOf,
+  homeOf,
+  isAttached,
+  isCenter,
   useDockStore,
   visibleTabs,
+  withCopies,
   type DockEdge,
   type DockGroup,
   type DockRect,
+  type DockSide,
   type DockSource,
   type DockStore,
   type DockTarget,
@@ -31,9 +39,14 @@ export interface DockWindow {
   id: string;
   title: string;
   icon: ReactNode;
-  render: () => ReactNode;
+  render: (copy: number) => ReactNode;
   onClose: () => void;
   keep?: boolean;
+  canvas?: boolean;
+}
+
+interface Tab extends DockWindow {
+  copy: number;
 }
 
 interface Props {
@@ -51,14 +64,18 @@ interface Size {
 
 interface Entry {
   group: DockGroup;
-  tabs: DockWindow[];
-  active: DockWindow;
+  tabs: Tab[];
+  active: Tab;
   style: CSSProperties;
   thickness: number;
   collapsed: boolean;
   rail: boolean;
   stacked: boolean;
   divided: boolean;
+  side: DockSide | null;
+  nested: boolean;
+  guests: Entry[];
+  content: DockRect | null;
 }
 
 interface Splitter {
@@ -73,6 +90,7 @@ interface Splitter {
 
 interface DragView {
   title: string;
+  copy: number;
   icon: ReactNode;
   group: string;
   x: number;
@@ -84,13 +102,13 @@ interface DragView {
 type ResizeDir = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
 const HANDLES: Array<[ResizeDir, string]> = [
-  ['n', 'left-2.5 right-2.5 top-0 h-1.5 cursor-ns-resize'],
-  ['s', 'bottom-0 left-2.5 right-2.5 h-1.5 cursor-ns-resize'],
-  ['e', 'bottom-2.5 right-0 top-2.5 w-1.5 cursor-ew-resize'],
-  ['w', 'bottom-2.5 left-0 top-2.5 w-1.5 cursor-ew-resize'],
-  ['nw', 'left-0 top-0 size-2.5 cursor-nwse-resize'],
-  ['ne', 'right-0 top-0 size-2.5 cursor-nesw-resize'],
-  ['sw', 'bottom-0 left-0 size-2.5 cursor-nesw-resize'],
+  ['n', 'left-2 right-2 top-0 h-1 cursor-ns-resize'],
+  ['s', 'bottom-0 left-2 right-2 h-1 cursor-ns-resize'],
+  ['e', 'bottom-2 right-0 top-2 w-1 cursor-ew-resize'],
+  ['w', 'bottom-2 left-0 top-2 w-1 cursor-ew-resize'],
+  ['nw', 'left-0 top-0 size-2 cursor-nwse-resize'],
+  ['ne', 'right-0 top-0 size-2 cursor-nesw-resize'],
+  ['sw', 'bottom-0 left-0 size-2 cursor-nesw-resize'],
 ];
 
 const EDGE_ICON: Record<DockEdge, (props: { size?: number }) => ReactNode> = {
@@ -100,14 +118,46 @@ const EDGE_ICON: Record<DockEdge, (props: { size?: number }) => ReactNode> = {
   center: IconDockCenter,
 };
 
-const SIDE_BORDER: Record<DockEdge, string> = {
+const SIDE_BORDER: Record<DockSide, string> = {
   left: 'border-r',
   right: 'border-l',
+  top: 'border-b',
   bottom: 'border-t',
-  center: '',
 };
 
-const SPLIT_BAND = 0.25;
+const HEADER = 20;
+
+function copyMark(copy: number): ReactNode {
+  return copy > 1 ? <span data-no-i18n>{` ${copy}`}</span> : null;
+}
+
+const SASH = 4;
+
+function nearestSide(x: number, y: number, box: DockRect, sides: readonly DockSide[], limit: number, header: number): DockSide | null {
+  const distance: Record<DockSide, number> = {
+    left: x - box.x,
+    right: box.x + box.w - x,
+    top: Math.max(0, y - box.y - header),
+    bottom: box.y + box.h - y,
+  };
+  const band = (side: DockSide) => Math.min(limit, (side === 'left' || side === 'right' ? box.w : box.h) * 0.25);
+  const near = sides.filter((side) => distance[side] <= band(side)).sort((a, b) => distance[a] - distance[b]);
+  return near[0] ?? null;
+}
+
+function stripOf(box: DockRect, side: DockSide, group: DockGroup): DockRect {
+  if (side === 'left' || side === 'right') {
+    const w = Math.min(group.width, box.w / 2);
+    return { ...box, w, x: side === 'left' ? box.x : box.x + box.w - w };
+  }
+  const h = Math.min(group.height, box.h / 2);
+  return { ...box, h, y: side === 'top' ? box.y : box.y + box.h - h };
+}
+
+function halfOf(box: DockRect, side: DockSide): DockRect {
+  if (side === 'left' || side === 'right') return { ...box, w: box.w / 2, x: side === 'left' ? box.x : box.x + box.w / 2 };
+  return { ...box, h: box.h / 2, y: side === 'top' ? box.y : box.y + box.h / 2 };
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max));
@@ -191,8 +241,17 @@ export function DockArea({ store, windows, open, className, children }: Props) {
   const seen = useRef<Set<string>>(new Set(open));
 
   const openKey = open.join('|');
-  const openSet = useMemo(() => new Set(openKey ? openKey.split('|') : []), [openKey]);
-  const byId = useMemo(() => new Map(windows.map((window) => [window.id, window])), [windows]);
+  const opened = useMemo(() => new Set(openKey ? openKey.split('|') : []), [openKey]);
+  const openSet = useMemo(() => withCopies(layout, opened), [layout, opened]);
+  const allWindows = useMemo(() => windows.flatMap((window): Tab[] => [
+    { ...window, copy: 1 },
+    ...copiesIn(layout, window.id).map((id) => ({ ...window, id, copy: copyOf(id) })),
+  ]), [layout, windows]);
+  const byId = useMemo(() => new Map(allWindows.map((window) => [window.id, window])), [allWindows]);
+  const close = (window: Tab) => {
+    if (window.copy > 1 || copiesIn(layout, window.id).length > 0) store.dispatch({ type: 'remove', id: window.id });
+    else window.onClose();
+  };
 
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -207,24 +266,31 @@ export function DockArea({ store, windows, open, className, children }: Props) {
   }, []);
 
   useLayoutEffect(() => {
-    for (const id of openSet) {
+    for (const id of opened) {
       if (!seen.current.has(id)) store.dispatch({ type: 'activate', id });
     }
-    seen.current = new Set(openSet);
-  }, [openSet, store]);
+    seen.current = new Set(opened);
+  }, [opened, store]);
 
   const entries = useMemo(() => {
     const docked: Record<DockEdge, Entry[]> = { left: [], right: [], bottom: [], center: [] };
     const floating: Entry[] = [];
+    const attached: Entry[] = [];
     for (const group of layout.groups) {
       const visible = visibleTabs(group, openSet);
-      const tabs = visible.tabs.map((id) => byId.get(id)).filter((window): window is DockWindow => !!window);
+      const tabs = visible.tabs.map((id) => byId.get(id)).filter((window): window is Tab => !!window);
       const active = (visible.active && byId.get(visible.active)) || tabs[0];
       if (!active) continue;
-      const center = group.mode === 'docked' && group.edge === 'center';
-      const entry: Entry = { group, tabs, active, style: {}, thickness: 0, collapsed: !center && layout.collapsed.includes(group.id), rail: false, stacked: false, divided: false };
+      const center = isCenter(group);
+      const side = isAttached(group) ? group.side : group.mode === 'floating' || group.edge === 'center' ? null : group.edge;
+      const entry: Entry = { group, tabs, active, style: {}, thickness: 0, collapsed: !center && layout.collapsed.includes(group.id), rail: false, stacked: false, divided: false, side, nested: false, guests: [], content: null };
       if (group.mode === 'floating') floating.push(entry);
-      else docked[group.edge].push(entry);
+      else if (!isAttached(group)) docked[group.edge].push(entry);
+      else if (homeOf(layout, openSet, group).root) attached.push(entry);
+      else {
+        entry.side = group.edge === 'center' ? 'right' : group.edge;
+        docked[group.edge].push(entry);
+      }
     }
 
     interface Column {
@@ -285,8 +351,8 @@ export function DockArea({ store, windows, open, className, children }: Props) {
               perShare,
               columns: null,
               style: edge === 'bottom'
-                ? { bottom: 0, height: thick, left: cursor - 3, width: 6 }
-                : { [edge]: offset, width: thick, top: cursor - 3, height: 6 },
+                ? { bottom: 0, height: thick, left: cursor - SASH / 2, width: SASH }
+                : { [edge]: offset, width: thick, top: cursor - SASH / 2, height: SASH },
             });
           }
           previous = entry;
@@ -328,7 +394,7 @@ export function DockArea({ store, windows, open, className, children }: Props) {
             next: entry,
             perShare,
             columns: null,
-            style: { left, width, top: top - 3, height: 6 },
+            style: { left, width, top: top - SASH / 2, height: SASH },
           });
         }
         previous = entry;
@@ -342,7 +408,7 @@ export function DockArea({ store, windows, open, className, children }: Props) {
           next: list[0],
           perShare: perSpan,
           columns: { a: previousColumn.col, b: col, span: previousColumn.span },
-          style: { left: left - 3, width: 6, top: area.y, height: area.h },
+          style: { left: left - SASH / 2, width: SASH, top: area.y, height: area.h },
         });
       }
       previousColumn = { col, span, first: list[0] };
@@ -352,22 +418,74 @@ export function DockArea({ store, windows, open, className, children }: Props) {
       const rect = fitRect(entry.group.rect, size);
       entry.style = { left: rect.x, top: rect.y, width: rect.w, height: entry.collapsed ? COLLAPSED.header : rect.h, zIndex: entry.group.z };
     }
+    const placed = new Map([...docked.left, ...docked.right, ...docked.bottom, ...docked.center, ...floating].map((entry) => [entry.group.id, entry]));
+    const inner = new Map(attached.map((entry) => [entry.group.id, entry]));
+    const children = new Map<string, Entry[]>();
+    const nested: Entry[] = [];
+    for (const entry of attached) {
+      const { parents, root } = homeOf(layout, openSet, entry.group);
+      const host = root && placed.get(root.group.id);
+      if (!root || !host || host.collapsed || host.active.id !== root.tab) continue;
+      const parent = parents.map((group) => inner.get(group.id)).find((candidate) => !!candidate && !candidate.collapsed) ?? host;
+      entry.nested = true;
+      nested.push(entry);
+      host.guests.push(entry);
+      children.set(parent.group.id, [...(children.get(parent.group.id) ?? []), entry]);
+    }
+    const carve = (list: Entry[], cell: DockRect): DockRect => {
+      const rest = { ...cell };
+      for (const guest of list) {
+        const side = guest.side ?? 'right';
+        const upright = side === 'left' || side === 'right';
+        const room = upright ? rest.w : rest.h;
+        const wanted = guest.collapsed
+          ? upright ? COLLAPSED.rail : COLLAPSED.header
+          : upright ? Math.max(guest.group.width, DOCK_LIMITS.minWidth) : Math.max(guest.group.height, DOCK_LIMITS.minHeight);
+        const thick = Math.round(Math.min(wanted, Math.max(room / 2, room - 160)));
+        const own: DockRect = upright
+          ? { x: side === 'left' ? rest.x : rest.x + rest.w - thick, y: rest.y, w: thick, h: rest.h }
+          : { x: rest.x, y: side === 'top' ? rest.y : rest.y + rest.h - thick, w: rest.w, h: thick };
+        if (upright) {
+          rest.w -= thick;
+          if (side === 'left') rest.x += thick;
+        } else {
+          rest.h -= thick;
+          if (side === 'top') rest.y += thick;
+        }
+        guest.thickness = thick;
+        guest.rail = guest.collapsed && upright;
+        const left = carve(children.get(guest.group.id) ?? [], own);
+        guest.style = { left: left.x, top: left.y, width: left.w, height: left.h };
+      }
+      return rest;
+    };
+    for (const host of placed.values()) {
+      if (host.guests.length === 0) continue;
+      const { width, height } = host.style;
+      if (typeof width !== 'number' || typeof height !== 'number') continue;
+      const frame = host.group.mode === 'floating';
+      const beside = host.side === 'bottom';
+      const borderX = frame ? 2 : Number(host.side === 'left' || host.side === 'right') + Number(host.divided || (beside && host.stacked));
+      const borderY = frame ? 2 : Number(beside) + Number(!beside && host.stacked);
+      host.content = carve(children.get(host.group.id) ?? [], { x: 0, y: 0, w: Math.max(0, width - borderX), h: Math.max(0, height - borderY - HEADER) });
+    }
     return {
       docked: [...docked.left, ...docked.right, ...docked.bottom],
       center: docked.center,
+      attached: nested,
       floating,
       splitters,
       area,
       insets: { left: total.left, right: total.right, bottom: total.bottom },
     };
-  }, [byId, layout.collapsed, layout.groups, openSet, size]);
+  }, [byId, layout, openSet, size]);
 
-  const activeKey = [...entries.docked, ...entries.center, ...entries.floating].map((entry) => entry.active.id).join('|');
+  const activeKey = [...entries.docked, ...entries.attached, ...entries.center, ...entries.floating].map((entry) => entry.active.id).join('|');
   const contents = useMemo(() => {
     const map = new Map<string, ReactNode>();
     for (const id of activeKey ? activeKey.split('|') : []) {
       const window = byId.get(id);
-      if (window && !window.keep) map.set(id, window.render());
+      if (window && !window.keep) map.set(id, window.render(window.copy));
     }
     return map;
   }, [activeKey, byId]);
@@ -394,7 +512,7 @@ export function DockArea({ store, windows, open, className, children }: Props) {
     }
     return slot;
   };
-  const kept = windows.filter((window) => window.keep && openSet.has(window.id));
+  const kept = allWindows.filter((window) => window.keep && openSet.has(window.id));
 
   const topZ = entries.floating.reduce((max, entry) => Math.max(max, entry.group.z), 0);
 
@@ -437,6 +555,7 @@ export function DockArea({ store, windows, open, className, children }: Props) {
     const startY = event.clientY;
     const offsetX = startX - frameBox.left;
     const offsetY = startY - frameBox.top;
+    const splits = !!shown.canvas;
     const movesFrame = 'group' in source && group.mode === 'floating';
     const startRect = fitRect(group.rect, size);
     let started = false;
@@ -454,68 +573,58 @@ export function DockArea({ store, windows, open, className, children }: Props) {
           preview: targetFrame ? relative(targetFrame.getBoundingClientRect(), rootBox) : null,
         };
       }
-      const px = clientX - rootBox.left;
-      if (px <= DOCK_LIMITS.edgeZone || px >= rootBox.width - DOCK_LIMITS.edgeZone) {
-        const side: DockEdge = px <= DOCK_LIMITS.edgeZone ? 'left' : 'right';
-        return { target: { kind: 'edge', edge: side }, preview: edgePreview(side, group) };
-      }
+      const x = clientX - rootBox.left;
+      const y = clientY - rootBox.top;
+      const zone = DOCK_LIMITS.edgeZone;
+      const outer: DockEdge | null = x <= zone ? 'left' : x >= rootBox.width - zone ? 'right' : y >= rootBox.height - zone ? 'bottom' : null;
+      if (outer) return { target: { kind: 'edge', edge: outer }, preview: edgePreview(outer, group) };
+      const nothing = { target: null, preview: null };
       for (const node of document.elementsFromPoint(clientX, clientY)) {
         const hit = node.closest<HTMLElement>('[data-dock-group]');
         if (!hit || !root.contains(hit)) continue;
         const hitId = hit.dataset.dockGroup;
         if (!hitId || (hitId === group.id && ('group' in source || entry.tabs.length < 2))) continue;
+        const box = relative(hit.getBoundingClientRect(), rootBox);
+        if (box.w <= 0 || box.h <= 0) continue;
         const centerHit = entries.center.find((candidate) => candidate.group.id === hitId);
-        if (centerHit) {
-          const box = relative(hit.getBoundingClientRect(), rootBox);
-          if (box.w <= 0 || box.h <= 0) continue;
-          const fx = (clientX - rootBox.left - box.x) / box.w;
-          const fy = (clientY - rootBox.top - box.y) / box.h;
-          const sides = [
-            { side: 'left', distance: fx },
-            { side: 'right', distance: 1 - fx },
-            { side: 'top', distance: fy },
-            { side: 'bottom', distance: 1 - fy },
-          ].sort((x, y) => x.distance - y.distance);
-          const nearest = sides[0];
-          if (nearest.distance > SPLIT_BAND) return { target: null, preview: null };
-          const { col } = centerHit.group;
-          if (nearest.side === 'left' || nearest.side === 'right') {
-            const after = nearest.side === 'right';
-            return {
-              target: { kind: 'edge', edge: 'center', col: after ? col + 1 : col, newCol: true },
-              preview: { ...box, x: after ? box.x + box.w / 2 : box.x, w: box.w / 2 },
-            };
+        const host = centerHit ?? entries.attached.find((candidate) => candidate.group.id === hitId);
+        if (host) {
+          if (splits && !centerHit) continue;
+          const body = !splits && centerHit ? hit.querySelector<HTMLElement>('[data-dock-body]') : null;
+          const room = body ? relative(body.getBoundingClientRect(), rootBox) : box;
+          const side = nearestSide(x, y, room, ['left', 'right', 'top', 'bottom'], DOCK_LIMITS.attachBand, body ? 0 : HEADER);
+          if (!side) return nothing;
+          if (!splits) {
+            const anchor = 'window' in source && host.active.id === source.window ? host.tabs.find((tab) => tab.id !== source.window) : host.active;
+            if (!anchor) return nothing;
+            return { target: { kind: 'attach', host: anchor.id, side, before: null }, preview: stripOf(room, side, group) };
+          }
+          const { col } = host.group;
+          if (side === 'left' || side === 'right') {
+            return { target: { kind: 'edge', edge: 'center', col: side === 'right' ? col + 1 : col, newCol: true }, preview: halfOf(box, side) };
           }
           const siblings = entries.center.filter((candidate) => candidate.group.col === col);
           const at = siblings.findIndex((candidate) => candidate.group.id === hitId);
-          const after = nearest.side === 'bottom';
           return {
-            target: { kind: 'edge', edge: 'center', col, before: after ? siblings[at + 1]?.group.id ?? null : hitId },
-            preview: { ...box, y: after ? box.y + box.h / 2 : box.y, h: box.h / 2 },
+            target: { kind: 'edge', edge: 'center', col, before: side === 'bottom' ? siblings[at + 1]?.group.id ?? null : hitId },
+            preview: halfOf(box, side),
           };
         }
-        if (hitId === group.id) continue;
-        const hitGroup = entries.docked.find((entry) => entry.group.id === hitId)?.group;
-        const siblings = entries.docked.filter((candidate) => candidate.group.edge === hitGroup?.edge && candidate.group.col === hitGroup.col);
+        const beside = entries.docked.find((candidate) => candidate.group.id === hitId)?.group;
+        if (!beside) continue;
+        const siblings = entries.docked.filter((candidate) => candidate.group.edge === beside.edge && candidate.group.col === beside.col);
         const at = siblings.findIndex((candidate) => candidate.group.id === hitId);
-        if (at < 0) continue;
-        const edge = siblings[at].group.edge;
-        const box = relative(hit.getBoundingClientRect(), rootBox);
-        const after = edge === 'bottom' ? clientX - rootBox.left > box.x + box.w / 2 : clientY - rootBox.top > box.y + box.h / 2;
-        const half: DockRect = edge === 'bottom'
-          ? { ...box, x: after ? box.x + box.w / 2 : box.x, w: box.w / 2 }
-          : { ...box, y: after ? box.y + box.h / 2 : box.y, h: box.h / 2 };
-        const before = after ? siblings[at + 1]?.group.id ?? null : hitId;
-        return { target: { kind: 'edge', edge, before, col: siblings[at].group.col }, preview: half };
+        const side = nearestSide(x, y, box, beside.edge === 'bottom' ? ['left', 'right'] : ['top', 'bottom'], DOCK_LIMITS.dropBand, HEADER);
+        if (!side) return nothing;
+        const after = side === 'right' || side === 'bottom';
+        return {
+          target: { kind: 'edge', edge: beside.edge, before: after ? siblings[at + 1]?.group.id ?? null : hitId, col: beside.col },
+          preview: halfOf(box, side),
+        };
       }
-      const x = clientX - rootBox.left;
-      const y = clientY - rootBox.top;
-      const zone = DOCK_LIMITS.edgeZone;
       const { area } = entries;
       const inCenter = entries.center.length === 0 && x >= area.x && x <= area.x + area.w && y >= area.y && y <= area.y + area.h;
-      const edge: DockEdge | null = x <= zone ? 'left' : x >= rootBox.width - zone ? 'right' : y >= rootBox.height - zone ? 'bottom' : inCenter ? 'center' : null;
-      if (!edge) return { target: null, preview: null };
-      return { target: { kind: 'edge', edge }, preview: edgePreview(edge, group) };
+      return inCenter ? { target: { kind: 'edge', edge: 'center' }, preview: edgePreview('center', group) } : nothing;
     };
 
     const moved = (clientX: number, clientY: number): DockRect => ({
@@ -530,7 +639,7 @@ export function DockArea({ store, windows, open, className, children }: Props) {
         if (!started && Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 4) return;
         started = true;
         const { preview } = targetAt(moveEvent.clientX, moveEvent.clientY);
-        setDrag({ title: shown.title, icon: shown.icon, group: group.id, x: moveEvent.clientX, y: moveEvent.clientY, ghost: !movesFrame, preview });
+        setDrag({ title: shown.title, copy: shown.copy, icon: shown.icon, group: group.id, x: moveEvent.clientX, y: moveEvent.clientY, ghost: !movesFrame, preview });
         if (movesFrame) store.dispatch({ type: 'rect', group: group.id, rect: moved(moveEvent.clientX, moveEvent.clientY) });
       },
       (endEvent) => {
@@ -616,11 +725,14 @@ export function DockArea({ store, windows, open, className, children }: Props) {
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
-    const { group, thickness } = entry;
+    const { group, thickness, side } = entry;
+    const upright = side === 'left' || side === 'right';
     const startX = event.clientX;
     const startY = event.clientY;
     const delta = (moveEvent: PointerEvent) => (
-      group.edge === 'left' ? moveEvent.clientX - startX : group.edge === 'right' ? startX - moveEvent.clientX : startY - moveEvent.clientY
+      side === 'left' ? moveEvent.clientX - startX
+        : side === 'right' ? startX - moveEvent.clientX
+          : side === 'top' ? moveEvent.clientY - startY : startY - moveEvent.clientY
     );
     track(
       event,
@@ -628,7 +740,7 @@ export function DockArea({ store, windows, open, className, children }: Props) {
       (endEvent) => {
         if (!endEvent) store.dispatch({ type: 'size', group: group.id, size: thickness });
       },
-      group.edge === 'bottom' ? 'ns-resize' : 'ew-resize',
+      upright ? 'ew-resize' : 'ns-resize',
     );
   };
 
@@ -667,14 +779,14 @@ export function DockArea({ store, windows, open, className, children }: Props) {
 
   const resizeWithKeyboard = (event: ReactKeyboardEvent<HTMLElement>, entry: Entry) => {
     const step = event.shiftKey ? 64 : 16;
-    const grow: Record<DockEdge, Record<string, number>> = {
+    const grow: Record<DockSide, Record<string, number>> = {
       left: { ArrowRight: step, ArrowLeft: -step },
       right: { ArrowLeft: step, ArrowRight: -step },
       bottom: { ArrowUp: step, ArrowDown: -step },
-      center: {},
+      top: { ArrowDown: step, ArrowUp: -step },
     };
-    if (entry.group.edge === 'center') return;
-    const change = grow[entry.group.edge][event.key];
+    if (!entry.side) return;
+    const change = grow[entry.side][event.key];
     if (change === undefined) return;
     event.preventDefault();
     store.dispatch({ type: 'size', group: entry.group.id, size: entry.thickness + change });
@@ -685,18 +797,25 @@ export function DockArea({ store, windows, open, className, children }: Props) {
     store.dispatch({
       type: 'drop',
       source: { group: group.id },
-      target: group.mode === 'floating' ? { kind: 'edge', edge: group.edge } : { kind: 'float', rect: group.rect },
+      target: group.mode === 'floating'
+        ? group.host !== undefined && group.side !== undefined ? { kind: 'attach', host: group.host, side: group.side, before: null } : { kind: 'edge', edge: group.edge }
+        : { kind: 'float', rect: group.rect },
     });
   };
 
-  const renderFrame = (entry: Entry) => {
-    const { group, tabs, active } = entry;
+  const renderFrame = (entry: Entry): ReactNode => {
+    const { group, tabs, active, side } = entry;
+    const attached = entry.nested;
+    const upright = side === 'left' || side === 'right';
     const floating = group.mode === 'floating';
     const pinned = layout.pinned.includes(active.id);
     const single = tabs.length === 1;
     const DockIcon = EDGE_ICON[group.edge];
-    const center = !floating && group.edge === 'center';
+    const center = isCenter(group);
     const dragging = drag?.group === group.id;
+    const bodyStyle: CSSProperties = entry.content
+      ? { left: entry.content.x, top: entry.content.y, width: entry.content.w, height: entry.content.h }
+      : { inset: 0 };
     const expand = () => store.dispatch({ type: 'toggleCollapse', group: group.id });
 
     if (entry.rail) {
@@ -705,7 +824,7 @@ export function DockArea({ store, windows, open, className, children }: Props) {
           key={group.id}
           data-dock-group={group.id}
           aria-label={active.title}
-          className={cx('pointer-events-auto absolute flex min-h-0 flex-col items-center overflow-hidden bg-surface-1 border-hairline', group.edge === 'bottom' ? 'border-r border-t' : cx(SIDE_BORDER[group.edge], entry.stacked && 'border-t'))}
+          className={cx('pointer-events-auto absolute flex min-h-0 flex-col items-center overflow-hidden border-hairline', attached ? 'bg-plane' : 'bg-surface-1', !attached && side === 'bottom' ? 'border-r border-t' : cx(side && SIDE_BORDER[side], entry.stacked && 'border-t', entry.divided && 'border-l'))}
           style={entry.style}
         >
           <button
@@ -719,7 +838,7 @@ export function DockArea({ store, windows, open, className, children }: Props) {
             onClick={expand}
           >
             <span className="grid size-3 flex-none place-content-center [&_svg]:size-3">{active.icon}</span>
-            <span className="text-[11px] font-semibold uppercase tracking-[0.08em] [writing-mode:vertical-rl]">{active.title}</span>
+            <span className="text-[11px] font-semibold uppercase tracking-[0.08em] [writing-mode:vertical-rl]">{active.title}{copyMark(active.copy)}</span>
           </button>
         </section>
       );
@@ -732,10 +851,10 @@ export function DockArea({ store, windows, open, className, children }: Props) {
         aria-label={active.title}
         className={cx(
           'pointer-events-auto absolute flex min-h-0 flex-col overflow-hidden',
-          center ? 'bg-plane' : 'bg-surface-1',
+          center || attached ? 'bg-plane' : 'bg-surface-1',
           floating
             ? 'animate-drawer-in rounded-ui-lg border border-hairline shadow-pop'
-            : cx('border-hairline', SIDE_BORDER[group.edge], entry.stacked && (group.edge === 'bottom' ? 'border-l' : 'border-t'), entry.divided && 'border-l'),
+            : cx('border-hairline', side && SIDE_BORDER[side], entry.stacked && (!attached && side === 'bottom' ? 'border-l' : 'border-t'), entry.divided && 'border-l'),
           dragging && drag?.ghost && 'opacity-60',
         )}
         style={entry.style}
@@ -787,18 +906,18 @@ export function DockArea({ store, windows, open, className, children }: Props) {
                     store.dispatch({ type: 'activate', id: window.id });
                   }}
                   onAuxClick={(event) => {
-                    if (event.button === 1) window.onClose();
+                    if (event.button === 1) close(window);
                   }}
                 >
                   <span className="grid size-3 flex-none place-content-center [&_svg]:size-3">{window.icon}</span>
-                  <span className="truncate">{window.title}</span>
+                  <span className="truncate">{window.title}{copyMark(window.copy)}</span>
                 </button>
               );
             })}
           </div>
           <TabOverflow tabs={tabs} activeId={active.id} onPick={(id) => store.dispatch({ type: 'activate', id })} />
           <div className="flex flex-none items-center [&_button]:!size-[18px] [&_svg]:!size-3">
-            {!center && <PinButton pinned={pinned} onToggle={() => store.dispatch({ type: 'pin', id: active.id })} />}
+            {!center && !attached && <PinButton pinned={pinned} onToggle={() => store.dispatch({ type: 'pin', id: active.id })} />}
             {!center && <Button
               variant="ghost"
               icon
@@ -809,6 +928,11 @@ export function DockArea({ store, windows, open, className, children }: Props) {
             >
               <IconChevron size={14} className={entry.collapsed ? undefined : 'rotate-180'} />
             </Button>}
+            {copiesIn(layout, active.id).length < MAX_COPIES - 1 && (
+              <Button variant="ghost" icon onClick={() => store.dispatch({ type: 'duplicate', id: active.id })} aria-label="Duplicate panel" title="Duplicate panel">
+                <IconCopy size={14} />
+              </Button>
+            )}
             <Button
               variant="ghost"
               icon
@@ -818,18 +942,23 @@ export function DockArea({ store, windows, open, className, children }: Props) {
             >
               {floating ? <DockIcon size={14} /> : <IconFloat size={14} />}
             </Button>
-            <Button variant="ghost" icon onClick={active.onClose} aria-label={`Close ${active.title}`} title="Close">
+            <Button variant="ghost" icon onClick={() => close(active)} aria-label={`Close ${active.title}`} title="Close">
               <IconClose size={14} />
             </Button>
           </div>
         </header>
-        {!entry.collapsed && (active.keep ? (
-          <div key={`slot:${active.id}`} ref={slotOf(active.id)} className="relative min-h-0 flex-1 overflow-hidden" />
-        ) : (
-          <div className="quiet-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-            {contents.get(active.id)}
+        {!entry.collapsed && (
+          <div className="relative min-h-0 flex-1 overflow-hidden">
+            {active.keep ? (
+              <div key={`slot:${active.id}`} ref={slotOf(active.id)} data-dock-body="" className="absolute overflow-hidden" style={bodyStyle} />
+            ) : (
+              <div data-dock-body="" className="quiet-scroll absolute flex flex-col overflow-y-auto overscroll-contain" style={bodyStyle}>
+                {contents.get(active.id)}
+              </div>
+            )}
+            {entry.guests.map(renderFrame)}
           </div>
-        ))}
+        )}
         {entry.collapsed || center ? null : floating ? (
           <>
             {HANDLES.map(([dir, place]) => (
@@ -853,13 +982,14 @@ export function DockArea({ store, windows, open, className, children }: Props) {
             role="separator"
             tabIndex={0}
             aria-label={`Resize ${active.title}`}
-            aria-orientation={group.edge === 'bottom' ? 'horizontal' : 'vertical'}
+            aria-orientation={upright ? 'vertical' : 'horizontal'}
             aria-valuenow={entry.thickness}
             className={cx(
               'group absolute z-10 touch-none outline-none',
-              group.edge === 'bottom' && 'inset-x-0 top-0 h-1.5 cursor-ns-resize',
-              group.edge === 'left' && 'inset-y-0 right-0 w-1.5 cursor-ew-resize',
-              group.edge === 'right' && 'inset-y-0 left-0 w-1.5 cursor-ew-resize',
+              side === 'bottom' && 'inset-x-0 top-0 h-1 cursor-ns-resize',
+              side === 'top' && 'inset-x-0 bottom-0 h-1 cursor-ns-resize',
+              side === 'left' && 'inset-y-0 right-0 w-1 cursor-ew-resize',
+              side === 'right' && 'inset-y-0 left-0 w-1 cursor-ew-resize',
             )}
             onPointerDown={(event) => startDockResize(event, entry)}
             onKeyDown={(event) => resizeWithKeyboard(event, entry)}
@@ -868,9 +998,10 @@ export function DockArea({ store, windows, open, className, children }: Props) {
               aria-hidden="true"
               className={cx(
                 'absolute bg-transparent transition-colors group-hover:bg-accent group-focus-visible:bg-accent',
-                group.edge === 'bottom' && 'inset-x-0 top-0 h-px',
-                group.edge === 'left' && 'inset-y-0 right-0 w-px',
-                group.edge === 'right' && 'inset-y-0 left-0 w-px',
+                side === 'bottom' && 'inset-x-0 top-0 h-px',
+                side === 'top' && 'inset-x-0 bottom-0 h-px',
+                side === 'left' && 'inset-y-0 right-0 w-px',
+                side === 'right' && 'inset-y-0 left-0 w-px',
               )}
             />
           </div>
@@ -916,7 +1047,6 @@ export function DockArea({ store, windows, open, className, children }: Props) {
       {size.w > 0 && (
         <div className="pointer-events-none absolute inset-0 z-0">
           {entries.center.map(renderFrame)}
-          {entries.splitters.filter((splitter) => splitter.edge === 'center').map(renderSplitter)}
         </div>
       )}
       {children}
@@ -924,7 +1054,7 @@ export function DockArea({ store, windows, open, className, children }: Props) {
         <>
           <div className="pointer-events-none absolute inset-0 z-12">
             {entries.docked.map(renderFrame)}
-            {entries.splitters.filter((splitter) => splitter.edge !== 'center').map(renderSplitter)}
+            {entries.splitters.map(renderSplitter)}
           </div>
           <div className="pointer-events-none absolute inset-0 z-25">{entries.floating.map(renderFrame)}</div>
         </>
@@ -943,10 +1073,10 @@ export function DockArea({ store, windows, open, className, children }: Props) {
           style={{ left: drag.x + 12, top: drag.y + 10 }}
         >
           {drag.icon}
-          {drag.title}
+          {drag.title}{copyMark(drag.copy)}
         </div>
       )}
-      {kept.map((window) => createPortal(window.render(), hostOf(window.id), window.id))}
+      {kept.map((window) => createPortal(window.render(window.copy), hostOf(window.id), window.id))}
     </main>
   );
 }

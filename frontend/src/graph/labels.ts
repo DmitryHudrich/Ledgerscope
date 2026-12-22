@@ -1,5 +1,5 @@
 import type { AddressLabel } from '../api/types';
-import { shortAddress } from '../lib/format';
+import { addressName } from '../lib/labelDisplay';
 
 export interface LabelledAddress {
   id: string;
@@ -14,7 +14,7 @@ export function getPrimarySystemLabel(
 }
 
 export function getNodeDisplayName(node: LabelledAddress): string {
-  return getPrimarySystemLabel(node.systemLabels)?.value ?? shortAddress(node.id, 6, 4);
+  return getPrimarySystemLabel(node.systemLabels)?.value ?? addressName(node.id, 6, 4);
 }
 
 export function truncateCanvasLabel(value: string, maxLength = 24): string {

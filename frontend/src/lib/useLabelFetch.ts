@@ -9,7 +9,7 @@ const POLL_MS = 1500;
 const DEBOUNCE_MS = 600;
 const LIVE_MS = 4000;
 
-const IDLE: RefetchProgress = { running: false, provider: null, total: 0, done: 0, failed: 0, note: null };
+const IDLE: RefetchProgress = { running: false, paused: false, provider: null, total: 0, done: 0, failed: 0, note: null };
 
 interface Options {
   chainId: number | null;
@@ -23,14 +23,12 @@ export interface LabelFetch {
   progress: RefetchProgress;
   error: string | null;
   fetchLabels: (addresses: string[], options?: { force?: boolean; provider?: string }) => Promise<void>;
-  dismiss: () => void;
-  visible: boolean;
+  skipPending: () => void;
 }
 
 export function useLabelFetch({ chainId, signedIn, auto, canvasAddresses, onStored }: Options): LabelFetch {
   const [progress, setProgress] = useState<RefetchProgress>(IDLE);
   const [error, setError] = useState<string | null>(null);
-  const [dismissed, setDismissed] = useState(true);
   const asked = useRef<{ chainId: number | null; seen: Set<string> }>({ chainId: null, seen: new Set() });
   const unsupported = useRef<number | null>(null);
   const wasRunning = useRef(false);
@@ -48,12 +46,10 @@ export function useLabelFetch({ chainId, signedIn, auto, canvasAddresses, onStor
       }
       if (latest) {
         setProgress(latest);
-        setDismissed(false);
       }
       setError(null);
     } catch (cause) {
       setError(errorText(cause));
-      setDismissed(false);
     }
   }, [chainId]);
 
@@ -117,10 +113,7 @@ export function useLabelFetch({ chainId, signedIn, auto, canvasAddresses, onStor
     const timer = window.setTimeout(() => {
       for (const address of fresh) asked.current.seen.add(address);
       labelSourceApi.fetch(chainId, fresh, { force: false })
-        .then((next) => {
-          setProgress(next);
-          if (next.running) setDismissed(false);
-        })
+        .then(setProgress)
         .catch(() => {
           unsupported.current = chainId;
         });
@@ -128,13 +121,9 @@ export function useLabelFetch({ chainId, signedIn, auto, canvasAddresses, onStor
     return () => window.clearTimeout(timer);
   }, [auto, signedIn, chainId, canvasAddresses, running]);
 
-  const dismiss = useCallback(() => {
-    setDismissed(true);
-    setError(null);
+  const skipPending = useCallback(() => {
+    for (const address of addressesRef.current) asked.current.seen.add(address);
   }, []);
 
-  const finishedWithTrouble = !running && (progress.failed > 0 || !!progress.note || error !== null);
-  const visible = !dismissed && (running || finishedWithTrouble);
-
-  return { progress, error, fetchLabels, dismiss, visible };
+  return { progress, error, fetchLabels, skipPending };
 }

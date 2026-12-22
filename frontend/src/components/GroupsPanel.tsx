@@ -3,10 +3,11 @@ import { BlockSpanText } from './BlockSpanText';
 
 import type { GraphEdge } from '../api/types';
 import { displayAddress } from '../lib/chain';
-import { formatCount, formatTimestamp, formatUnits, shortAddress } from '../lib/format';
+import { formatCount, formatTimestamp, formatUnits } from '../lib/format';
 import { GROUP_COLORS, groupStats, type GraphGroup } from '../lib/groups';
 import { IconChevron, IconEye, IconEyeOff, IconTarget } from './Icons';
 import { Badge, Button, PanelSection, PanelTitle, cx, focusRing } from './ui';
+import { addressName } from '../lib/labelDisplay';
 
 interface Props {
   groups: GraphGroup[];
@@ -241,7 +242,7 @@ export function GroupsPanel({
             </div>
             {(showAllHidden ? hiddenList : hiddenList.slice(0, HIDDEN_PREVIEW)).map((id) => (
               <div key={id} className="flex items-center justify-between gap-2 pl-2 text-[11px]">
-                <span className="truncate font-mono-ui text-text-secondary" title={displayAddress(id)}>{shortAddress(displayAddress(id), 8, 6)}</span>
+                <span className="truncate font-mono-ui text-text-secondary" title={displayAddress(id)}>{addressName(id, 8, 6)}</span>
                 <Button variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => onShowNode(id)}>Show</Button>
               </div>
             ))}

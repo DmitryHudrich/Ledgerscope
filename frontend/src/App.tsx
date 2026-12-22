@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { ApiError, RpcConfirmationRequired, canvasContext, fetchChains, fetchCoverage, fetchGraph, fetchHead, fetchHistogram, fetchTaint, setCanvasContext } from './api/client';
 import { canvasApi, isUserLabelSource, labelApi, type SourcedLabel, type CanvasInfo, type CanvasVersion, type Me, type OwnerRequest, type UserLabel } from './api/account';
@@ -19,7 +19,7 @@ import { EntitiesPanel, InterplayPanel } from './components/EntityPanels';
 import { mergeGraphs, mergeTraces, withoutTaint } from './lib/mergeGraph';
 import { readTrace, writeTrace } from './lib/traceSettings';
 import { useGraphEntities } from './lib/useGraphEntities';
-import { collapseByEntity, entityIdOf, entityNodeId, isEntityNode } from './graph/entityView';
+import { collapseByEntity, entityIdOf, entityNodeId, isEntityNode, peekedIds, graftAround, placeRoute, ringAround, routeTo, strayed } from './graph/entityView';
 import { DetailsDrawer } from './components/DetailsDrawer';
 import { EdgeInspector } from './components/ContextInspector';
 import { MultiInspector } from './components/multi/MultiInspector';
@@ -34,7 +34,6 @@ import { createDockStore, isShown, useDockStore, type DockLayout } from './compo
 import { RailMenu, type RailGroup, type RailEntry } from './components/RailMenu';
 import { AnnotatePanel } from './components/AnnotatePanel';
 import { FocusControl } from './components/FocusControl';
-import { TxSheet } from './components/TxSheet';
 import { useAddressForm } from './lib/useAddressForm';
 import { readCanvasState, writeCanvasState } from './lib/persist';
 import { findHotkey, hotkeyLabel, type HotkeyId } from './lib/hotkeys';
@@ -42,13 +41,12 @@ import { WORKSPACE_PANELS, WORKSPACE_TITLES, WorkspacePanelBody, type WorkspaceP
 import { BlockRangePanel } from './components/BlockRangePanel';
 import { Timeline, type BlockBounds } from './components/Timeline';
 import { AddressForm } from './components/AddressForm';
-import { IndexedStrip } from './components/IndexedStrip';
 import { TopBar } from './components/TopBar';
 import { getFilterActivity } from './components/filterActivity';
 import { RpcConfirm } from './components/RpcConfirm';
 import { CommandPalette, type Command } from './components/CommandPalette';
-import { DisplayPanel } from './components/DisplayPanel';
-import { readViewSettings, writeViewSettings } from './lib/viewSettings';
+import { ViewPanel, type Toggle } from './components/ViewPanel';
+import { readViewSettings, writeViewSettings, type PerView, type ViewKind } from './lib/viewSettings';
 import { ShortcutsHelp } from './components/ShortcutsHelp';
 import { CanvasSearch } from './components/CanvasSearch';
 import { searchNodes } from './lib/nodeSearch';
@@ -59,7 +57,10 @@ import { CanvasesDialog } from './components/account/CanvasesDialog';
 import { InfoDialog } from './components/account/InfoDialog';
 import { LabelsDialog } from './components/account/LabelsDialog';
 import { LabelSourcesPanel } from './components/account/LabelSourcesPanel';
-import { LabelFetchIndicator } from './components/LabelFetchIndicator';
+import { LabelTable } from './components/labels/LabelTable';
+import { TasksPanel } from './components/tasks/TasksPanel';
+import { RawPanel, type RawFocus } from './components/raw/RawPanel';
+import { useTasks } from './lib/useTasks';
 import { useLabelFetch } from './lib/useLabelFetch';
 import { RpcNodesPanel } from './components/account/RpcNodesPanel';
 import { RpcDiscoveryIndicator } from './components/RpcDiscoveryIndicator';
@@ -74,14 +75,17 @@ import { NodeRegistry } from './components/registry/NodeRegistry';
 import { EntityRegistryPanel } from './components/registry/EntityRegistryPanel';
 import { ClaimsPanel } from './components/registry/ClaimsPanel';
 import { RegistrySettingsDialog } from './components/registry/RegistrySettingsDialog';
-import { registryApi, type AddressInfo, type EntityRef, type GraphEntity } from './api/registry';
+import { registryApi, type AddressInfo, type EntityRef, type GraphEntity, type Relation } from './api/registry';
 import { RelateEntities } from './components/multi/EntitySummary';
 import { ReportDialog, type ReportMode } from './components/ReportDialog';
 import { Modal, errorText } from './components/Modal';
 import { MonitorPanel } from './components/monitor/MonitorPanel';
-import { BuildProgress } from './components/monitor/BuildProgress';
-import { ScanProgress } from './components/monitor/ScanProgress';
-import { Button, Panel, cx } from './components/ui';
+import { Button, Panel } from './components/ui';
+import { KeptAddresses } from './components/KeptAddresses';
+import { useEntityViewSettings } from './lib/entityViewSettings';
+import { RawGraphPanel, type Mirror, type RawIds } from './components/raw/RawGraphPanel';
+import { RelationPanel } from './components/registry/RelationPanel';
+import { RawTxDetails } from './components/raw/RawTxDetails';
 import { GraphCanvas, type CanvasEntityLink, type CanvasLayout, type GraphHandle } from './graph/GraphCanvas';
 import { createHoverBus } from './graph/hoverBus';
 import { DEFAULT_ANNOTATION_STYLE, type Annotation, type AnnotationStyle, type AnnotationTool } from './graph/annotations';
@@ -124,6 +128,7 @@ import { IconEyeOff, IconFocus } from './components/Icons';
 import { formatRelative } from './lib/format';
 import { useMonitor, type Health } from './lib/useMonitor';
 import { readPalette, useTheme, type VizPalette } from './lib/theme';
+import { addressName, applyLabelDisplay, clearLabelMarks, mainLabel, reloadLabelMarks, setDisplayChain, useLabelDisplay } from './lib/labelDisplay';
 
 const INITIAL_SELECTION: BlockBounds = { from: 21_000_000, to: 21_000_010 };
 const FALLBACK_LIMITS = { maxDepth: 5, maxRoots: 64, maxBlocks: Number.POSITIVE_INFINITY };
@@ -134,7 +139,6 @@ function readAnnotations(): Annotation[] {
 }
 
 const WORKSPACE_ICONS: Record<WorkspacePanel, React.ReactNode> = {
-  display: <IconEye />,
   addresses: <IconSearch />,
   advanced: <IconFit />,
   timeline: <IconTimeline />,
@@ -164,8 +168,31 @@ const CANVAS_CAMERA_KEY: Record<CanvasKind, string | undefined> = {
 };
 const NO_ANNOTATIONS: Annotation[] = [];
 const NO_GROUPS: GraphGroup[] = [];
+const NO_PEEK: string[] = [];
+const NO_LINKS: CanvasEntityLink[] = [];
+
+function pairKey(a: string, b: string): string {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+const VIEW_PANELS_KEY = 'ledgerscope:view-panels:v1';
+const VIEW_PANEL_ID: Record<ViewKind, string> = { graph: 'view-graph', timeline: 'view-timeline', entities: 'view-entities', rawgraph: 'view-rawgraph' };
+const VIEW_PANEL_TITLE: Record<ViewKind, string> = { graph: 'Graph settings', timeline: 'Timeline settings', entities: 'Entity view settings', rawgraph: 'Raw graph settings' };
+const VIEW_KINDS: ViewKind[] = ['graph', 'timeline', 'entities', 'rawgraph'];
+const PEEK_TRAIL = 4;
 const canvasHover = createHoverBus();
 const ignoreAnnotations = () => undefined;
+const ignoreRawModel = () => undefined;
+
+function DetailsHost({ onHosts }: { onHosts: (change: (current: HTMLElement[]) => HTMLElement[]) => void }) {
+  const host = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    onHosts((current) => [...current, element]);
+    return () => onHosts((current) => current.filter((item) => item !== element));
+  }, [onHosts]);
+  return <div ref={host} className="h-full overflow-y-auto overscroll-contain" />;
+}
 
 const DOCK_DEFAULTS: DockLayout = {
   groups: [
@@ -175,7 +202,17 @@ const DOCK_DEFAULTS: DockLayout = {
     { id: 'workspace', tabs: [...WORKSPACE_PANELS], active: 'addresses', mode: 'floating', edge: 'left', col: 0, width: 300, height: 240, share: 1, span: 1, rect: { x: 8, y: 6, w: 300, h: 640 }, z: 1 },
     { id: 'inspector', tabs: ['inspector'], active: 'inspector', mode: 'docked', edge: 'right', col: 0, width: 264, height: 280, share: 1, span: 1, rect: { x: 100_000, y: 8, w: 300, h: 600 }, z: 2 },
     { id: 'monitor', tabs: ['monitor'], active: 'monitor', mode: 'docked', edge: 'bottom', col: 0, width: 420, height: 220, share: 1, span: 1, rect: { x: 100_000, y: 8, w: 520, h: 640 }, z: 3 },
+    { id: 'tasks', tabs: ['tasks'], active: 'tasks', mode: 'floating', edge: 'right', col: 0, width: 340, height: 320, share: 1, span: 1, rect: { x: 100_000, y: 8, w: 380, h: 480 }, z: 8 },
+    { id: 'labeltable', tabs: ['labeltable'], active: 'labeltable', mode: 'floating', edge: 'bottom', col: 0, width: 760, height: 420, share: 1, span: 1, rect: { x: 340, y: 40, w: 780, h: 580 }, z: 9 },
     { id: 'transactions', tabs: ['transactions'], active: 'transactions', mode: 'docked', edge: 'bottom', col: 0, width: 420, height: 220, share: 1, span: 1, rect: { x: 100_000, y: 100_000, w: 820, h: 320 }, z: 4 },
+    { id: 'rawgraph', tabs: ['rawgraph'], active: 'rawgraph', mode: 'floating', edge: 'bottom', col: 0, width: 760, height: 420, share: 1, span: 1, rect: { x: 360, y: 60, w: 900, h: 560 }, z: 10 },
+    { id: 'rawnode', tabs: ['rawnode'], active: 'rawnode', mode: 'floating', edge: 'right', col: 0, width: 420, height: 420, share: 1, span: 1, rect: { x: 100_000, y: 60, w: 440, h: 560 }, z: 11 },
+    { id: 'rawtx', tabs: ['rawtx'], active: 'rawtx', mode: 'floating', edge: 'right', col: 0, width: 440, height: 420, share: 1, span: 1, rect: { x: 100_000, y: 100, w: 480, h: 600 }, z: 12 },
+    { id: 'relation', tabs: ['relation'], active: 'relation', mode: 'floating', edge: 'right', col: 0, width: 340, height: 320, share: 1, span: 1, rect: { x: 100_000, y: 80, w: 360, h: 320 }, z: 13 },
+    { id: 'view-graph', tabs: ['view-graph'], active: 'view-graph', mode: 'floating', edge: 'right', col: 0, width: 280, height: 320, share: 1, span: 1, rect: { x: 320, y: 60, w: 280, h: 340 }, z: 13 },
+    { id: 'view-timeline', tabs: ['view-timeline'], active: 'view-timeline', mode: 'floating', edge: 'right', col: 0, width: 280, height: 320, share: 1, span: 1, rect: { x: 360, y: 100, w: 280, h: 340 }, z: 14 },
+    { id: 'view-entities', tabs: ['view-entities'], active: 'view-entities', mode: 'floating', edge: 'right', col: 0, width: 280, height: 320, share: 1, span: 1, rect: { x: 400, y: 140, w: 280, h: 340 }, z: 15 },
+    { id: 'view-rawgraph', tabs: ['view-rawgraph'], active: 'view-rawgraph', mode: 'floating', edge: 'right', col: 0, width: 280, height: 320, share: 1, span: 1, rect: { x: 440, y: 180, w: 280, h: 340 }, z: 16 },
   ],
   pinned: ['transactions'],
   collapsed: [],
@@ -183,6 +220,15 @@ const DOCK_DEFAULTS: DockLayout = {
 
 const dockStore = createDockStore(DOCK_DEFAULTS, 'ledgerscope:dock:v2');
 const OUTLINES_KEY = 'ledgerscope:entity-outlines:v1';
+
+function readViewPanels(): ViewKind[] {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(VIEW_PANELS_KEY) ?? '[]');
+    return Array.isArray(raw) ? VIEW_KINDS.filter((kind) => raw.includes(kind)) : [];
+  } catch {
+    return [];
+  }
+}
 
 function readOutlines(): { all: boolean; ids: Set<string> } {
   try {
@@ -198,6 +244,27 @@ function readOutlines(): { all: boolean; ids: Set<string> } {
 
 const OPEN_PANELS_KEY = 'ledgerscope:open-panels:v1';
 const MONITOR_OPEN_KEY = 'ledgerscope:monitor-open:v1';
+const TASKS_OPEN_KEY = 'ledgerscope:tasks-open:v1';
+const LABEL_TABLE_OPEN_KEY = 'ledgerscope:label-table-open:v1';
+const RAW_GRAPH_OPEN_KEY = 'ledgerscope:raw-graph-open:v1';
+
+const TRANSACTIONS_OPEN_KEY = 'ledgerscope:transactions-open:v1';
+
+function readTransactionsOpen(): boolean {
+  try {
+    return localStorage.getItem(TRANSACTIONS_OPEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function readRawGraphOpen(): boolean {
+  try {
+    return localStorage.getItem(RAW_GRAPH_OPEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function readOpenPanels(): WorkspacePanel[] {
   try {
@@ -207,6 +274,22 @@ function readOpenPanels(): WorkspacePanel[] {
     return [...new Set(raw.filter((id): id is WorkspacePanel => typeof id === 'string' && known.has(id)))];
   } catch {
     return [];
+  }
+}
+
+function readTasksOpen(): boolean {
+  try {
+    return localStorage.getItem(TASKS_OPEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function readLabelTableOpen(): boolean {
+  try {
+    return localStorage.getItem(LABEL_TABLE_OPEN_KEY) === '1';
+  } catch {
+    return false;
   }
 }
 
@@ -347,6 +430,11 @@ export default function App() {
   const [chainsLoaded, setChainsLoaded] = useState(false);
 
   const [response, setResponse] = useState<GraphResponse | null>(null);
+  const [rawFocus, setRawFocus] = useState<RawFocus | null>(null);
+  const [rawDetails, setRawDetails] = useState(false);
+  const [rawKnown, setRawKnown] = useState<RawIds>(() => ({ nodes: new Set(), links: new Set() }));
+  const rawGraphCanvas = useRef<GraphHandle | null>(null);
+  const [rawNodeHosts, setRawNodeHosts] = useState<HTMLElement[]>([]);
   const [taintLayer, setTaintLayer] = useState<GraphResponse | null>(null);
   const [traceSeeds, setTraceSeeds] = useState<string[] | null>(null);
   const updateGraphs = useCallback((update: (graph: GraphResponse) => GraphResponse) => {
@@ -381,7 +469,7 @@ export default function App() {
   const selectedLinkId = selectedLinkIds.size === 1 ? [...selectedLinkIds][0] : null;
   const setSelectedLinkId = useCallback((id: string | null) => setSelectedLinkIds(id === null ? new Set() : new Set([id])), []);
   const [marked, setMarked] = useState<{ nodes: Set<string>; links: Set<string> }>(() => ({ nodes: new Set(persisted.markedNodes), links: new Set(persisted.markedLinks) }));
-  const initialView = useMemo(readViewSettings, []);
+  const initialView = useMemo(() => readViewSettings(readOutlines().all), []);
   const [traceMode, setTraceMode] = useState(persisted.traceMode);
   const hasMarks = marked.nodes.size > 0 || marked.links.size > 0;
   const [removedNodeIds, setRemovedNodeIds] = useState<Set<string>>(() => new Set());
@@ -392,22 +480,47 @@ export default function App() {
   const [annotations, setAnnotations] = useState<Annotation[]>(readAnnotations);
   const [annotationTool, setAnnotationTool] = useState<AnnotationTool>('select');
   const [annotationStyle, setAnnotationStyle] = useState<AnnotationStyle>(DEFAULT_ANNOTATION_STYLE);
-  const [labelMode, setLabelMode] = useState<LabelMode>(initialView.labelMode);
-  const [showFlow, setShowFlow] = useState(initialView.showFlow);
-  const [showTransfers, setShowTransfers] = useState(initialView.showTransfers);
-  const [showTaint, setShowTaint] = useState(initialView.showTaint);
-  const [autoFetchLabels, setAutoFetchLabels] = useState(initialView.autoFetchLabels);
-  const [showEntityLinks, setShowEntityLinks] = useState(initialView.showEntityLinks);
-  const [initialOutlines] = useState(readOutlines);
-  const [showEntityOutlines, setShowEntityOutlines] = useState(initialOutlines.all);
-  const [outlinedEntityIds, setOutlinedEntityIds] = useState<Set<string>>(initialOutlines.ids);
+  const [views, setViews] = useState(initialView.views);
+  const [activeView, setActiveView] = useState<ViewKind>(initialView.activeView);
+  const activeViewRef = useRef(activeView);
+  activeViewRef.current = activeView;
+  const viewSetters = useMemo(() => {
+    const of = <K extends keyof PerView>(key: K) => (next: PerView[K] | ((current: PerView[K]) => PerView[K])) => {
+      setViews((current) => {
+        const view = activeViewRef.current;
+        const value = typeof next === 'function' ? next(current[view][key]) : next;
+        return { ...current, [view]: { ...current[view], [key]: value } };
+      });
+    };
+    return { labelMode: of('labelMode'), showFlow: of('showFlow'), showTransfers: of('showTransfers'), showEntityLinks: of('showEntityLinks'), outlines: of('outlines') };
+  }, []);
+  const { labelMode, showFlow, showTransfers, showEntityLinks, outlines: showEntityOutlines } = views[activeView];
+  const { labelMode: setLabelMode, showFlow: setShowFlow, showTransfers: setShowTransfers, showEntityLinks: setShowEntityLinks, outlines: setShowEntityOutlines } = viewSetters;
+  const [viewPanels, setViewPanels] = useState(readViewPanels);
   useEffect(() => {
     try {
-      localStorage.setItem(OUTLINES_KEY, JSON.stringify({ all: showEntityOutlines, ids: [...outlinedEntityIds] }));
+      localStorage.setItem(VIEW_PANELS_KEY, JSON.stringify(viewPanels));
     } catch {
       return;
     }
-  }, [showEntityOutlines, outlinedEntityIds]);
+  }, [viewPanels]);
+  const openViewPanel = useCallback((kind: ViewKind) => {
+    setViewPanels((current) => (current.includes(kind) ? current : [...current, kind]));
+    dockStore.dispatch({ type: 'activate', id: VIEW_PANEL_ID[kind], reveal: true });
+  }, []);
+  const closeViewPanel = useCallback((kind: ViewKind) => setViewPanels((current) => current.filter((item) => item !== kind)), []);
+  const setViewOption = <K extends keyof PerView>(kind: ViewKind, key: K, value: PerView[K]) => setViews((current) => ({ ...current, [kind]: { ...current[kind], [key]: value } }));
+  const [showTaint, setShowTaint] = useState(initialView.showTaint);
+  const [autoFetchLabels, setAutoFetchLabels] = useState(initialView.autoFetchLabels);
+  const [initialOutlines] = useState(readOutlines);
+  const [outlinedEntityIds, setOutlinedEntityIds] = useState<Set<string>>(initialOutlines.ids);
+  useEffect(() => {
+    try {
+      localStorage.setItem(OUTLINES_KEY, JSON.stringify({ all: views.graph.outlines, ids: [...outlinedEntityIds] }));
+    } catch {
+      return;
+    }
+  }, [views.graph.outlines, outlinedEntityIds]);
   const [hiddenEntityIds, setHiddenEntityIds] = useState<Set<string>>(() => new Set());
   const [displayMode, setDisplayMode] = useState<DisplayMode>(initialView.displayMode);
   const [timeline, setTimeline] = useState(initialView.timeline);
@@ -418,10 +531,10 @@ export default function App() {
   const [blockFull, setBlockFull] = useState(initialView.blockFull);
   const [blockUniform, setBlockUniform] = useState(initialView.blockUniform);
   useEffect(() => {
-    writeViewSettings({ displayMode, timeline, entitiesView, graphView, blockStripes, blockNumbers, blockFull, blockUniform, labelMode, showFlow, showTransfers, showTaint, autoFetchLabels, showEntityLinks });
-  }, [displayMode, timeline, entitiesView, graphView, blockStripes, blockNumbers, blockFull, blockUniform, labelMode, showFlow, showTransfers, showTaint, autoFetchLabels, showEntityLinks]);
+    writeViewSettings({ displayMode, timeline, entitiesView, graphView, blockStripes, blockNumbers, blockFull, blockUniform, views, activeView, showTaint, autoFetchLabels });
+  }, [displayMode, timeline, entitiesView, graphView, blockStripes, blockNumbers, blockFull, blockUniform, views, activeView, showTaint, autoFetchLabels]);
   const collapsed = displayMode === 'entities';
-  const [linkTool, setLinkTool] = useState(true);
+  const [relationFocus, setRelationFocus] = useState<{ id: string; pairs: string[] } | null>(null);
   const [relating, setRelating] = useState<{ from: EntityRef; to: EntityRef } | null>(null);
   const [reportMode, setReportMode] = useState<ReportMode | null>(null);
   const [frozen, setFrozen] = useState(false);
@@ -429,14 +542,20 @@ export default function App() {
   const openPanelsRef = useRef(openPanels);
   openPanelsRef.current = openPanels;
   const [monitorOpen, setMonitorOpen] = useState(readMonitorOpen);
+  const [tasksOpen, setTasksOpen] = useState(readTasksOpen);
+  const [labelTableOpen, setLabelTableOpen] = useState(readLabelTableOpen);
+  const [rawGraphOpen, setRawGraphOpen] = useState(readRawGraphOpen);
   useEffect(() => {
     try {
       localStorage.setItem(OPEN_PANELS_KEY, JSON.stringify(openPanels));
       localStorage.setItem(MONITOR_OPEN_KEY, monitorOpen ? '1' : '0');
+      localStorage.setItem(TASKS_OPEN_KEY, tasksOpen ? '1' : '0');
+      localStorage.setItem(LABEL_TABLE_OPEN_KEY, labelTableOpen ? '1' : '0');
+      localStorage.setItem(RAW_GRAPH_OPEN_KEY, rawGraphOpen ? '1' : '0');
     } catch {
       return;
     }
-  }, [openPanels, monitorOpen]);
+  }, [openPanels, monitorOpen, tasksOpen, labelTableOpen, rawGraphOpen]);
   const pinned = useDockStore(dockStore, selectPinned);
   const pinnedRef = useRef(pinned);
   pinnedRef.current = pinned;
@@ -460,7 +579,7 @@ export default function App() {
   const isPinned = useCallback((id: string) => pinnedRef.current.includes(id), []);
   const openPanel = useCallback((id: WorkspacePanel) => {
     setOpenPanels((current) => (current.includes(id) ? current : [...current, id]));
-    dockStore.dispatch({ type: 'activate', id });
+    dockStore.dispatch({ type: 'activate', id, reveal: true });
   }, []);
   const showCanvas = useCallback((layout: CanvasKind, on: boolean) => {
     if (layout === 'graph') setGraphView(on);
@@ -508,11 +627,29 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [scanHidden, setScanHidden] = useState(false);
   const [canvasSearchOpen, setCanvasSearchOpen] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(readTransactionsOpen);
+  useEffect(() => {
+    try {
+      localStorage.setItem(TRANSACTIONS_OPEN_KEY, sheetOpen ? '1' : '0');
+    } catch {
+      return;
+    }
+  }, [sheetOpen]);
   const [sheetScope, setSheetScope] = useState<string | null>(null);
   const [sheetLinkScope, setSheetLinkScope] = useState<string | null>(null);
+  const openRawTx = useCallback((tx: RawFocus) => {
+    setRawFocus({ tx_hash: tx.tx_hash, block_number: tx.block_number });
+    dockStore.dispatch({ type: 'activate', id: 'rawtx', reveal: true });
+  }, []);
+  const inspectRaw = useCallback(() => {
+    setRawDetails(true);
+    dockStore.dispatch({ type: 'activate', id: 'rawnode' });
+  }, []);
+  useEffect(() => {
+    setRawFocus(null);
+    setRawDetails(false);
+  }, [chainId]);
   const addressForm = useAddressForm();
   const loadStartedAt = useRef(0);
 
@@ -522,11 +659,29 @@ export default function App() {
   const canvasHandles: Record<CanvasKind, { current: GraphHandle | null }> = { graph: graphCanvas, timeline: timelineCanvas, entities: entitiesCanvas };
   const focusedCanvas = useRef<CanvasKind>('graph');
   const openWindowsRef = useRef<string[]>([]);
+  const copyHandles = useRef(new Map<string, { current: GraphHandle | null }>());
+  const focusedCopy = useRef(1);
+  const copyHandle = (id: string, copy: number) => {
+    const key = `${id}~${copy}`;
+    const known = copyHandles.current.get(key);
+    if (known) return known;
+    const created: { current: GraphHandle | null } = { current: null };
+    copyHandles.current.set(key, created);
+    return created;
+  };
   const graph = useMemo(() => {
     const handleOf = (layout: CanvasKind) => canvasHandles[layout].current;
     const shown = (layout: CanvasKind) => isShown(dockStore.getState(), new Set(openWindowsRef.current), CANVAS_WINDOW[layout]);
     const order = (): CanvasKind[] => [focusedCanvas.current, ...CANVAS_KINDS.filter((layout) => layout !== focusedCanvas.current)];
+    const eachCopy = (run: (handle: GraphHandle) => void) => {
+      for (const [key, handle] of copyHandles.current) {
+        if (handle.current && isShown(dockStore.getState(), new Set(openWindowsRef.current), key)) run(handle.current);
+      }
+    };
     const primary = () => {
+      const copy = `${CANVAS_WINDOW[focusedCanvas.current]}~${focusedCopy.current}`;
+      const own = copyHandles.current.get(copy)?.current;
+      if (own && isShown(dockStore.getState(), new Set(openWindowsRef.current), copy)) return own;
       const layouts = order();
       const visible = layouts.find((layout) => shown(layout) && handleOf(layout));
       return visible ? handleOf(visible) : layouts.map(handleOf).find((handle) => handle) ?? null;
@@ -536,7 +691,10 @@ export default function App() {
       zoomBy: (factor) => primary()?.zoomBy(factor),
       centerOn: (id) => {
         for (const layout of CANVAS_KINDS) if (shown(layout)) handleOf(layout)?.centerOn(id);
+        rawGraphCanvas.current?.centerOn(id);
+        eachCopy((handle) => handle.centerOn(id));
       },
+      frame: (ids) => primary()?.frame(ids),
       reheat: () => {
         graphCanvas.current?.reheat();
         entitiesCanvas.current?.reheat();
@@ -628,7 +786,12 @@ export default function App() {
     () => (showTaint ? mergeGraphs(response, taintLayer) : response ? withoutTaint(response) : null),
     [response, showTaint, taintLayer],
   );
-  const visibleResponse = useMemo(() => (shownResponse ? withoutTxs(shownResponse, hidden.txs) : null), [hidden.txs, shownResponse]);
+  const labelDisplay = useLabelDisplay();
+  setDisplayChain(chainId);
+  const visibleResponse = useMemo(
+    () => (shownResponse ? applyLabelDisplay(withoutTxs(shownResponse, hidden.txs), chainId) : null),
+    [chainId, hidden.txs, labelDisplay, shownResponse],
+  );
   const rawModel = useMemo(() => {
     if (!visibleResponse) return EMPTY_MODEL;
     const previous = restored.current ?? (modelRef.current.nodes.length > 0 ? positionsOf(modelRef.current) : undefined);
@@ -638,6 +801,8 @@ export default function App() {
   useEffect(() => {
     if (rawModel.nodes.length > 0 && (response || roots.length === 0)) restored.current = null;
   }, [rawModel, response, roots.length]);
+  const graphBlocks = useMemo(() => new Map(rawModel.links.flatMap((link) => link.txs.map((tx) => [tx.tx_hash, tx.block_number] as const))), [rawModel]);
+  const graphHashes = useMemo(() => [...graphBlocks.keys()], [graphBlocks]);
   const addressModel = useMemo(() => withoutNodes(rawModel, hidden.nodes), [rawModel, hidden.nodes]);
   const entityAddresses = useMemo(() => addressModel.nodes.map((node) => node.id), [addressModel]);
   const graphEntities = useGraphEntities(chainId, entityAddresses, !!account.me && !publicView);
@@ -667,6 +832,7 @@ export default function App() {
     for (const entityId of hiddenEntityIds) for (const id of entityMembers.get(entityId) ?? []) ids.add(id);
     return ids;
   }, [entityMembers, hiddenEntityIds]);
+  const rawRemoved = useMemo(() => new Set([...hidden.nodes, ...entityHiddenNodes]), [hidden.nodes, entityHiddenNodes]);
   const shownAddressModel = useMemo(
     () => (entityHiddenNodes.size > 0 ? withoutNodes(addressModel, entityHiddenNodes) : addressModel),
     [addressModel, entityHiddenNodes],
@@ -678,12 +844,108 @@ export default function App() {
   const entitiesAvailable = !!account.me && !publicView && !!account.config?.enabled;
   const entitiesShown = entitiesView && entitiesAvailable;
   const entitiesNodes = useRef<ReadonlyMap<string, GraphModel['nodes'][number]>>(new Map());
+  const entityView = useEntityViewSettings(chainId);
+  const linkTool = entityView.relate;
+  const clickedBefore = useRef(selectedIds);
+  const entitiesDragged = useRef(new Map<string, GraphModel['nodes'][number]>());
+  const entityExtras = useMemo(() => {
+    const ids = new Set(entityView.kept);
+    if (entityView.unowned) for (const node of shownAddressModel.nodes) ids.add(node.id);
+    if (entityView.neighbors) {
+      for (const id of graphEntities.owner.keys()) for (const near of shownAddressModel.neighbors.get(id) ?? []) ids.add(near);
+    }
+    return ids;
+  }, [entityView.kept, entityView.neighbors, entityView.unowned, graphEntities.owner, shownAddressModel]);
+  const [peek, setPeek] = useState<string[]>(NO_PEEK);
+  const peekRef = useRef<string[]>(NO_PEEK);
+  peekRef.current = entityView.hover ? peek : NO_PEEK;
+  const peekPending = useRef<{ id: string; timer: number } | null>(null);
+  const peekSource = useRef(shownAddressModel);
+  peekSource.current = shownAddressModel;
+  const peekInput = useRef<{ shown: GraphModel; owner: unknown; extras: unknown; peek: string } | null>(null);
+  const entitiesSteady = useRef(false);
+  const probeEntities = useCallback((id: string | null, at: { x: number; y: number } | null, zoom: number, pressed = false) => {
+    const pending = peekPending.current;
+    if (pending && (pressed || pending.id !== id)) {
+      window.clearTimeout(pending.timer);
+      peekPending.current = null;
+    }
+    if (pressed) return;
+    const trail = peekRef.current;
+    const near = trail.filter((focus) => focus === id || (at !== null && !strayed(entitiesNodes.current, peekSource.current, focus, at, zoom)));
+    if (near.length < trail.length) setPeek(near.length > 0 ? near : NO_PEEK);
+    if (id === null) return;
+    const grow = () => setPeek((current) => [...current.filter((item) => item !== id), id].slice(-PEEK_TRAIL));
+    if (trail.length === 0) {
+      grow();
+      return;
+    }
+    if (id !== trail[trail.length - 1] && !peekPending.current) {
+      peekPending.current = { id, timer: window.setTimeout(() => { peekPending.current = null; grow(); }, 180) };
+    }
+  }, []);
+  useEffect(() => {
+    entitiesDragged.current.clear();
+  }, [chainId]);
+  useEffect(() => {
+    setPeek(NO_PEEK);
+  }, [chainId, entityView.hover]);
+  useEffect(() => {
+    if (chainId === null) return;
+    const known = new Set(entityView.held);
+    entityView.setHeld([...selectedIds].filter((id) => !isEntityNode(id) && (known.has(id) || (entitiesShown && entitiesNodes.current.has(id)))).sort());
+    if (selectedIds.size === 0) entityView.setRoute([]);
+    const before = clickedBefore.current;
+    clickedBefore.current = selectedIds;
+    const added = [...selectedIds].filter((id) => !before.has(id));
+    if (selectedIds.size === 0 || !entityView.click) entityView.setOpened([]);
+    else if (added.length === 1 && !isEntityNode(added[0]) && entitiesShown && entitiesNodes.current.has(added[0])) {
+      entityView.setOpened([...entityView.opened.filter((id) => id !== added[0]), added[0]]);
+    }
+  }, [chainId, selectedIds]);
   const entitiesModel = useMemo(() => {
     if (!entitiesShown) return EMPTY_MODEL;
-    const next = detachedModel(collapseByEntity(shownAddressModel, graphEntities.owner, true), entitiesNodes.current);
-    entitiesNodes.current = next.byId;
-    return next;
-  }, [entitiesShown, shownAddressModel, graphEntities.owner]);
+    const trail = [...new Set([...(entityView.click ? entityView.opened : NO_PEEK), ...(entityView.hover ? peek : NO_PEEK)])];
+    const trailKey = `${trail.join()}|${entityView.held.join()}|${entityView.route.join()}`;
+    const was = peekInput.current;
+    peekInput.current = { shown: shownAddressModel, owner: graphEntities.owner, extras: entityExtras, peek: trailKey };
+    const revealed = new Set([...trail.flatMap((id) => peekedIds(shownAddressModel, id)), ...entityView.held, ...entityView.route]);
+    const outside = shownAddressModel.nodes.filter((node) => !graphEntities.owner.has(node.id) && !entityExtras.has(node.id) && !revealed.has(node.id));
+    const members = withoutNodes(shownAddressModel, new Set(outside.map((node) => node.id)));
+    const sameGraph = !!was && was.shown === shownAddressModel && was.owner === graphEntities.owner && entitiesNodes.current.size > 0;
+    const graft = sameGraph && was.extras !== entityExtras && members.nodes.every((node) => Number.isFinite(node.x) && Number.isFinite(node.y));
+    if (!sameGraph) entitiesSteady.current = false;
+    else if (was.extras !== entityExtras) entitiesSteady.current = graft;
+    else if (was.peek !== trailKey) entitiesSteady.current = true;
+    for (const [id, node] of entitiesNodes.current) {
+      if (node.fx === undefined || node.fx === null) entitiesDragged.current.delete(id);
+      else entitiesDragged.current.set(id, node);
+    }
+    const seeds = new Map([...entitiesDragged.current, ...entitiesNodes.current]);
+    const ringed = trail.reduce<ReadonlyMap<string, GraphModel['nodes'][number]>>((known, id) => ringAround(known, members, id, new Set(peekedIds(shownAddressModel, id))), placeRoute(seeds, members, entityView.route));
+    return detachedModel(members, graft ? graftAround(ringed, members) : ringed);
+  }, [entitiesShown, shownAddressModel, graphEntities.owner, entityExtras, entityView.click, entityView.hover, entityView.held, entityView.opened, entityView.route, peek]);
+  useLayoutEffect(() => {
+    if (entitiesShown) entitiesNodes.current = entitiesModel.byId;
+  }, [entitiesModel, entitiesShown]);
+  const [entitiesTarget, setEntitiesTarget] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!entitiesTarget || !entitiesTarget.every((id) => entitiesModel.byId.has(id))) return;
+    entitiesCanvas.current?.frame(entitiesTarget);
+    setEntitiesTarget(null);
+  }, [entitiesModel, entitiesTarget]);
+  const revealInEntities = (id: string) => {
+    if (!entitiesShown) return;
+    const entityId = entityIdOf(id);
+    if (entityId) {
+      setEntitiesTarget((entityMembers.get(entityId) ?? []).filter((member) => shownAddressModel.byId.has(member)));
+      return;
+    }
+    const route = routeTo(shownAddressModel, id, graphEntities.owner.keys());
+    entityView.setRoute(route ?? [id]);
+    setEntitiesTarget(route ?? [id]);
+    if (!route && graphEntities.owner.size > 0) setNotice('No path from any entity to this address on the graph');
+  };
   const resolveFocus = useCallback((id: string): readonly string[] => {
     const entityId = entityIdOf(id);
     if (entityId) return entityMembers.get(entityId) ?? [];
@@ -692,35 +954,70 @@ export default function App() {
   }, [entityMembers, graphEntities.owner]);
   const entitiesInfo = useMemo(() => {
     const map = new Map<string, GraphEntity[]>();
-    for (const graph of graphEntities.data?.entities ?? []) map.set(entityNodeId(graph.entity.id), [graph]);
+    for (const graph of graphEntities.data?.entities ?? []) {
+      for (const id of entityMembers.get(graph.entity.id) ?? []) map.set(id, [...(map.get(id) ?? []), graph]);
+    }
     return map;
-  }, [graphEntities.data]);
+  }, [entityMembers, graphEntities.data]);
   const timelineNodes = useRef<ReadonlyMap<string, GraphModel['nodes'][number]>>(new Map());
   const timelineModel = useMemo(() => {
     if (!timeline) return EMPTY_MODEL;
     const next = detachedModel(model, timelineNodes.current);
-    timelineNodes.current = next.byId;
     return next;
   }, [model, timeline]);
-  const entityGroups = useMemo<GraphGroup[]>(() => {
-    if ((!showEntityOutlines && outlinedEntityIds.size === 0) || collapsed || publicView) return [];
+  useLayoutEffect(() => {
+    if (timeline) timelineNodes.current = timelineModel.byId;
+  }, [timeline, timelineModel]);
+  const entityColor = useMemo(() => {
+    const taken: GraphGroup[] = [];
+    const map = new Map<string, string>();
+    for (const graph of graphEntities.data?.entities ?? []) {
+      const color = nextGroupColor(taken);
+      taken.push({ id: graph.entity.id, name: graph.entity.name, color, nodes: [], txs: [], hidden: false });
+      map.set(graph.entity.id, color);
+    }
+    return map;
+  }, [graphEntities.data]);
+  const entityNodeColors = useMemo(() => {
+    const map = new Map<string, string[]>();
+    if (publicView) return map;
+    for (const [entityId, members] of entityMembers) {
+      const color = entityColor.get(entityId);
+      if (!color) continue;
+      map.set(entityNodeId(entityId), [color]);
+      for (const id of members) map.set(id, [...(map.get(id) ?? []), color]);
+    }
+    return map;
+  }, [entityColor, entityMembers, publicView]);
+  const outlinesOf = useCallback((wanted: (entityId: string) => boolean): GraphGroup[] => {
     const out: GraphGroup[] = [];
     for (const graph of graphEntities.data?.entities ?? []) {
-      if (!showEntityOutlines && !outlinedEntityIds.has(graph.entity.id)) continue;
+      if (!wanted(graph.entity.id)) continue;
       const nodes = (entityMembers.get(graph.entity.id) ?? []).filter((id) => !entityHiddenNodes.has(id));
       if (nodes.length === 0) continue;
       out.push({
         id: entityNodeId(graph.entity.id),
         name: graph.entity.name,
-        color: nextGroupColor(out),
+        color: entityColor.get(graph.entity.id) ?? nextGroupColor(out),
         nodes,
         txs: [],
         hidden: false,
       });
     }
     return out;
-  }, [displayMode, entityHiddenNodes, entityMembers, graphEntities.data, outlinedEntityIds, publicView, showEntityOutlines]);
-  const canvasGroups = useMemo(() => (entityGroups.length > 0 ? [...groups, ...entityGroups] : groups), [entityGroups, groups]);
+  }, [entityColor, entityHiddenNodes, entityMembers, graphEntities.data]);
+  const groupsFor = useCallback((all: boolean): GraphGroup[] => {
+    if (publicView) return groups;
+    const found = outlinesOf((id) => all || outlinedEntityIds.has(id));
+    return found.length > 0 ? [...groups, ...found] : groups;
+  }, [groups, outlinedEntityIds, outlinesOf, publicView]);
+  const graphGroups = useMemo(() => (collapsed ? groups : groupsFor(views.graph.outlines)), [collapsed, groups, groupsFor, views.graph.outlines]);
+  const timelineGroups = useMemo(() => (collapsed ? groups : groupsFor(views.timeline.outlines)), [collapsed, groups, groupsFor, views.timeline.outlines]);
+  const rawGroups = useMemo(() => groupsFor(views.rawgraph.outlines), [groupsFor, views.rawgraph.outlines]);
+  const entitiesGroups = useMemo(
+    () => (entitiesShown ? outlinesOf((id) => views.entities.outlines || outlinedEntityIds.has(id)) : NO_GROUPS),
+    [entitiesShown, outlinedEntityIds, outlinesOf, views.entities.outlines],
+  );
   const toggleEntityOutline = useCallback((id: string) => {
     setOutlinedEntityIds((current) => {
       const next = new Set(current);
@@ -789,32 +1086,50 @@ export default function App() {
       if (!from || !to || from === to) continue;
       const key = from < to ? `${from}|${to}` : `${to}|${from}`;
       const line = link.label;
+      const pair = pairKey(link.from, link.to);
       const known = bundles.get(key);
       if (known) {
         if (!known.lines.includes(line)) known.lines.push(line);
+        if (!known.pairs.includes(pair)) known.pairs.push(pair);
         known.relation = true;
       } else {
-        bundles.set(key, { id: key, from, to, lines: [line], relation: true });
+        bundles.set(key, { id: key, from, to, lines: [line], relation: true, pairs: [pair] });
       }
     }
     return [...bundles.values()];
   }, [graphEntities.data]);
+  const busiestMember = useCallback((entityId: string, shown: GraphModel): string | null => {
+    const members = (entityMembers.get(entityId) ?? []).filter((id) => shown.byId.has(id));
+    if (members.length === 0) return null;
+    return members.reduce((best, id) => ((shown.byId.get(id)?.degree ?? 0) > (shown.byId.get(best)?.degree ?? 0) ? id : best));
+  }, [entityMembers]);
   const canvasEntityLinks = useMemo<CanvasEntityLink[]>(() => {
-    if (!showEntityLinks || publicView) return [];
+    if (publicView) return [];
     return relationLinks((entityId) => {
       if (collapsed) {
         const id = entityNodeId(entityId);
         return model.byId.has(id) ? id : null;
       }
-      const members = entityMembers.get(entityId);
-      if (!members || members.length === 0) return null;
-      return members.reduce((best, id) => ((model.byId.get(id)?.degree ?? 0) > (model.byId.get(best)?.degree ?? 0) ? id : best));
+      return busiestMember(entityId, model);
     });
-  }, [collapsed, entityMembers, model, publicView, relationLinks, showEntityLinks]);
-  const entitiesLinks = useMemo<CanvasEntityLink[]>(() => relationLinks((entityId) => {
-    const id = entityNodeId(entityId);
-    return entitiesModel.byId.has(id) ? id : null;
-  }), [entitiesModel, relationLinks]);
+  }, [busiestMember, collapsed, model, publicView, relationLinks]);
+  const entitiesLinks = useMemo<CanvasEntityLink[]>(
+    () => relationLinks((entityId) => busiestMember(entityId, entitiesModel)),
+    [busiestMember, entitiesModel, relationLinks],
+  );
+  const focusedRelations = useMemo(() => {
+    if (!relationFocus) return [];
+    const found = new Map<string, Relation>();
+    for (const graph of graphEntities.data?.entities ?? []) {
+      for (const relation of graph.relations) {
+        if (relationFocus.pairs.includes(pairKey(relation.from.id, relation.to.id))) found.set(relation.id, relation);
+      }
+    }
+    return [...found.values()];
+  }, [graphEntities.data, relationFocus]);
+  useEffect(() => {
+    setRelationFocus(null);
+  }, [chainId]);
   const nodeLabels = useMemo(() => new Map(
     model.nodes.map((node) => [node.id, truncateCanvasLabel(getNodeDisplayName(node))] as const),
   ), [model]);
@@ -828,7 +1143,7 @@ export default function App() {
 
   useEffect(() => {
     if (model.nodes.length === 0 && entitiesModel.nodes.length === 0) return;
-    const known = (id: string) => model.byId.has(id) || entitiesModel.byId.has(id);
+    const known = (id: string) => model.byId.has(id) || entitiesModel.byId.has(id) || rawKnown.nodes.has(id);
     if (selectedId && !known(selectedId)) setSelectedId(null);
     setSelectedIds((current) => {
       const next = new Set([...current].filter(known));
@@ -836,12 +1151,15 @@ export default function App() {
     });
     setSelectedLinkIds((current) => {
       if (current.size === 0) return current;
-      const live = new Set([...model.links, ...entitiesModel.links].map((link) => link.id));
+      const live = new Set([...[...model.links, ...entitiesModel.links].map((link) => link.id), ...rawKnown.links]);
       const next = new Set([...current].filter((id) => live.has(id)));
       return next.size === current.size ? current : next;
     });
     if (sheetScope && !model.byId.has(sheetScope)) setSheetScope(null);
-  }, [entitiesModel, model, selectedId, sheetScope]);
+  }, [entitiesModel, model, rawKnown, selectedId, sheetScope]);
+  useEffect(() => {
+    if (selectedIds.size === 0 && selectedLinkIds.size === 0) setRawDetails(false);
+  }, [selectedIds, selectedLinkIds]);
 
   useEffect(() => {
     writeCanvasState({
@@ -863,24 +1181,42 @@ export default function App() {
     searchMatches,
     dimmed,
   }), [dimmed, focus, groups, model, roots, searchMatches, selectedIds]);
-  const selectionResult = useMemo(() => (focusResult ? null : selectionFocus(model, selectedIds, selectedLinkIds)), [focusResult, model, selectedIds, selectedLinkIds]);
-  const fade = useMemo(() => {
-    if (focusResult) return { nodes: focusResult.nodes, links: focusResult.links, opacity: 1 - DIM, blur: 0 };
-    const tracing = traceMode && hasMarks;
-    if (!tracing && !selectionResult) return null;
-    const nodes = new Set<string>(selectionResult?.nodes ?? []);
-    const links = new Set<string>(selectionResult?.links ?? []);
+  const fadeFor = useCallback((target: GraphModel, selected: Set<string>, selectedLinks: Set<string>, markedLinks: Set<string>) => {
+    const focused = focusSets(target, focus, {
+      roots: new Set(roots.map((root) => root.address.toLowerCase())),
+      selected,
+      grouped: new Set(groups.filter((group) => !group.hidden).flatMap((group) => group.nodes)),
+      searchMatches,
+      dimmed,
+    });
+    if (focused) return { nodes: focused.nodes, links: focused.links, opacity: 1 - DIM, blur: 0 };
+    const selection = selectionFocus(target, selected, selectedLinks);
+    const tracing = traceMode && hasMarks && (target.nodes.some((node) => marked.nodes.has(node.id)) || target.links.some((link) => markedLinks.has(link.id)));
+    if (!tracing && !selection) return null;
+    const nodes = new Set<string>(selection?.nodes ?? []);
+    const links = new Set<string>(selection?.links ?? []);
     if (tracing) {
       for (const id of marked.nodes) nodes.add(id);
-      for (const id of marked.links) links.add(id);
-      for (const link of model.links) {
-        if (!marked.links.has(link.id)) continue;
+      for (const id of markedLinks) links.add(id);
+      for (const link of target.links) {
+        if (!markedLinks.has(link.id)) continue;
         nodes.add(link.source.id);
         nodes.add(link.target.id);
       }
     }
     return { nodes, links, opacity: 1 - DIM, blur: 0 };
-  }, [focusResult, hasMarks, marked, model, selectionResult, traceMode]);
+  }, [dimmed, focus, groups, hasMarks, marked.nodes, roots, searchMatches, traceMode]);
+  const fade = useMemo(() => fadeFor(model, selectedIds, selectedLinkIds, marked.links), [fadeFor, marked.links, model, selectedIds, selectedLinkIds]);
+  const entitiesFade = useMemo(() => {
+    const base = fadeFor(entitiesModel, selectedIds, selectedLinkIds, marked.links);
+    const route = entityView.route;
+    if (!base || route.length < 2) return base;
+    const nodes = new Set([...base.nodes, ...route]);
+    const links = new Set(base.links);
+    const steps = new Set(route.slice(1).map((id, index) => pairKey(route[index], id)));
+    for (const link of entitiesModel.links) if (steps.has(pairKey(link.source.id, link.target.id))) links.add(link.id);
+    return { ...base, nodes, links };
+  }, [entitiesModel, entityView.route, fadeFor, marked.links, selectedIds, selectedLinkIds]);
 
   const changeFocus = useCallback((next: FocusSettings) => {
     setFocus(next);
@@ -1404,6 +1740,13 @@ export default function App() {
       if (event.key === 'Escape') {
         if (event.defaultPrevented) return;
         if (shortcutsOpen) setShortcutsOpen(false);
+        else if (tasksOpen && !pinned.includes('tasks')) setTasksOpen(false);
+        else if (labelTableOpen && !pinned.includes('labeltable')) setLabelTableOpen(false);
+        else if (viewPanels.some((kind) => !pinned.includes(VIEW_PANEL_ID[kind]))) setViewPanels((current) => current.filter((kind) => pinned.includes(VIEW_PANEL_ID[kind])));
+        else if (relationFocus && !pinned.includes('relation')) setRelationFocus(null);
+        else if (rawFocus && !pinned.includes('rawtx')) setRawFocus(null);
+        else if (rawGraphOpen && rawDetails && !pinned.includes('rawnode')) setRawDetails(false);
+        else if (rawGraphOpen && !pinned.includes('rawgraph')) setRawGraphOpen(false);
         else if (monitorOpen && !pinned.includes('monitor')) setMonitorOpen(false);
         else if ((selectedIds.size > 0 || selectedId || selectedLinkId) && !pinned.includes('inspector')) {
           setSelectedIds(new Set());
@@ -1437,8 +1780,10 @@ export default function App() {
         return;
       }
       if (!event.ctrlKey && !event.metaKey && !event.altKey) {
-        const reshape = event.code === 'KeyE'
-          ? event.shiftKey ? shrink : grow
+        const reshape = event.code === 'KeyE' && !event.shiftKey
+          ? grow
+          : event.code === 'KeyQ' && !event.shiftKey
+          ? shrink
           : event.code === 'KeyN' && !event.shiftKey
             ? neighborsOnly
             : event.code === 'KeyC' && !event.shiftKey
@@ -1496,7 +1841,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [closeUnpinnedPanels, inspectorKept, monitorOpen, openPanel, openPanels, pending, pinned, removeSelected, reshapeSelection, selectedId, selectedIds.size, selectedLinkId, sheetOpen, shortcutsOpen]);
+  }, [closeUnpinnedPanels, inspectorKept, monitorOpen, openPanel, openPanels, pending, pinned, removeSelected, reshapeSelection, selectedId, selectedIds.size, selectedLinkId, sheetOpen, shortcutsOpen, tasksOpen, labelTableOpen, rawGraphOpen, rawFocus, rawDetails, relationFocus, viewPanels]);
 
   const canvasState = useCallback((): CanvasState => ({
     chainId: chainId ?? defaultChain ?? 1,
@@ -1505,8 +1850,8 @@ export default function App() {
     selection,
     ranges,
     filters: filterState,
-    labelMode,
-    showFlow,
+    labelMode: views.graph.labelMode,
+    showFlow: views.graph.showFlow,
     removed: removedNodeIds,
     hiddenTxs,
     groups,
@@ -1515,7 +1860,7 @@ export default function App() {
     positions: positionsOf(modelRef.current),
     graph: response,
     trace: taintLayer,
-  }), [annotations, chainId, defaultChain, dimmed, filterState, groups, hiddenTxs, labelMode, ranges, removedNodeIds, response, taintLayer, roots, scope, selection, showFlow]);
+  }), [annotations, chainId, defaultChain, dimmed, filterState, groups, hiddenTxs, views.graph.labelMode, ranges, removedNodeIds, response, taintLayer, roots, scope, selection, views.graph.showFlow]);
 
   const currentPrint = useMemo(() => fingerprint(canvasState()), [canvasState]);
   const saveState: SaveState = saving ? 'saving' : saveError ? 'error' : canvas && savedPrint === currentPrint ? 'clean' : 'dirty';
@@ -1563,8 +1908,7 @@ export default function App() {
     setRanges(document.ranges);
     setActiveRange(Math.max(document.ranges.findIndex((range) => range.from === document.selection.from && range.to === document.selection.to), 0));
     setFilterState(document.filters);
-    setLabelMode(document.label_mode);
-    setShowFlow(document.show_flow);
+    setViews((current) => ({ ...current, graph: { ...current.graph, labelMode: document.label_mode, showFlow: document.show_flow } }));
     setRemovedNodeIds(new Set(document.removed));
     setHiddenTxs(new Set(document.hidden_txs));
     setGroups(document.groups);
@@ -1622,7 +1966,14 @@ export default function App() {
       }
     }
     updateGraphs((graph) => withUserLabels(graph, fresh));
+    await reloadLabelMarks();
   }, [account.me, chainId, updateGraphs]);
+
+  const userId = account.me?.user.id;
+  useEffect(() => {
+    clearLabelMarks();
+    if (userId) void reloadLabelMarks().catch(() => undefined);
+  }, [userId]);
 
   const openCanvas = useCallback(async (id: string, at?: string): Promise<boolean> => {
     const before = canvasContext();
@@ -1892,6 +2243,7 @@ export default function App() {
       { id: 'freeze', group: 'View', title: frozen ? 'Unfreeze layout' : 'Freeze layout', keys: 'space', run: () => setFrozen((value) => !value) },
       { id: 'theme', group: 'View', title: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', run: () => setTheme(theme === 'dark' ? 'light' : 'dark') },
       { id: 'monitor', group: 'View', title: monitorOpen ? 'Close RPC monitor' : 'Open RPC monitor', run: () => setMonitorOpen((value) => !value) },
+      { id: 'tasks', group: 'View', title: tasksOpen ? 'Close background tasks' : 'Open background tasks', run: () => setTasksOpen((value) => !value) },
       { id: 'zoom-in', group: 'View', title: 'Zoom in', run: () => graph.current?.zoomBy(1.35) },
       { id: 'zoom-out', group: 'View', title: 'Zoom out', run: () => graph.current?.zoomBy(1 / 1.35) },
       { id: 'flow', group: 'View', title: showFlow ? 'Hide flow animation' : 'Show flow animation', run: () => setShowFlow((value) => !value) },
@@ -1902,9 +2254,10 @@ export default function App() {
       { id: 'entity-links', group: 'View', title: showEntityLinks ? 'Hide entity data links' : 'Show entity data links', run: () => setShowEntityLinks((value) => !value) },
       { id: 'mode-addresses', group: 'View', title: 'Display: addresses', run: () => setDisplayMode('addresses') },
       { id: 'mode-entities', group: 'View', title: 'Display: one node per entity', run: () => setDisplayMode('entities') },
+      { id: 'raw-graph', group: 'View', title: 'Raw graph', run: () => { setRawGraphOpen(true); dockStore.dispatch({ type: 'activate', id: 'rawgraph', reveal: true }); } },
       { id: 'graph-view', group: 'View', title: graphView ? 'Close the graph panel' : 'Open the graph panel', run: () => showCanvas('graph', !graphView) },
       { id: 'timeline', group: 'View', title: timeline ? 'Close the timeline panel' : 'Open the timeline panel', run: () => showCanvas('timeline', !timeline) },
-      ...(entitiesAvailable ? [{ id: 'entities-view', group: 'View', title: entitiesView ? 'Close the entities panel' : 'Open the entities panel', run: () => showCanvas('entities', !entitiesView) }] : []),
+      ...(entitiesAvailable ? [{ id: 'entities-view', group: 'View', title: entitiesView ? 'Close the entity view' : 'Open the entity view', run: () => showCanvas('entities', !entitiesView) }] : []),
       { id: 'sweep', group: 'Graph', title: 'Sweep all transactions in the block range', run: sweepBlocks },
       ...(screenerChain ? [{ id: 'screener', group: 'Graph', title: `Smart import: wallet activity from ${screenerChain.screener}`, run: () => openPanel('smartimport') }] : []),
       ...(hasTaint ? [{ id: 'taint-clear', group: 'Graph', title: 'Clear taint layer', run: clearTaint }] : []),
@@ -1929,6 +2282,7 @@ export default function App() {
       { id: 'shortcuts', group: 'Help', title: 'Selection shortcuts', keys: '?', run: () => setShortcutsOpen(true) },
       { id: 'info', group: 'Help', title: 'About Ledgerscope', run: () => accountAction('info') },
       { id: 'rpc', group: 'Settings', title: 'RPC nodes', run: () => accountAction('rpc') },
+      { id: 'raw-data', group: 'Settings', title: 'Load raw data', run: () => accountAction('info') },
       { id: 'tls', group: 'Settings', title: 'TLS deanonymization', run: () => accountAction('tls') },
     ];
     if (account.me) {
@@ -1937,6 +2291,7 @@ export default function App() {
         { id: 'save', group: 'Account', title: 'Save canvas', run: () => setDialog('save') },
         { id: 'teams', group: 'Account', title: 'Teams', run: () => accountAction('teams') },
         { id: 'labels', group: 'Account', title: 'Labels', run: () => accountAction('labels') },
+        { id: 'label-manager', group: 'Account', title: 'Label manager', run: () => { setLabelTableOpen(true); dockStore.dispatch({ type: 'activate', id: 'labeltable', reveal: true }); } },
         { id: 'label-sources', group: 'Account', title: 'Label sources and refetch', run: () => accountAction('label-sources') },
         { id: 'entities', group: 'Registry', title: 'Entities', run: () => accountAction('entities') },
         { id: 'entities-panel', group: 'Registry', title: 'Entities on the canvas', run: () => openPanel('entities') },
@@ -1958,7 +2313,7 @@ export default function App() {
       const hotkey = paletteHotkeys[command.id];
       return hotkey && !command.keys ? { ...command, keys: hotkeyLabel(hotkey) } : command;
     });
-  }, [account.me, account.config?.enabled, accountAction, clearTaint, exportJson, frozen, hasTaint, monitorOpen, newEmptyCanvas, openPanel, screenerChain, setTheme, showEntityLinks, showEntityOutlines, showFlow, showTaint, autoFetchLabels, showTransfers, showCanvas, sweepBlocks, theme, timeline, graphView]);
+  }, [account.me, account.config?.enabled, accountAction, clearTaint, exportJson, frozen, hasTaint, monitorOpen, newEmptyCanvas, openPanel, screenerChain, setTheme, showEntityLinks, showEntityOutlines, showFlow, showTaint, autoFetchLabels, showTransfers, showCanvas, sweepBlocks, theme, timeline, graphView, tasksOpen]);
 
   const openEntity = useCallback((id: string) => {
     setEntityTarget(id);
@@ -2024,15 +2379,6 @@ export default function App() {
     ? monitor.scans.find((job) => job.running && job.chain_id === chainId && job.started_ms >= loadStartedAt.current - 2000) ?? null
     : null;
 
-  const backgroundScan = !loading
-    ? monitor.scans.find((job) => job.running && job.chain_id === chainId) ?? null
-    : null;
-
-  const backgroundScanId = backgroundScan?.id ?? null;
-  useEffect(() => {
-    if (backgroundScanId !== null) setScanHidden(false);
-  }, [backgroundScanId]);
-
   const activeBuild = loading && !activeScan
     ? monitor.builds.find((job) => job.running && job.chain_id === chainId && job.started_ms >= loadStartedAt.current - 2000) ?? null
     : null;
@@ -2070,6 +2416,16 @@ export default function App() {
   const selectedLink = selectedLinkId
     ? (model.links.find((link) => link.id === selectedLinkId) ?? entitiesModel.links.find((link) => link.id === selectedLinkId) ?? null)
     : null;
+  const txScope = useMemo(() => {
+    const links = sheetLinkScope
+      ? model.links.filter((link) => link.id === sheetLinkScope)
+      : sheetScope ? (model.linksByNode.get(sheetScope) ?? []) : null;
+    if (links === null) return null;
+    return {
+      label: sheetLinkScope ? 'Selected transfer' : addressName(sheetScope ?? '', 8, 6),
+      hashes: [...new Set(links.flatMap((link) => link.txs.map((tx) => tx.tx_hash)))],
+    };
+  }, [model, sheetLinkScope, sheetScope]);
   const hasGraph = model.nodes.length > 0;
   const canvasAddresses = useMemo(() => model.nodes.map((node) => node.id).filter((id) => !isEntityNode(id)), [model]);
   const applyStoredLabels = useCallback((stored: SourcedLabel[]) => {
@@ -2105,6 +2461,14 @@ export default function App() {
     canvasAddresses,
     onStored: applyStoredLabels,
   });
+  const tasks = useTasks({
+    enabled: chainsLoaded && chains.length > 0,
+    watching: tasksOpen,
+    scans: monitor.scans,
+    builds: monitor.builds,
+    labelError: labelFetch.error,
+    loading: loading ? { chainId, key: activeScan ? `scan:${activeScan.id}` : activeBuild ? `build:${activeBuild.id}` : null } : null,
+  });
 
   const inspectorOpen = !!selectedNode || selectedIds.size > 1 || !!selectedLink || inspectorKept || pinned.includes('inspector');
   const openWindows: string[] = [
@@ -2114,7 +2478,14 @@ export default function App() {
     ...openPanels,
     ...(inspectorOpen ? ['inspector'] : []),
     ...(monitorOpen ? ['monitor'] : []),
-    ...(hasGraph && sheetOpen ? ['transactions'] : []),
+    ...(tasksOpen ? ['tasks'] : []),
+    ...(labelTableOpen && account.me ? ['labeltable'] : []),
+    ...(sheetOpen ? ['transactions'] : []),
+    ...(rawGraphOpen ? ['rawgraph'] : []),
+    ...(rawGraphOpen && rawDetails ? ['rawnode'] : []),
+    ...(rawFocus ? ['rawtx'] : []),
+    ...(relationFocus && account.me ? ['relation'] : []),
+    ...viewPanels.filter((kind) => kind !== 'entities' || entitiesAvailable).map((kind) => VIEW_PANEL_ID[kind]),
   ];
   openWindowsRef.current = openWindows;
   const toggleWindow = (id: string, isOpen: boolean, open: () => void, close: () => void) => {
@@ -2123,7 +2494,7 @@ export default function App() {
       return;
     }
     open();
-    dockStore.dispatch({ type: 'activate', id });
+    dockStore.dispatch({ type: 'activate', id, reveal: true });
   };
   const panelItem = (id: WorkspacePanel, label: string, icon: React.ReactNode, extra: Partial<RailEntry & object> = {}): RailEntry => ({
     id: `panel-${id}`,
@@ -2201,12 +2572,21 @@ export default function App() {
           icon: <IconRows />,
           keys: hotkeyLabel('transactions'),
           active: sheetOpen,
-          disabled: !hasGraph,
           onClick: () => toggleWindow('transactions', sheetOpen, () => {
             setSheetScope(null);
             setSheetLinkScope(null);
             setSheetOpen(true);
           }, () => setSheetOpen(false)),
+        },
+        ...(entitiesAvailable
+          ? [{ id: 'entity-view', label: 'Entity view', icon: <IconUsers />, active: entitiesView, onClick: () => showCanvas('entities', !entitiesView) }]
+          : []),
+        {
+          id: 'rawgraph',
+          label: 'Raw graph',
+          icon: <IconGraph />,
+          active: rawGraphOpen,
+          onClick: () => toggleWindow('rawgraph', rawGraphOpen, () => setRawGraphOpen(true), () => setRawGraphOpen(false)),
         },
       ],
     },
@@ -2214,7 +2594,7 @@ export default function App() {
       id: 'view',
       label: 'View',
       icon: <IconEye />,
-      active: openPanels.includes('display') || openPanels.includes('focus') || openPanels.includes('legend') || openPanels.includes('stats') || openPanels.includes('tls'),
+      active: openPanels.includes('focus') || openPanels.includes('legend') || openPanels.includes('stats') || openPanels.includes('tls'),
       items: [
         { id: 'zoom-in', label: 'Zoom in', icon: <IconZoomIn />, keys: hotkeyLabel('zoom-in'), disabled: !hasGraph, onClick: () => graph.current?.zoomBy(1.35) },
         { id: 'zoom-out', label: 'Zoom out', icon: <IconZoomOut />, keys: hotkeyLabel('zoom-out'), disabled: !hasGraph, onClick: () => graph.current?.zoomBy(1 / 1.35) },
@@ -2225,7 +2605,7 @@ export default function App() {
         { id: 'mark-selection', label: 'Mark selection', icon: <IconPin />, keys: hotkeyLabel('mark-selection'), hint: 'Keep the selected nodes and edges green; marking them again unmarks', disabled: !hasGraph || (selectedIds.size === 0 && selectedLinkIds.size === 0), onClick: toggleMark },
         { id: 'clear-marks', label: 'Clear marks', icon: <IconUnpin />, disabled: !hasMarks, onClick: () => setMarked({ nodes: new Set(), links: new Set() }) },
         'separator',
-        panelItem('display', 'View settings…', <IconEye />, { hint: 'Display mode, labels, edges and entity overlays' }),
+        ...VIEW_KINDS.filter((kind) => kind !== 'entities' || entitiesAvailable).map((kind): RailEntry => ({ id: VIEW_PANEL_ID[kind], label: VIEW_PANEL_TITLE[kind], icon: <IconSettings />, active: viewPanels.includes(kind), onClick: () => toggleWindow(VIEW_PANEL_ID[kind], viewPanels.includes(kind), () => openViewPanel(kind), () => closeViewPanel(kind)) })),
         'separator',
         panelItem('focus', 'Focus…', <IconFocus />, { active: openPanels.includes('focus') || focus.enabled }),
         panelItem('legend', 'Legend', <IconLegend />),
@@ -2295,15 +2675,22 @@ export default function App() {
       active: monitorOpen,
       items: [
         { id: 'monitor', label: 'RPC monitor', icon: <IconPulse />, keys: hotkeyLabel('monitor'), active: monitorOpen, hint: HEALTH_TITLE[monitor.health], onClick: () => toggleWindow('monitor', monitorOpen, () => setMonitorOpen(true), () => setMonitorOpen(false)) },
-        ...(monitor.scans.some((job) => job.running)
-          ? [{ id: 'progress', label: 'Show fetch progress', icon: <IconDownload />, onClick: () => setScanHidden(false) } as RailEntry]
-          : []),
         ...(accountOn && account.me
           ? [
               ...(account.config?.personal_rpc ? [{ id: 'rpc', label: 'My RPC nodes', icon: <IconServer />, keys: hotkeyLabel('rpc'), onClick: () => accountAction('rpc') } as RailEntry] : []),
               { id: 'tls-deanon', label: 'TLS deanon', icon: <IconTarget />, keys: hotkeyLabel('tls-deanon'), onClick: () => accountAction('tls') } as RailEntry,
             ]
           : []),
+      ],
+    },
+    {
+      id: 'tasks',
+      label: 'Tasks',
+      icon: <IconInbox />,
+      badge: tasks.running.length,
+      active: tasksOpen,
+      items: [
+        { id: 'tasks', label: 'Background tasks', icon: <IconInbox />, active: tasksOpen, onClick: () => toggleWindow('tasks', tasksOpen, () => setTasksOpen(true), () => setTasksOpen(false)) },
       ],
     },
     ...(accountOn && account.me
@@ -2314,6 +2701,7 @@ export default function App() {
           items: [
             { id: 'registry-settings', label: 'Registry settings', icon: <IconSettings />, keys: hotkeyLabel('registry'), onClick: () => accountAction('registry') },
             'separator',
+            { id: 'label-manager', label: 'Label manager', icon: <IconRows />, active: labelTableOpen, onClick: () => toggleWindow('labeltable', labelTableOpen, () => setLabelTableOpen(true), () => setLabelTableOpen(false)) },
             { id: 'my-labels', label: 'My labels', icon: <IconTag />, keys: hotkeyLabel('labels-mine'), onClick: () => accountAction('labels') },
             { id: 'teams', label: 'Teams', icon: <IconUsers />, keys: hotkeyLabel('teams'), onClick: () => accountAction('teams') },
           ],
@@ -2332,7 +2720,7 @@ export default function App() {
     setSheetScope(nodeScope);
     setSheetLinkScope(linkScope);
     setSheetOpen(true);
-    dockStore.dispatch({ type: 'activate', id: 'transactions' });
+    dockStore.dispatch({ type: 'activate', id: 'transactions', reveal: true });
   };
 
   const renderWorkspace = (panel: WorkspacePanel) => (
@@ -2442,40 +2830,6 @@ export default function App() {
       ))}
       rpcPanel={panel === 'rpc' && account.me && (
         <RpcNodesPanel chains={chains} chainId={chainId} curator={account.me.registry_curator ?? false} sealed={account.config?.rpc_secrets ?? false} />
-      )}
-      displayPanel={panel === 'display' && (
-        <DisplayPanel
-          enabled={hasGraph || shownAddressModel.nodes.length > 0 || roots.length > 0}
-          modes={displayModes}
-          mode={displayMode}
-          onModeChange={(id) => setDisplayMode(id as DisplayMode)}
-          labels={LABEL_OPTIONS}
-          labelMode={labelMode}
-          onLabelModeChange={(id) => setLabelMode(id as LabelMode)}
-          layoutToggles={[
-            { id: 'graph-view', label: 'Graph panel', hint: 'The force-directed graph of addresses and transfers', checked: graphView, onChange: (on: boolean) => showCanvas('graph', on) },
-            { id: 'timeline', label: 'Timeline panel', hint: 'A second panel with the graph laid out along block time: one row per wallet, every transaction a vertical line', checked: timeline, onChange: (on: boolean) => showCanvas('timeline', on) },
-            ...(entitiesAvailable ? [{ id: 'entities-view', label: 'Entities panel', hint: 'A separate panel with only entities: link them by dragging one onto another', checked: entitiesView, onChange: (on: boolean) => showCanvas('entities', on) }] : []),
-            { id: 'block-stripes', label: 'Block stripes', hint: 'Translucent stripes that tell neighbouring blocks apart', checked: blockStripes, disabled: !timeline, onChange: setBlockStripes },
-            { id: 'block-uniform', label: 'Equal block width', hint: 'Give every block the width of the widest one', checked: blockUniform, disabled: !timeline, onChange: setBlockUniform },
-            { id: 'block-numbers', label: 'Block numbers', hint: 'Write a faint large block number in the middle of every block', checked: blockNumbers, disabled: !timeline, onChange: setBlockNumbers },
-            { id: 'block-full', label: 'Full block number', hint: 'Off shows only the digits that change during the investigation', checked: blockFull, disabled: !timeline || !blockNumbers, onChange: setBlockFull },
-          ]}
-          toggles={[
-            { id: 'flow', label: 'Flow animation', hint: 'Animate movement along edges', checked: showFlow, onChange: setShowFlow },
-            { id: 'auto-labels', label: 'Fetch labels automatically', hint: 'Ask the label providers in the background for addresses that join the canvas', checked: autoFetchLabels, onChange: setAutoFetchLabels },
-            { id: 'transfers', label: 'Money flows', hint: 'Draw transfer edges between addresses', checked: showTransfers, onChange: setShowTransfers },
-            { id: 'taint', label: 'Show traces', hint: 'Draw traced links over the graph; turning it off hides them without losing them', checked: showTaint, onChange: setShowTaint },
-          ]}
-          markToggles={[
-            { id: 'trace-mode', label: 'Manual trace mode', hint: 'Dim everything except the marked nodes and edges', checked: traceMode, onChange: setTraceMode },
-          ]}
-          entityToggles={accountOn && account.me && !publicView ? [
-            { id: 'outlines', label: 'Outline entities', hint: 'Draw an outline around the addresses of every entity', checked: showEntityOutlines, disabled: collapsed, onChange: setShowEntityOutlines },
-            { id: 'links', label: 'Entity data links', hint: 'Dashed lines between entities that are related or share identity data', checked: showEntityLinks, onChange: setShowEntityLinks },
-          ] : []}
-          addressForm={chainFamily() === 'tron' ? { hex: addressForm === 'hex', onChange: (hex) => setAddressForm(hex ? 'hex' : 'auto') } : undefined}
-        />
       )}
       drawPanel={panel === 'draw' && <AnnotatePanel tool={annotationTool} style={annotationStyle} onStyleChange={setAnnotationStyle} />}
       advancedPanel={panel === 'advanced' && (
@@ -2592,7 +2946,7 @@ export default function App() {
         <div className="grid gap-2 p-3 text-xs" aria-label="Entity details">
           <div>
             <span className="text-[10px] uppercase tracking-[0.07em] text-text-muted">Entity · {graphEntity?.entity.kind.replace('_', ' ') ?? 'registry'}</span>
-            <div className="mt-1 text-sm font-semibold">{graphEntity?.entity.name ?? selectedNode.systemLabels[0]?.value}</div>
+            <div className="mt-1 text-sm font-semibold">{mainLabel(selectedNode.id) ?? graphEntity?.entity.name ?? selectedNode.systemLabels[0]?.value}</div>
             <div className="mt-0.5 text-text-muted">{members.length} addresses on the canvas · {selectedNode.inCount + selectedNode.outCount} transfers</div>
           </div>
           {graphEntity && graphEntity.facts.length > 0 && (
@@ -2666,6 +3020,7 @@ export default function App() {
                 me={account.me}
                 chainId={chainId}
                 address={selectedNode.id}
+                labelName={selectedNode.systemLabels.find((label) => label.source !== 'entity' && !label.source.startsWith(REGISTRY_SOURCE))?.value.trim() || null}
                 readOnly={publicView}
                 onOpenEntity={openEntity}
                       onChanged={(address, info) => updateGraphs((graph) => withRegistryLabel(graph, address, info))}
@@ -2692,6 +3047,7 @@ export default function App() {
           onHide={() => hideTxs(selectedLink.txs.map((tx) => tx.tx_hash))}
           onPickTag={(tag) => setFilterState((current) => ({ ...current, tag }))}
           onShowTransactions={() => showTransactions(null, selectedLink.id)}
+          onRaw={openRawTx}
         />
       );
     }
@@ -2700,11 +3056,12 @@ export default function App() {
     );
   };
 
-  const renderCanvas = (layout: CanvasKind) => {
+  const renderCanvas = (layout: CanvasKind, copy: number) => {
     const main = layout === 'graph';
     const entities = layout === 'entities';
+    const view = views[layout];
     return (
-      <div className="absolute inset-0" onPointerDownCapture={() => { focusedCanvas.current = layout; }}>
+      <div className="absolute inset-0" onPointerDownCapture={() => { focusedCanvas.current = layout; focusedCopy.current = copy; setActiveView(layout); }}>
         <GraphCanvas
           model={main ? model : entities ? entitiesModel : timelineModel}
           palette={palette}
@@ -2712,6 +3069,8 @@ export default function App() {
           selectedIds={selectedIds}
           selectedLinkIds={selectedLinkIds}
           marked={hasMarks ? marked : null}
+          nodeColors={view.entityColors ? entityNodeColors : null}
+          splitOutlines={view.splitOutlines}
           nodeLabels={entities ? entitiesLabels : nodeLabels}
           annotationTool={main ? annotationTool : 'select'}
           annotations={main ? annotations : NO_ANNOTATIONS}
@@ -2721,16 +3080,23 @@ export default function App() {
           deanon={tlsLinks.score}
           ipLinks={tlsLinks.byAddress}
           entityInfo={entities ? entitiesInfo : nodeEntities}
-          labelMode={labelMode}
+          labelMode={view.labelMode}
           showGrid
-          showFlow={showFlow}
+          showFlow={view.showFlow}
           frozen={frozen}
           incrementalLayoutVersion={incrementalLayoutVersion}
           restoredLayoutVersion={main ? restoredLayoutVersion : 0}
-          groups={entities ? NO_GROUPS : canvasGroups}
-          fade={fade}
-          showTransfers={showTransfers}
-          entityLinks={entities ? entitiesLinks : canvasEntityLinks}
+          groups={entities ? entitiesGroups : main ? graphGroups : timelineGroups}
+          fade={entities ? entitiesFade : fade}
+          showTransfers={view.showTransfers}
+          activeEntityLink={relationFocus?.id ?? null}
+          onSelectEntityLink={(id) => {
+            const link = (entities ? entitiesLinks : canvasEntityLinks).find((item) => item.id === id);
+            if (!link) return;
+            setRelationFocus({ id, pairs: link.pairs });
+            dockStore.dispatch({ type: 'activate', id: 'relation' });
+          }}
+          entityLinks={!view.showEntityLinks ? NO_LINKS : entities ? entitiesLinks : canvasEntityLinks}
           layout={entities ? 'graph' : layout}
           blockStripes={blockStripes}
           blockNumbers={blockNumbers}
@@ -2741,22 +3107,31 @@ export default function App() {
           onSelectMany={selectMany}
           onConnect={(main || entities) && account.me && !publicView ? connectEntities : undefined}
           connectMode={entities && linkTool}
-          cameraKey={CANVAS_CAMERA_KEY[layout]}
+          cameraKey={copy > 1 ? `${CANVAS_CAMERA_KEY[layout]}.${copy}` : CANVAS_CAMERA_KEY[layout]}
+          follow={copy > 1}
+          steady={entities && entitiesSteady.current}
+          onProbe={entities && entityView.hover ? probeEntities : undefined}
           hoverBus={canvasHover}
           resolveFocus={resolveFocus}
-          handle={canvasHandles[layout]}
+          handle={copy > 1 ? copyHandle(CANVAS_WINDOW[layout], copy) : canvasHandles[layout]}
         />
+        <Button variant="ghost" icon className="absolute bottom-2 right-2 z-10" title={VIEW_PANEL_TITLE[layout]} aria-label={VIEW_PANEL_TITLE[layout]} onClick={() => openViewPanel(layout)}>
+          <IconSettings />
+        </Button>
         {entities && (
-          <div className="pointer-events-none absolute left-2 top-2 z-10 flex items-center gap-1 text-xs text-text-secondary">
-            <Button
-              variant="ghost"
-              className={cx('pointer-events-auto h-7 px-2', linkTool && 'text-accent')}
-              aria-pressed={linkTool}
-              title={linkTool ? 'Dragging an entity onto another relates them. Turn off to move entities.' : 'Dragging moves entities. Hold Alt and drag to relate them.'}
-              onClick={() => setLinkTool(!linkTool)}
-            >
-              {linkTool ? 'Drag to relate: on' : 'Drag to relate: off'}
-            </Button>
+          <div className="pointer-events-none absolute left-2 top-2 right-2 z-10 flex flex-wrap items-center gap-1 text-xs text-text-secondary">
+            {keepable.length > 0 && (
+              <Button variant="ghost" className="pointer-events-auto h-7 px-2" onClick={keepInEntityView}>
+                {keepable.every((id) => entityView.kept.includes(id)) ? 'Stop keeping' : 'Keep selected'}
+                <span className="ml-1.5 text-text-muted" data-no-i18n>{hotkeyLabel('entity-keep')}</span>
+              </Button>
+            )}
+            {keepable.length > 0 && (
+              <Button variant="ghost" className="pointer-events-auto h-7 px-2" title="Keep the selected addresses and the path to them in the entity view" onClick={keepPathInEntityView}>
+                Keep with path
+                <span className="ml-1.5 text-text-muted" data-no-i18n>{hotkeyLabel('entity-keep-path')}</span>
+              </Button>
+            )}
             {entitiesModel.nodes.length === 0 && <span className="px-2">No entities among these addresses yet</span>}
           </div>
         )}
@@ -2764,13 +3139,95 @@ export default function App() {
     );
   };
 
+  const rawMirror: Mirror = {
+    shown: model,
+    selectedIds,
+    selectedLinkIds,
+    marked: hasMarks ? marked : null,
+    searchMatches,
+    groups: rawGroups,
+    removed: rawRemoved,
+    hoverBus: canvasHover,
+    resolveFocus,
+    fadeFor,
+    onSelect: select,
+    onSelectLink: selectLink,
+    onSelectMany: selectMany,
+  };
+
+  const viewTogglesOf = (kind: ViewKind): Toggle[] => [
+    { id: 'flow', label: 'Flow animation', hint: 'Animate movement along edges', checked: views[kind].showFlow, onChange: (on) => setViewOption(kind, 'showFlow', on) },
+    { id: 'transfers', label: 'Money flows', hint: 'Draw transfer edges between addresses', checked: views[kind].showTransfers, onChange: (on) => setViewOption(kind, 'showTransfers', on) },
+    ...(account.config?.enabled && account.me && !publicView ? [
+      { id: 'entity-colors', label: 'Color nodes by entity', hint: 'Fill every address with the colour of its entity, split evenly between several', checked: views[kind].entityColors, onChange: (on: boolean) => setViewOption(kind, 'entityColors', on) },
+      { id: 'split-outlines', label: 'Split distant outlines', hint: 'Far apart addresses of one entity get separate zones of the same colour', checked: views[kind].splitOutlines, onChange: (on: boolean) => setViewOption(kind, 'splitOutlines', on) },
+      { id: 'outlines', label: 'Outline entities', hint: 'Draw an outline around the addresses of every entity', checked: views[kind].outlines, disabled: collapsed && (kind === 'graph' || kind === 'timeline'), onChange: (on: boolean) => setViewOption(kind, 'outlines', on) },
+      ...(kind !== 'rawgraph' ? [{ id: 'links', label: 'Entity data links', hint: 'Dashed lines between entities that are related or share identity data', checked: views[kind].showEntityLinks, onChange: (on: boolean) => setViewOption(kind, 'showEntityLinks', on) }] : []),
+    ] : []),
+    ...(kind === 'timeline' ? [
+      { id: 'block-stripes', label: 'Block stripes', hint: 'Translucent stripes that tell neighbouring blocks apart', checked: blockStripes, onChange: setBlockStripes },
+      { id: 'block-uniform', label: 'Equal block width', hint: 'Give every block the width of the widest one', checked: blockUniform, onChange: setBlockUniform },
+      { id: 'block-numbers', label: 'Block numbers', hint: 'Write a faint large block number in the middle of every block', checked: blockNumbers, onChange: setBlockNumbers },
+      { id: 'block-full', label: 'Full block number', hint: 'Off shows only the digits that change during the investigation', checked: blockFull, disabled: !blockNumbers, onChange: setBlockFull },
+    ] : []),
+  ];
+
+  const entityToggles: Toggle[] = [
+    { id: 'entity-unowned', label: 'Show addresses without entity', hint: 'Every address of the graph, not only the ones attributed to an entity', checked: entityView.unowned, onChange: (on) => entityView.set({ unowned: on }) },
+    { id: 'entity-neighbors', label: 'Show neighbours of entities', hint: 'Counterparties of every entity address stay on the canvas', checked: entityView.neighbors, onChange: (on) => entityView.set({ neighbors: on }) },
+    { id: 'entity-hover', label: 'Show neighbours on hover', hint: 'Counterparties appear under the pointer and leave when it moves away', checked: entityView.hover, onChange: (on) => entityView.set({ hover: on }) },
+    { id: 'entity-click', label: 'Show neighbours on click', hint: 'Counterparties of a clicked address stay until the selection is cleared', checked: entityView.click, onChange: (on) => entityView.set({ click: on }) },
+    { id: 'entity-relate', label: 'Drag to relate', hint: linkTool ? 'Dragging an entity onto another relates them. Turn off to move entities.' : 'Dragging moves entities. Hold Alt and drag to relate them.', checked: linkTool, onChange: (on) => entityView.set({ relate: on }) },
+  ];
+
+  const panelToggles: Toggle[] = [
+    { id: 'graph-view', label: 'Graph panel', hint: 'The force-directed graph of addresses and transfers', checked: graphView, onChange: (on: boolean) => showCanvas('graph', on) },
+    { id: 'timeline', label: 'Timeline panel', hint: 'A second panel with the graph laid out along block time: one row per wallet, every transaction a vertical line', checked: timeline, onChange: (on: boolean) => showCanvas('timeline', on) },
+    ...(entitiesAvailable ? [{ id: 'entities-view', label: 'Entity view', hint: 'Addresses outlined by entity; other addresses can be shown or kept', checked: entitiesView, onChange: (on: boolean) => showCanvas('entities', on) }] : []),
+  ];
+  const sharedToggles: Toggle[] = [
+    { id: 'auto-labels', label: 'Fetch labels automatically', hint: 'Ask the label providers in the background for addresses that join the canvas', checked: autoFetchLabels, onChange: setAutoFetchLabels },
+    { id: 'taint', label: 'Show traces', hint: 'Draw traced links over the graph; turning it off hides them without losing them', checked: showTaint, onChange: setShowTaint },
+    { id: 'trace-mode', label: 'Manual trace mode', hint: 'Dim everything except the marked nodes and edges', checked: traceMode, onChange: setTraceMode },
+  ];
+
   const dockWindows: DockWindow[] = [
+    ...VIEW_KINDS.map((kind): DockWindow => ({
+      id: VIEW_PANEL_ID[kind],
+      title: VIEW_PANEL_TITLE[kind],
+      icon: <IconSettings />,
+      render: () => (
+        <ViewPanel
+          display={kind === 'graph' || kind === 'timeline' ? { modes: displayModes, mode: displayMode, onChange: (id) => setDisplayMode(id as DisplayMode) } : undefined}
+          labels={LABEL_OPTIONS}
+          labelMode={views[kind].labelMode}
+          onLabelModeChange={(id) => setViewOption(kind, 'labelMode', id as LabelMode)}
+          toggles={viewTogglesOf(kind)}
+          ownToggles={kind === 'entities' ? entityToggles : undefined}
+          ownSlot={kind === 'entities' ? (
+            <KeptAddresses
+              kept={entityView.kept}
+              onCenter={(id) => {
+                setSelectedId(id);
+                canvasHandles.entities.current?.centerOn(id);
+              }}
+              onDrop={(id) => entityView.toggleKept([id])}
+            />
+          ) : undefined}
+          panelToggles={panelToggles}
+          sharedToggles={sharedToggles}
+          addressForm={chainFamily() === 'tron' ? { hex: addressForm === 'hex', onChange: (hex) => setAddressForm(hex ? 'hex' : 'auto') } : undefined}
+        />
+      ),
+      onClose: () => closeViewPanel(kind),
+    })),
     {
       id: CANVAS_WINDOW.graph,
       title: 'Graph',
       icon: <IconGraph />,
       keep: true,
-      render: () => renderCanvas('graph'),
+      canvas: true,
+      render: (copy) => renderCanvas('graph', copy),
       onClose: () => showCanvas('graph', false),
     },
     {
@@ -2778,15 +3235,19 @@ export default function App() {
       title: 'Timeline',
       icon: <IconLanes />,
       keep: true,
-      render: () => renderCanvas('timeline'),
+      canvas: true,
+      render: (copy) => renderCanvas('timeline', copy),
       onClose: () => showCanvas('timeline', false),
     },
     {
       id: CANVAS_WINDOW.entities,
-      title: 'Entities',
+      title: 'Entity view',
       icon: <IconUsers />,
       keep: true,
-      render: () => renderCanvas('entities'),
+      canvas: true,
+      render: (copy) => (
+        <div className="relative h-full min-h-0">{renderCanvas('entities', copy)}</div>
+      ),
       onClose: () => showCanvas('entities', false),
     },
     ...WORKSPACE_PANELS.map((panel): DockWindow => ({
@@ -2812,28 +3273,157 @@ export default function App() {
       onClose: () => setMonitorOpen(false),
     },
     {
+      id: 'tasks',
+      title: 'Background tasks',
+      icon: <IconInbox />,
+      render: () => (
+        <TasksPanel
+          tasks={tasks}
+          chains={chains}
+          monitor={monitor}
+          sweep={scope === 'blocks'}
+          onCancel={stopFetching}
+          onSkipLabels={(chain) => { if (chain === chainId) labelFetch.skipPending(); }}
+          onOpenMonitor={() => { setMonitorOpen(true); dockStore.dispatch({ type: 'activate', id: 'monitor', reveal: true }); }}
+          onOpenRpc={account.me ? () => openPanel('rpc') : undefined}
+        />
+      ),
+      onClose: () => setTasksOpen(false),
+    },
+    {
+      id: 'labeltable',
+      title: 'Label manager',
+      icon: <IconTag />,
+      keep: true,
+      render: () => account.me && (
+        <LabelTable
+          me={account.me}
+          chains={chains}
+          chainId={chainId}
+          onFocusAddress={(address) => {
+            const id = address.toLowerCase();
+            if (model.byId.has(id)) {
+              setSelectedId(id);
+              graph.current?.centerOn(id);
+            } else {
+              setNotice('This address is not on the current graph.');
+            }
+          }}
+          onChanged={(addresses, chain) => {
+            if (chain === chainId) void refreshUserLabels(addresses, chain).catch(() => undefined);
+          }}
+        />
+      ),
+      onClose: () => setLabelTableOpen(false),
+    },
+    {
       id: 'transactions',
       title: 'Transactions',
       icon: <IconRows />,
       render: () => (
-        <TxSheet
-          model={model}
-          scope={sheetScope}
-          linkScope={sheetLinkScope}
+        <RawPanel
+          chainId={chainId}
+          curator={account.me?.registry_curator ?? false}
+          focus={rawFocus}
+          onFocus={(tx) => (tx ? openRawTx(tx) : setRawFocus(null))}
+          scope={txScope}
           onScopeClear={() => { setSheetScope(null); setSheetLinkScope(null); }}
+          graphHashes={graphHashes}
+          graphBlocks={graphBlocks}
           groups={groups}
           onHideTxs={hideTxs}
           onGroupTxs={(target, hashes) => groupItems(target, [], hashes)}
-          onSelect={(id) => {
-            dismissPanels();
-            setSelectedId(id);
-            graph.current?.centerOn(id);
-          }}
         />
       ),
       onClose: () => setSheetOpen(false),
     },
+    {
+      id: 'rawgraph',
+      title: 'Raw graph',
+      icon: <IconGraph />,
+      keep: true,
+      render: (copy) => (
+        <div className="h-full" onPointerDownCapture={() => setActiveView('rawgraph')}>
+        <RawGraphPanel
+          chainId={chainId}
+          palette={palette}
+          labelMode={views.rawgraph.labelMode}
+          showFlow={views.rawgraph.showFlow}
+          showTransfers={views.rawgraph.showTransfers}
+          nodeColors={views.rawgraph.entityColors ? entityNodeColors : null}
+          splitOutlines={views.rawgraph.splitOutlines}
+          hashes={txScope?.hashes ?? graphHashes}
+          scopeLabel={txScope?.label ?? null}
+          decoded={rawModel}
+          nodeLabels={nodeLabels}
+          onOpenTx={openRawTx}
+          onSettings={() => openViewPanel('rawgraph')}
+          mirror={rawMirror}
+          details={rawDetails && copy === 1}
+          onInspect={inspectRaw}
+          onModel={copy > 1 ? ignoreRawModel : setRawKnown}
+          onCenter={(id) => graph.current?.centerOn(id)}
+          handle={copy > 1 ? copyHandle('rawgraph', copy) : rawGraphCanvas}
+          detailsHosts={rawNodeHosts}
+          cameraKey={copy > 1 ? `ledgerscope.rawgraph.camera.${copy}` : undefined}
+          chain={chain}
+        />
+        </div>
+      ),
+      onClose: () => setRawGraphOpen(false),
+    },
+    {
+      id: 'rawnode',
+      title: selectedIds.size === 0 && selectedLinkIds.size > 0 ? 'Raw transfer' : 'Raw node',
+      icon: <IconPointer />,
+      render: () => <DetailsHost onHosts={setRawNodeHosts} />,
+      onClose: () => setRawDetails(false),
+    },
+    {
+      id: 'relation',
+      title: 'Entity relation',
+      icon: <IconUsers />,
+      render: () => account.me && relationFocus && (
+        <div className="h-full overflow-y-auto overscroll-contain">
+          <RelationPanel key={relationFocus.id} me={account.me} relations={focusedRelations} onOpen={openEntity} onChanged={registryChanged} />
+        </div>
+      ),
+      onClose: () => setRelationFocus(null),
+    },
+    {
+      id: 'rawtx',
+      title: 'Raw transaction',
+      icon: <IconRows />,
+      render: () => rawFocus && chainId !== null && (
+        <div className="h-full overflow-y-auto overscroll-contain">
+          <RawTxDetails chainId={chainId} txHash={rawFocus.tx_hash} block={rawFocus.block_number} chain={chain} />
+        </div>
+      ),
+      onClose: () => setRawFocus(null),
+    },
   ];
+
+  const keepable = [...new Set([...selectedIds, ...(selectedId ? [selectedId] : [])])]
+    .filter((id) => !isEntityNode(id) && !graphEntities.owner.has(id) && shownAddressModel.byId.has(id));
+  const keepablePath = () => {
+    const ids = new Set<string>();
+    for (const id of keepable) {
+      const path = entityView.route[entityView.route.length - 1] === id ? entityView.route : routeTo(shownAddressModel, id, graphEntities.owner.keys()) ?? [id];
+      for (const step of path) if (!graphEntities.owner.has(step) && shownAddressModel.byId.has(step)) ids.add(step);
+    }
+    return [...ids];
+  };
+  const keepPathInEntityView = () => {
+    const ids = keepablePath();
+    const removing = ids.every((id) => entityView.kept.includes(id));
+    entityView.toggleKept(ids);
+    setNotice(removing ? 'Path removed from the entity view' : 'Path kept in the entity view');
+  };
+  const keepInEntityView = () => {
+    const removing = keepable.every((id) => entityView.kept.includes(id));
+    entityView.toggleKept(keepable);
+    setNotice(removing ? 'Removed from the entity view' : 'Kept in the entity view');
+  };
 
   const togglePanelHotkey = (id: WorkspacePanel) => () => toggleWindow(id, openPanels.includes(id), () => openPanel(id), () => closePanel(id));
   const cycleLabels = () => setLabelMode(labelCycle[labelMode]);
@@ -2844,6 +3434,8 @@ export default function App() {
     ['unpin', hasGraph ? () => graph.current?.unpinAll() : undefined],
     ['mark-selection', hasGraph && (selectedIds.size > 0 || selectedLinkIds.size > 0) ? toggleMark : undefined],
     ['flow', hasGraph ? () => setShowFlow(!showFlow) : undefined],
+    ['entity-keep-path', entitiesAvailable && keepable.length > 0 ? keepPathInEntityView : undefined],
+    ['entity-keep', entitiesAvailable && keepable.length > 0 ? keepInEntityView : undefined],
     ['labels', hasGraph ? cycleLabels : undefined],
     ['theme', () => setTheme(theme === 'dark' ? 'light' : 'dark')],
     ['panels-toggle', () => dockStore.dispatch({ type: 'toggleAll', ids: openWindows.filter((id) => !CANVAS_KINDS.some((kind) => CANVAS_WINDOW[kind] === id)) })],
@@ -2857,13 +3449,13 @@ export default function App() {
     ['panel-stats', togglePanelHotkey('stats')],
     ['panel-tls', togglePanelHotkey('tls')],
     ['panel-draw', togglePanelHotkey('draw')],
-    ['panel-display', togglePanelHotkey('display')],
+    ['panel-display', () => toggleWindow(VIEW_PANEL_ID[activeView], viewPanels.includes(activeView), () => openViewPanel(activeView), () => closeViewPanel(activeView))],
     ['monitor', () => toggleWindow('monitor', monitorOpen, () => setMonitorOpen(true), () => setMonitorOpen(false))],
-    ['transactions', hasGraph ? () => {
+    ['transactions', () => {
       setSheetScope(null);
       setSheetLinkScope(null);
       setSheetOpen(!sheetOpen);
-    } : undefined],
+    }],
     ['export-png', hasGraph ? () => graph.current?.exportPng('ledgerscope.png') : undefined],
     ['export-json', hasGraph ? exportJson : undefined],
     ['snapshot', editable && canvas && saveState !== 'saving' && accountOn ? () => setDialog('snapshot') : undefined],
@@ -2980,27 +3572,6 @@ export default function App() {
           />
         )}
 
-        {loading && (
-          <div className="pointer-events-none absolute bottom-[var(--sheet-h)] left-[var(--investigation-w)] right-[var(--inspector-w)] top-0 z-11 grid place-content-center justify-items-center p-6 text-center">
-            <Panel className="pointer-events-auto grid w-[min(440px,calc(100vw-48px))] grid-cols-[minmax(0,1fr)] justify-items-center gap-2 px-6 py-[22px]">
-              <div className="size-[22px] animate-spin-exact rounded-full border-2 border-hairline-strong border-t-accent" aria-hidden="true" />
-              <h2 className="m-0 text-base font-semibold">{activeScan ? (activeScan.source === 'dataset' ? 'Fetching blocks from the AWS dataset' : 'Fetching blocks over RPC') : 'Building investigation graph'}</h2>
-              {activeScan ? (
-                <ScanProgress job={activeScan} calls={monitor.calls} onOpenMonitor={() => setMonitorOpen(true)} />
-              ) : activeBuild ? (
-                <BuildProgress job={activeBuild} sweep={scope === 'blocks'} />
-              ) : (
-                <p className="m-0 text-[13px] text-text-secondary">
-                  Stored blocks answer immediately. Missing live blocks can take longer over JSON-RPC.
-                </p>
-              )}
-              <Button className="mt-1" onClick={stopFetching}>
-                {activeScan ? 'Stop fetching' : 'Cancel'}
-              </Button>
-            </Panel>
-          </div>
-        )}
-
         {!loading && !pending && error && (
           <div className="pointer-events-none absolute bottom-[var(--sheet-h)] left-[var(--investigation-w)] right-[var(--inspector-w)] top-0 z-11 grid place-content-center p-6 text-center">
             <Panel className="pointer-events-auto grid max-w-[440px] justify-items-center gap-2 px-6 py-[22px]">
@@ -3022,26 +3593,12 @@ export default function App() {
             onPick={(id) => {
               select(id);
               graph.current?.centerOn(id);
+              revealInEntities(id);
             }}
             onClose={() => setCanvasSearchOpen(false)}
           />
         )}
 
-        {backgroundScan && !scanHidden && (
-          <Panel
-            className="absolute left-1/2 top-3 z-20 grid w-[min(420px,calc(100vw-120px))] -translate-x-1/2 gap-2 px-4 py-3 shadow-pop"
-            role="status"
-            aria-label="Blocks being fetched"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="m-0 text-[13px] font-semibold">Fetching blocks in the background</h2>
-              <Button variant="ghost" className="h-7 px-2 text-xs" onClick={() => setScanHidden(true)}>Hide</Button>
-            </div>
-            <ScanProgress job={backgroundScan} calls={monitor.calls} onOpenMonitor={() => setMonitorOpen(true)} />
-          </Panel>
-        )}
-
-        <LabelFetchIndicator fetch={labelFetch} />
         {account.me && <RpcDiscoveryIndicator chains={chains} onOpen={() => openPanel('rpc')} />}
 
         {notice && (
@@ -3050,9 +3607,6 @@ export default function App() {
             <Button variant="ghost" className="h-7 px-2" onClick={() => setNotice(null)}>Dismiss</Button>
           </Panel>
         )}
-        <div className="absolute bottom-[var(--sheet-h)] left-[var(--investigation-w)] right-0 z-10 w-fit max-w-[calc(100%-var(--investigation-w)-var(--inspector-w))]">
-          <IndexedStrip coverage={coverage} />
-        </div>
       </DockArea>
 
       {dialog === 'auth' && account.config && (
@@ -3118,6 +3672,7 @@ export default function App() {
       )}
       {dialog === 'labels' && account.me && (
         <LabelsDialog
+          me={account.me}
           chains={chains}
           chainId={chainId}
           onFocusAddress={(address) => {
@@ -3148,7 +3703,12 @@ export default function App() {
         <RegistrySettingsDialog me={account.me} onClose={() => setDialog(null)} />
       )}
       {dialog === 'info' && account.me && (
-        <InfoDialog onClose={() => setDialog(null)} />
+        <InfoDialog
+          chains={chains}
+          chainId={chainId}
+          curator={account.me.registry_curator ?? false}
+          onClose={() => setDialog(null)}
+        />
       )}
       {dialog === 'tls' && account.me && (
         <TlsDeanonDialog

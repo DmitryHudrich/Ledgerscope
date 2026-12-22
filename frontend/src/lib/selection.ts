@@ -127,7 +127,7 @@ export const SELECTION_SHORTCUTS: Array<{ keys: string; action: string }> = [
   { keys: 'Right drag', action: 'Select in a box (Alt removes)' },
   { keys: 'Shift+Right drag', action: 'Select with a freehand lasso (Alt removes)' },
   { keys: 'E', action: 'Grow the selection by one hop' },
-  { keys: 'Shift+E', action: 'Shrink it to nodes not on its edge' },
+  { keys: 'Q', action: 'Shrink it to nodes not on its edge' },
   { keys: 'N', action: 'Keep only the neighbors of the selection' },
   { keys: 'C', action: 'Select the whole connected cluster' },
   { keys: 'I', action: 'Invert the selection' },

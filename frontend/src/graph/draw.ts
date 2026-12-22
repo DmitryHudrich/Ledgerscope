@@ -1,9 +1,9 @@
 import type { GraphEdge } from '../api/types';
 import { locale, t as translated } from '../i18n';
-import { shortAddress } from '../lib/format';
 import { withAlpha, type VizPalette } from '../lib/theme';
 import type { GraphLink, GraphModel, GraphNode } from './model';
 import { slotKey, TX_STEP, type TimeScale, type TimeSlot } from './timeScale';
+import { addressName } from '../lib/labelDisplay';
 
 export interface Transform {
   x: number;
@@ -27,6 +27,8 @@ export interface Scene {
   selectedIds?: Set<string>;
   selectedLinkIds?: Set<string> | null;
   marked?: { nodes: Set<string>; links: Set<string> } | null;
+  litGroups?: ReadonlySet<string> | null;
+  nodeColors?: ReadonlyMap<string, readonly string[]> | null;
   nodeLabels?: Map<string, string>;
   highlightNodes: Set<string> | null;
   highlightLinks: Set<string> | null;
@@ -56,6 +58,7 @@ export interface SceneEntityLink {
   target: GraphNode;
   lines: string[];
   relation: boolean;
+  lit?: boolean;
 }
 
 export interface SceneFade {
@@ -81,6 +84,7 @@ export interface SceneGroup {
   color: string;
   nodes: GraphNode[];
   links: GraphLink[];
+  split?: boolean;
 }
 
 export const DIM = 0.86;
@@ -277,10 +281,11 @@ function drawLanes(ctx: CanvasRenderingContext2D, nodes: GraphNode[], scene: Sce
     const left = Math.min(span.min, span.max - BAND_MIN);
     const right = Math.max(span.max, span.min + BAND_MIN);
     const active = node.id === scene.activeId;
-    const base = scene.marked?.nodes.has(node.id) ? MARK_COLOR : nodeColor(node, palette);
+    const colors = colorsOf(node, scene);
+    const base = colors[0];
     ctx.beginPath();
     ctx.roundRect(left - BAND_H / 2, node.y - BAND_H / 2, right - left + BAND_H, BAND_H, BAND_H / 2);
-    ctx.fillStyle = base;
+    ctx.fillStyle = colors.length > 1 ? split(ctx.createLinearGradient(0, node.y - BAND_H / 2, 0, node.y + BAND_H / 2), colors, 1) : base;
     ctx.fill();
     ctx.strokeStyle = chosen ? palette.ink : active ? palette.inkSecondary : withAlpha(palette.surface, 0.9);
     ctx.lineWidth = (chosen || active ? 1.6 : 1) / t.k;
@@ -288,7 +293,7 @@ function drawLanes(ctx: CanvasRenderingContext2D, nodes: GraphNode[], scene: Sce
     tags.push({ node, x: left - BAND_H / 2, y: node.y - BAND_H / 2, w: right - left + BAND_H, h: BAND_H, band: true });
     if (scene.labelMode === 'none' && !matched) continue;
     if (t.k < 0.4 && !matched) continue;
-    const text = scene.nodeLabels?.get(node.id) ?? shortAddress(node.id, 6, 4);
+    const text = scene.nodeLabels?.get(node.id) ?? addressName(node.id, 6, 4);
     const x = span.min - 8 / t.k;
     const w = ctx.measureText(text).width;
     ctx.strokeStyle = withAlpha(palette.plane, 0.9);
@@ -332,6 +337,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
     maxY: (height - t.y) / t.k + pad,
   };
 
+  zones.delete(model);
   if (scene.groups && scene.groups.length > 0) drawGroups(ctx, scene.groups, scene);
   if (scene.timeAxis && scene.blockStripes) drawBlockStripes(ctx, scene, scene.timeAxis, view);
   const fade = scene.fade ?? null;
@@ -440,6 +446,40 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
 
 const ENTITY_LINK_LINES = 3;
 
+export function findEntityLinkAt(
+  links: SceneEntityLink[],
+  world: { x: number; y: number },
+  scale: number,
+  part: 'label' | 'line',
+): SceneEntityLink | null {
+  let best: SceneEntityLink | null = null;
+  let bestDistance = 6 / scale;
+  for (const link of links) {
+    if (link.source === link.target) continue;
+    const { source, target } = link;
+    if (part === 'label') {
+      if (scale < 0.25) continue;
+      const rows = Math.min(link.lines.length, ENTITY_LINK_LINES + 1);
+      const longest = Math.max(...link.lines.slice(0, ENTITY_LINK_LINES).map((line) => translated(line).length));
+      const dx = Math.abs(world.x - (source.x + target.x) / 2);
+      const dy = Math.abs(world.y - (source.y + target.y) / 2);
+      if (dx <= (longest * 3 + 4) / scale && dy <= (rows * 6.5 + 2) / scale) return link;
+      continue;
+    }
+    const vx = target.x - source.x;
+    const vy = target.y - source.y;
+    const length = vx * vx + vy * vy;
+    if (length === 0) continue;
+    const along = Math.max(0, Math.min(1, ((world.x - source.x) * vx + (world.y - source.y) * vy) / length));
+    const distance = Math.hypot(world.x - source.x - vx * along, world.y - source.y - vy * along);
+    if (distance < bestDistance) {
+      best = link;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
 function drawEntityLinks(ctx: CanvasRenderingContext2D, links: SceneEntityLink[], scene: Scene): void {
   const { transform: t, palette } = scene;
   const color = palette.focus;
@@ -454,6 +494,15 @@ function drawEntityLinks(ctx: CanvasRenderingContext2D, links: SceneEntityLink[]
     ctx.lineTo(link.target.x, link.target.y);
   }
   ctx.stroke();
+  for (const link of links) {
+    if (!link.lit || link.source === link.target) continue;
+    ctx.lineWidth = 3.2 / t.k;
+    ctx.strokeStyle = withAlpha(color, 1);
+    ctx.beginPath();
+    ctx.moveTo(link.source.x, link.source.y);
+    ctx.lineTo(link.target.x, link.target.y);
+    ctx.stroke();
+  }
   ctx.setLineDash([]);
 
   const fontPx = 10;
@@ -563,9 +612,65 @@ function hull(points: Array<[number, number]>): Array<[number, number]> {
   return lower.concat(upper);
 }
 
+const SPLIT_GAP = 140;
+const SPLIT_CELL = SPLIT_GAP + 64;
+const zones = new WeakMap<GraphModel, Array<{ id: string; outline: Array<[number, number]> }>>();
+
+export function groupsAt(model: GraphModel, world: { x: number; y: number }): string[] {
+  const found = new Set<string>();
+  for (const { id, outline } of zones.get(model) ?? []) {
+    let inside = false;
+    for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+      const [ax, ay] = outline[i];
+      const [bx, by] = outline[j];
+      if (ay > world.y !== by > world.y && world.x < ((bx - ax) * (world.y - ay)) / (by - ay) + ax) inside = !inside;
+    }
+    if (inside) found.add(id);
+  }
+  return [...found];
+}
+
+function clusters(nodes: GraphNode[]): GraphNode[][] {
+  const parent = nodes.map((_, index) => index);
+  const root = (index: number): number => {
+    while (parent[index] !== index) {
+      parent[index] = parent[parent[index]];
+      index = parent[index];
+    }
+    return index;
+  };
+  const cells = new Map<string, number[]>();
+  nodes.forEach((node, index) => {
+    const column = Math.floor(node.x / SPLIT_CELL);
+    const row = Math.floor(node.y / SPLIT_CELL);
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (const other of cells.get(`${column + dx}:${row + dy}`) ?? []) {
+          const near = nodes[other];
+          if (Math.hypot(node.x - near.x, node.y - near.y) - node.r - near.r <= SPLIT_GAP) parent[root(index)] = root(other);
+        }
+      }
+    }
+    const key = `${column}:${row}`;
+    const cell = cells.get(key);
+    if (cell) cell.push(index);
+    else cells.set(key, [index]);
+  });
+  const out = new Map<number, GraphNode[]>();
+  nodes.forEach((node, index) => {
+    const id = root(index);
+    const members = out.get(id);
+    if (members) members.push(node);
+    else out.set(id, [node]);
+  });
+  return [...out.values()];
+}
+
 function drawGroups(ctx: CanvasRenderingContext2D, groups: SceneGroup[], scene: Scene): void {
   const { transform: t } = scene;
   const labels: Array<{ name: string; color: string; x: number; y: number }> = [];
+  const found: Array<{ id: string; outline: Array<[number, number]> }> = [];
+  zones.set(scene.model, found);
 
   for (const group of groups) {
     ctx.strokeStyle = withAlpha(group.color, 0.32);
@@ -584,31 +689,35 @@ function drawGroups(ctx: CanvasRenderingContext2D, groups: SceneGroup[], scene: 
     }
 
     if (group.nodes.length === 0) continue;
-    const points: Array<[number, number]> = [];
-    for (const node of group.nodes) {
-      const radius = node.r + HULL_PAD / Math.sqrt(t.k);
-      for (let step = 0; step < HULL_SAMPLES; step += 1) {
-        const angle = (step / HULL_SAMPLES) * Math.PI * 2;
-        points.push([node.x + Math.cos(angle) * radius, node.y + Math.sin(angle) * radius]);
+    const lit = scene.litGroups?.has(group.id) === true;
+    for (const members of group.split ? clusters(group.nodes) : [group.nodes]) {
+      const points: Array<[number, number]> = [];
+      for (const node of members) {
+        const radius = node.r + HULL_PAD / Math.sqrt(t.k);
+        for (let step = 0; step < HULL_SAMPLES; step += 1) {
+          const angle = (step / HULL_SAMPLES) * Math.PI * 2;
+          points.push([node.x + Math.cos(angle) * radius, node.y + Math.sin(angle) * radius]);
+        }
       }
+      const outline = hull(points);
+      if (outline.length < 3) continue;
+
+      ctx.beginPath();
+      ctx.moveTo(outline[0][0], outline[0][1]);
+      for (const [x, y] of outline.slice(1)) ctx.lineTo(x, y);
+      ctx.closePath();
+      found.push({ id: group.id, outline });
+      ctx.fillStyle = withAlpha(group.color, lit ? 0.22 : 0.09);
+      ctx.fill();
+      ctx.setLineDash([6 / t.k, 4 / t.k]);
+      ctx.strokeStyle = withAlpha(group.color, lit ? 1 : 0.7);
+      ctx.lineWidth = (lit ? 2.8 : 1.4) / t.k;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const top = outline.reduce((best, point) => (point[1] < best[1] ? point : best), outline[0]);
+      labels.push({ name: group.name, color: group.color, x: top[0], y: top[1] - 4 / t.k });
     }
-    const outline = hull(points);
-    if (outline.length < 3) continue;
-
-    ctx.beginPath();
-    ctx.moveTo(outline[0][0], outline[0][1]);
-    for (const [x, y] of outline.slice(1)) ctx.lineTo(x, y);
-    ctx.closePath();
-    ctx.fillStyle = withAlpha(group.color, 0.09);
-    ctx.fill();
-    ctx.setLineDash([6 / t.k, 4 / t.k]);
-    ctx.strokeStyle = withAlpha(group.color, 0.7);
-    ctx.lineWidth = 1.4 / t.k;
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    const top = outline.reduce((best, point) => (point[1] < best[1] ? point : best), outline[0]);
-    labels.push({ name: group.name, color: group.color, x: top[0], y: top[1] - 4 / t.k });
   }
 
   const size = 11 / t.k;
@@ -812,7 +921,8 @@ function drawNode(
 ): void {
   if (alpha <= 0.02) return;
   const { palette, transform: t } = scene;
-  const color = scene.marked?.nodes.has(node.id) ? MARK_COLOR : nodeColor(node, palette);
+  const colors = colorsOf(node, scene);
+  const color = colors[0];
   const isActive = node.id === scene.activeId;
   const isSelected = scene.selectedIds?.has(node.id) ?? node.id === scene.selectedId;
   const matched = scene.searchMatches.has(node.id);
@@ -822,7 +932,7 @@ function drawNode(
     ctx.shadowBlur = 18 / t.k;
   }
 
-  ctx.fillStyle = withAlpha(color, alpha);
+  ctx.fillStyle = colors.length > 1 ? split(ctx.createConicGradient(-Math.PI / 2, node.x, node.y), colors, alpha) : withAlpha(color, alpha);
   traceNodeShape(ctx, node);
   ctx.fill();
   ctx.shadowBlur = 0;
@@ -879,8 +989,23 @@ export function deanonColor(confidence: number): string {
   return '#9ca3af';
 }
 
+function colorsOf(node: GraphNode, scene: Scene): readonly string[] {
+  if (scene.marked?.nodes.has(node.id)) return [MARK_COLOR];
+  const owned = scene.nodeColors?.get(node.id);
+  return owned && owned.length > 0 ? owned : [nodeColor(node, scene.palette)];
+}
+
+function split(gradient: CanvasGradient, colors: readonly string[], alpha: number): CanvasGradient {
+  colors.forEach((color, index) => {
+    gradient.addColorStop(index / colors.length, withAlpha(color, alpha));
+    gradient.addColorStop((index + 1) / colors.length, withAlpha(color, alpha));
+  });
+  return gradient;
+}
+
 function plainNode(node: GraphNode, scene: Scene): boolean {
   return !node.root
+    && colorsOf(node, scene).length === 1
     && node.id !== scene.activeId
     && !(scene.selectedIds?.has(node.id) ?? node.id === scene.selectedId)
     && !scene.searchMatches.has(node.id)
@@ -907,7 +1032,7 @@ function drawNodes(
       special.push(node);
       continue;
     }
-    const fill = withAlpha(scene.marked?.nodes.has(node.id) ? MARK_COLOR : nodeColor(node, palette), alpha);
+    const fill = withAlpha(colorsOf(node, scene)[0], alpha);
     let path = fills.get(fill);
     if (!path) {
       path = new Path2D();
@@ -994,7 +1119,7 @@ function drawLabels(
   let drawn = 0;
   for (const node of candidates) {
     if (drawn >= MAX_LABELS) break;
-    const text = scene.nodeLabels?.get(node.id) ?? shortAddress(node.id, 6, 4);
+    const text = scene.nodeLabels?.get(node.id) ?? addressName(node.id, 6, 4);
     const w = labelWidth(ctx, text, fontPx) / t.k;
     const h = fontPx / t.k;
     const x = node.x;

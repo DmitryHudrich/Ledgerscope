@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
-import type { Me } from '../../api/account';
+import { labelApi, type Me } from '../../api/account';
 import {
   KIND_TITLE,
   ROLES,
@@ -14,12 +14,15 @@ import {
   type NewAttribution,
   type ProvenanceRequest,
 } from '../../api/registry';
+import { labelMark } from '../../lib/labelDisplay';
 import { errorText } from '../Modal';
 import { Button, PanelSection, PanelTitle, cx, focusRing } from '../ui';
 import {
   DEFAULT_PROVENANCE,
   EntityPicker,
+  Labeled,
   ProvenanceFields,
+  fieldGrid,
   RiskBadge,
   ScopePicker,
   ScopeTag,
@@ -31,6 +34,7 @@ interface Props {
   me: Me | null;
   chainId: number | null;
   address: string;
+  labelName: string | null;
   readOnly: boolean;
   onOpenEntity: (id: string) => void;
   onChanged: (address: string, info: AddressInfo) => void;
@@ -42,7 +46,7 @@ const PATH_TITLE = {
   propagation: 'inherited from a related address',
 };
 
-export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onChanged }: Props) {
+export function NodeRegistry({ me, chainId, address, labelName, readOnly, onOpenEntity, onChanged }: Props) {
   const [info, setInfo] = useState<AddressInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -54,6 +58,7 @@ export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onC
   const [scope, setScope] = useState('user');
   const [provenance, setProvenance] = useState<ProvenanceRequest>(DEFAULT_PROVENANCE);
   const [showAll, setShowAll] = useState(false);
+  const form = useRef(0);
 
   const reload = useCallback(async () => {
     if (!me || chainId === null) {
@@ -66,8 +71,12 @@ export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onC
   }, [address, chainId, me]);
 
   useEffect(() => {
+    form.current += 1;
     setError(null);
     setAdding(false);
+    setPicked(null);
+    setNewName(null);
+    setProvenance(DEFAULT_PROVENANCE);
     setShowAll(false);
     reload().catch((cause) => setError(errorText(cause)));
   }, [reload]);
@@ -88,7 +97,30 @@ export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onC
     }
   };
 
+  const openForm = async () => {
+    setAdding(true);
+    if (!labelName) return;
+    const opened = ++form.current;
+    try {
+      const [own, found] = await Promise.all([
+        labelApi.list(chainId, [address]),
+        registryApi.entities({ search: labelName, limit: 20 }),
+      ]);
+      if (opened !== form.current) return;
+      const confidence = own.find((label) => label.value === labelName)?.source.confidence
+        ?? labelMark(chainId, address.toLowerCase(), labelName)?.confidence
+        ?? 100;
+      const known = found.items.find((item) => item.name.toLowerCase() === labelName.toLowerCase());
+      if (known) setPicked(known);
+      else setNewName(labelName);
+      setProvenance({ ...DEFAULT_PROVENANCE, confidence: confidence / 100 });
+    } catch (cause) {
+      if (opened === form.current) setError(errorText(cause));
+    }
+  };
+
   const resetForm = () => {
+    form.current += 1;
     setAdding(false);
     setPicked(null);
     setNewName(null);
@@ -195,7 +227,7 @@ export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onC
         )}
 
         {!adding ? (
-          <Button className="h-8" onClick={() => setAdding(true)}>Attribute to an entity</Button>
+          <Button className="h-8" onClick={() => void openForm()}>Attribute to an entity</Button>
         ) : (
           <form className="grid grid-cols-[minmax(0,1fr)] gap-1.5 rounded-ui-sm border border-hairline p-2" onSubmit={submit}>
             {picked ? (
@@ -204,21 +236,29 @@ export function NodeRegistry({ me, chainId, address, readOnly, onOpenEntity, onC
                 <Button variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => setPicked(null)}>Change</Button>
               </div>
             ) : newName ? (
-              <div className="flex items-center gap-1.5 text-xs">
-                <span className="min-w-0 flex-1 truncate">New: <b>{newName}</b></span>
-                <Select aria-label="Kind" value={newKind} onChange={(event) => setNewKind(event.target.value as EntityKind)}>
-                  {Object.entries(KIND_TITLE).map(([kind, title]) => <option key={kind} value={kind}>{title}</option>)}
-                </Select>
-                <Button variant="ghost" className="h-6 px-1.5 text-[11px]" onClick={() => setNewName(null)}>×</Button>
+              <div className="grid gap-2">
+                <div className="flex items-start gap-1.5 text-xs">
+                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">New: <b>{newName}</b></span>
+                  <Button variant="ghost" icon aria-label="Pick an existing entity" title="Pick an existing entity" onClick={() => setNewName(null)}>×</Button>
+                </div>
+                <Labeled title="Kind">
+                  <Select aria-label="Kind" value={newKind} onChange={(event) => setNewKind(event.target.value as EntityKind)}>
+                    {Object.entries(KIND_TITLE).map(([kind, title]) => <option key={kind} value={kind}>{title}</option>)}
+                  </Select>
+                </Labeled>
               </div>
             ) : (
               <EntityPicker onPick={setPicked} onCreate={setNewName} />
             )}
-            <div className="flex gap-1.5">
-              <Select className="min-w-0 flex-1" aria-label="Role" value={role} onChange={(event) => setRole(event.target.value as AddressRole)}>
-                {ROLES.map((item) => <option key={item} value={item}>{item === 'unknown' ? 'Role: unknown' : humanize(item)}</option>)}
-              </Select>
-              <ScopePicker me={me} value={scope} onChange={setScope} />
+            <div className={fieldGrid}>
+              <Labeled title="Role">
+                <Select aria-label="Role" value={role} onChange={(event) => setRole(event.target.value as AddressRole)}>
+                  {ROLES.map((item) => <option key={item} value={item}>{humanize(item)}</option>)}
+                </Select>
+              </Labeled>
+              <Labeled title="Who sees it">
+                <ScopePicker me={me} value={scope} onChange={setScope} />
+              </Labeled>
             </div>
             <ProvenanceFields value={provenance} onChange={setProvenance} />
             <div className="flex gap-1.5">

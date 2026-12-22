@@ -8,7 +8,7 @@ import type {
   HistogramQuery,
   HistogramResponse,
   RpcConfirmation,
-  TraceQuery,
+  TraceQuery
 } from './types';
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api';

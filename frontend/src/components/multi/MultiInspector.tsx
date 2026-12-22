@@ -25,6 +25,7 @@ import { TagList } from '../TagList';
 import { Button, Dot, MetaList, PanelSection, PanelTitle, cx, focusRing } from '../ui';
 import { EntitySummary } from './EntitySummary';
 import { MultiLabels } from './MultiLabels';
+import { addressName } from '../../lib/labelDisplay';
 
 interface Props {
   ids: Set<string>;
@@ -348,7 +349,7 @@ export function MultiInspector(props: Props) {
                       title={displayAddress(peer.id)}
                     >
                       <Dot tone={peer.kind} />
-                      <span className="overflow-hidden text-ellipsis font-mono-ui text-xs">{shortAddress(peer.id, 10, 6)}</span>
+                      <span className="overflow-hidden text-ellipsis font-mono-ui text-xs">{addressName(peer.id, 10, 6)}</span>
                       <span className="text-xs tabular-nums text-text-secondary">
                         {peer.hasEth ? <>{net >= 0n ? '+' : '−'}{formatEth(net >= 0n ? net : -net)} {nativeSymbol()}</> : `${formatCount(peer.txs)} tx`}
                       </span>

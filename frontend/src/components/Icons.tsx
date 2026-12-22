@@ -191,6 +191,19 @@ export const IconGroups = (p: IconProps) => (
   </Icon>
 );
 
+export const IconHistory = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2.8 8a5.2 5.2 0 1 0 1.6-3.7L2.8 5.8" />
+    <path d="M2.8 2.8v3h3M8 5.2V8l2 1.3" />
+  </Icon>
+);
+
+export const IconStar = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m8 2 1.8 3.7 4 .6-2.9 2.8.7 4L8 11.2 4.4 13.1l.7-4-2.9-2.8 4-.6z" />
+  </Icon>
+);
+
 export const IconEye = (p: IconProps) => (
   <Icon {...p}>
     <path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8Z" />

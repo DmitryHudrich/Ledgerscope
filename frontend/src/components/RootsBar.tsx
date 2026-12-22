@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 
 import type { GraphRoot } from '../api/types';
-import { shortAddress } from '../lib/format';
 import { IconClose } from './Icons';
+import { addressName } from '../lib/labelDisplay';
 
 export const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 
@@ -71,7 +71,7 @@ export function RootsBar({
         {roots.map((root) => (
           <span className="root-chip" key={root.address}>
             <span className="root-address" title={root.address}>
-              {shortAddress(root.address)}
+              {addressName(root.address)}
             </span>
 
             <span className="root-depth">
