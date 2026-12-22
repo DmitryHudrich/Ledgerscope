@@ -1,11 +1,15 @@
 pub mod account;
 pub mod graph_entities;
 pub mod info;
+pub mod label_marks;
 pub mod label_sources;
+pub mod label_table;
 pub mod monitor;
+pub mod raw;
 pub mod registry;
 pub mod screener;
 pub mod taint;
+pub mod tasks;
 pub mod tls;
 
 use std::collections::HashMap;

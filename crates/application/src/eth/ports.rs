@@ -131,6 +131,10 @@ pub trait LabelProvider: Send + Sync {
     fn progress(&self) -> RefetchProgress {
         RefetchProgress::default()
     }
+
+    fn control(&self, control: QueueControl) {
+        let _ = control;
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -157,11 +161,19 @@ pub struct FetchRequest {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RefetchProgress {
     pub running: bool,
+    pub paused: bool,
     pub provider: Option<String>,
     pub total: usize,
     pub done: usize,
     pub failed: usize,
     pub note: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QueueControl {
+    Pause,
+    Resume,
+    Cancel,
 }
 
 #[derive(Debug)]

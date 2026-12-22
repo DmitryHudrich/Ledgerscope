@@ -1,3 +1,5 @@
+mod raw;
+
 use std::{
     collections::HashMap,
     io,
@@ -37,6 +39,8 @@ use parquet::{
 use reqwest::{Client, StatusCode, Url, header::RANGE};
 use tokio::{fs, io::AsyncWriteExt, sync::Mutex};
 
+use crate::eth::ClickhouseTxRepository;
+
 const TRANSACTIONS: &str = "transactions";
 const LOGS: &str = "logs";
 const DATES_TTL: Duration = Duration::from_secs(3600);
@@ -73,6 +77,7 @@ pub struct AwsPublicConfig {
     pub cache_dir: PathBuf,
     pub keep_days: usize,
     pub window_blocks: u64,
+    pub traces: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -104,6 +109,7 @@ pub struct AwsPublicTxSource {
     config: AwsPublicConfig,
     days: Mutex<Days>,
     disk: Mutex<DiskCache>,
+    archive: Option<ClickhouseTxRepository>,
 }
 
 impl AwsPublicTxSource {
@@ -113,7 +119,12 @@ impl AwsPublicTxSource {
             config,
             days: Mutex::default(),
             disk: Mutex::default(),
+            archive: None,
         }
+    }
+
+    pub fn with_archive(self, archive: Option<ClickhouseTxRepository>) -> Self {
+        Self { archive, ..self }
     }
 
     fn table_prefix(&self, table: &str) -> String {
@@ -368,7 +379,7 @@ impl AwsPublicTxSource {
         };
 
         for date in stale {
-            for table in [TRANSACTIONS, LOGS] {
+            for table in [TRANSACTIONS, LOGS, raw::BLOCKS, raw::TRACES] {
                 let dir = self.config.cache_dir.join(table).join(&date);
                 if let Err(error) = fs::remove_dir_all(&dir).await
                     && error.kind() != io::ErrorKind::NotFound
@@ -382,14 +393,14 @@ impl AwsPublicTxSource {
     async fn day_txs(&self, date: &str, span: BlockRange) -> io::Result<Vec<MinedTx>> {
         let mut logs: HashMap<TxHash, Vec<(i64, EthLog)>> = HashMap::new();
         for path in self.local(LOGS, date).await? {
-            for batch in read(&path, &LOG_COLUMNS, span).await? {
+            for batch in read(&path, Some(&LOG_COLUMNS), "block_number", span).await? {
                 collect_logs(&batch, &mut logs)?;
             }
         }
 
         let mut txs: Vec<(u64, i64, MinedTx)> = Vec::new();
         for path in self.local(TRANSACTIONS, date).await? {
-            for batch in read(&path, &TX_COLUMNS, span).await? {
+            for batch in read(&path, Some(&TX_COLUMNS), "block_number", span).await? {
                 collect_txs(&batch, &mut logs, &mut txs)?;
             }
         }
@@ -427,6 +438,9 @@ impl EthTxSource for AwsPublicTxSource {
             for (date, _) in days {
                 match self.day_txs(&date, span).await {
                     Ok(txs) => {
+                        if let Err(error) = self.keep_raw(&date, span).await {
+                            tracing::warn!("raw data of the {date} dataset day was not stored: {error}");
+                        }
                         for tx in txs {
                             yield Ok(tx);
                         }
@@ -575,7 +589,12 @@ fn block_span(metadata: &ParquetMetaData) -> Option<(u64, u64)> {
     span
 }
 
-async fn read(path: &Path, columns: &[&str], span: BlockRange) -> io::Result<Vec<RecordBatch>> {
+async fn read(
+    path: &Path,
+    columns: Option<&[&str]>,
+    block_column: &str,
+    span: BlockRange,
+) -> io::Result<Vec<RecordBatch>> {
     let file = fs::File::open(path).await?;
     let builder = ParquetRecordBatchStreamBuilder::new(file)
         .await
@@ -583,19 +602,22 @@ async fn read(path: &Path, columns: &[&str], span: BlockRange) -> io::Result<Vec
     let metadata = builder.metadata().clone();
     let schema = metadata.file_metadata().schema_descr();
 
-    let wanted: Vec<usize> = columns
-        .iter()
-        .map(|name| {
-            column_index(schema, name)
-                .ok_or_else(|| io::Error::other(format!("{} has no {name} column", path.display())))
-        })
-        .collect::<io::Result<_>>()?;
-    let block_root = column_index(schema, "block_number")
-        .ok_or_else(|| io::Error::other(format!("{} has no block_number", path.display())))?;
+    let missing = |name: &str| io::Error::other(format!("{} has no {name} column", path.display()));
+    let wanted = match columns {
+        Some(columns) => ProjectionMask::roots(
+            schema,
+            columns
+                .iter()
+                .map(|name| column_index(schema, name).ok_or_else(|| missing(name)))
+                .collect::<io::Result<Vec<usize>>>()?,
+        ),
+        None => ProjectionMask::all(),
+    };
+    let block_root = column_index(schema, block_column).ok_or_else(|| missing(block_column))?;
     let block_leaf = schema
         .columns()
         .iter()
-        .position(|column| column.name() == "block_number")
+        .position(|column| column.name() == block_column)
         .unwrap_or(block_root);
 
     let groups: Vec<usize> = metadata
@@ -625,7 +647,9 @@ async fn read(path: &Path, columns: &[&str], span: BlockRange) -> io::Result<Vec
                 .column(0)
                 .as_any()
                 .downcast_ref::<Int64Array>()
-                .ok_or_else(|| ArrowError::SchemaError("block_number is not int64".to_owned()))?;
+                .ok_or_else(|| {
+                    ArrowError::SchemaError("the block number is not int64".to_owned())
+                })?;
             Ok(BooleanArray::from_iter(blocks.iter().map(|block| {
                 Some(block.is_some_and(|block| block >= from && block <= to))
             })))
@@ -633,7 +657,7 @@ async fn read(path: &Path, columns: &[&str], span: BlockRange) -> io::Result<Vec
     );
 
     let mut stream = builder
-        .with_projection(ProjectionMask::roots(schema, wanted))
+        .with_projection(wanted)
         .with_row_groups(groups)
         .with_row_filter(RowFilter::new(vec![Box::new(predicate)]))
         .build()

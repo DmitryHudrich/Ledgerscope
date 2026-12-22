@@ -1,4 +1,5 @@
 use std::{future::Future, sync::Arc};
+use tokio::sync::Notify;
 
 use domain::eth::{BlockRange, BlockSource};
 use tokio::sync::broadcast;
@@ -6,6 +7,7 @@ use tokio::sync::broadcast;
 use crate::eth::jobs::{Job, JobBoard, now_ms};
 
 pub const STOPPED: &str = "stopped before it finished";
+pub const CANCELLED: &str = "cancelled";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transfer {
@@ -20,6 +22,10 @@ pub trait ScanObserver: Send + Sync {
     fn advance(&self, job: u64, blocks: u64, txs: u64);
 
     fn finish(&self, job: u64, error: Option<String>);
+
+    fn stop_signal(&self, _job: u64) -> Arc<Notify> {
+        Arc::new(Notify::new())
+    }
 
     fn source(&self, _job: u64, _source: BlockSource) {}
 
@@ -163,6 +169,10 @@ impl ScanBoard {
     pub fn subscribe(&self) -> broadcast::Receiver<ScanJob> {
         self.board.subscribe()
     }
+
+    pub fn stop(&self, id: u64) -> bool {
+        self.board.stop(id)
+    }
 }
 
 struct ChainScans {
@@ -196,7 +206,12 @@ impl ScanObserver for ChainScans {
         });
     }
 
+    fn stop_signal(&self, job: u64) -> Arc<Notify> {
+        self.board.board.signal(job)
+    }
+
     fn finish(&self, job: u64, error: Option<String>) {
+        self.board.board.forget(job);
         self.board.board.change(job, |job| {
             job.finished_ms = Some(now_ms());
             job.error = error;
@@ -219,6 +234,18 @@ impl ScanObserver for ChainScans {
 mod tests {
     use super::*;
     use crate::eth::jobs::KEPT_JOBS;
+
+    #[tokio::test]
+    async fn only_a_running_job_can_be_stopped() {
+        let board = Arc::new(ScanBoard::default());
+        let scans = board.for_chain(1);
+        let id = scans.begin(&[BlockRange::new(0, 9)]);
+
+        assert!(board.stop(id));
+        scans.stop_signal(id).notified().await;
+        scans.finish(id, Some(CANCELLED.to_owned()));
+        assert!(!board.stop(id));
+    }
 
     #[test]
     fn a_job_counts_its_blocks_and_finishes() {

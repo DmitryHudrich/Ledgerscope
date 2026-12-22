@@ -4,10 +4,12 @@ use time::OffsetDateTime;
 
 use domain::{
     account::{
-        CanvasId, CanvasOpening, CanvasTitle, CanvasVersionId, DisplayName, Email, LabelId, LinkId,
-        RpcNodeId, ShareAccess, TeamId, TeamName, TeamRole, UserId, VersionKind,
+        CanvasId, CanvasOpening, CanvasTitle, CanvasVersionId, DisplayName, Email, LabelId,
+        LabelVersionId, LinkId, RpcNodeId, ShareAccess, TeamId, TeamName, TeamRole, UserId,
+        VersionKind,
     },
     eth::EthAddress,
+    registry::Scope,
 };
 
 use crate::{
@@ -15,8 +17,8 @@ use crate::{
         StoreError,
         model::{
             Canvas, CanvasRecord, CanvasShare, CanvasSummary, CanvasVersion, Credentials,
-            DiscoverStep, DiscoveredNode, Member, Membership, PublicLink, RpcHeader, RpcNode,
-            SharedRpcNode, Team, User, UserLabel,
+            DiscoverStep, DiscoveredNode, LabelMark, LabelMarkVersion, LabelVersion, Member,
+            Membership, PublicLink, RpcHeader, RpcNode, SharedRpcNode, Team, User, UserLabel,
         },
     },
     registry::Visibility,
@@ -190,9 +192,62 @@ pub trait LabelStore: Send + Sync {
 
     async fn insert(&self, label: &UserLabel) -> Result<(), StoreError>;
 
-    async fn update(&self, label: &UserLabel) -> Result<(), StoreError>;
+    async fn update(
+        &self,
+        label: &UserLabel,
+        new_version_by: Option<UserId>,
+    ) -> Result<(), StoreError>;
 
     async fn delete(&self, id: LabelId) -> Result<(), io::Error>;
+
+    async fn move_scope(
+        &self,
+        id: LabelId,
+        scope: Scope,
+        at: OffsetDateTime,
+    ) -> Result<(), StoreError>;
+
+    async fn user_names(&self, ids: &[UserId]) -> Result<Vec<(UserId, String)>, io::Error>;
+
+    async fn marks(&self, user: UserId) -> Result<Vec<LabelMark>, io::Error>;
+
+    async fn set_mark(&self, user: UserId, mark: &LabelMark) -> Result<(), io::Error>;
+
+    async fn mark_versions(
+        &self,
+        user: UserId,
+        chain_id: u64,
+        address: EthAddress,
+        value: &str,
+    ) -> Result<Vec<LabelMarkVersion>, io::Error>;
+
+    async fn delete_mark_version(
+        &self,
+        user: UserId,
+        version: LabelVersionId,
+    ) -> Result<bool, io::Error>;
+
+    async fn versions(&self, id: LabelId) -> Result<Vec<LabelVersion>, io::Error>;
+
+    async fn version_counts(&self, ids: &[LabelId]) -> Result<Vec<(LabelId, u32)>, io::Error>;
+
+    async fn mark_version_counts(
+        &self,
+        user: UserId,
+    ) -> Result<Vec<(u64, EthAddress, String, u32)>, io::Error>;
+
+    async fn delete_version(
+        &self,
+        label: LabelId,
+        version: LabelVersionId,
+    ) -> Result<VersionDeleted, StoreError>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VersionDeleted {
+    Missing,
+    Kept,
+    LabelGone,
 }
 
 #[async_trait::async_trait]

@@ -296,6 +296,7 @@ pub struct AwsPublicSection {
     pub cache_dir: String,
     pub keep_days: usize,
     pub window_blocks: u64,
+    pub traces: bool,
 }
 
 impl Default for AwsPublicSection {
@@ -308,6 +309,7 @@ impl Default for AwsPublicSection {
             cache_dir: DEFAULT_AWS_PUBLIC_CACHE.to_owned(),
             keep_days: DEFAULT_AWS_PUBLIC_KEEP_DAYS,
             window_blocks: DEFAULT_AWS_PUBLIC_WINDOW,
+            traces: true,
         }
     }
 }

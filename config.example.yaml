@@ -79,6 +79,7 @@ indexer:
     cache_dir: ${AWS_PUBLIC_CACHE:-cache/aws-public}
     keep_days: 3
     window_blocks: 1200
+    traces: ${AWS_PUBLIC_TRACES:-true}
 
 accounts:
   enabled: ${ACCOUNTS_ENABLED:-true}

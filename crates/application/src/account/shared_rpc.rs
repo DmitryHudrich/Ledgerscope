@@ -4,6 +4,7 @@ use std::{
 };
 
 use time::OffsetDateTime;
+use tokio::task::AbortHandle;
 
 use domain::account::RpcNodeId;
 
@@ -31,6 +32,7 @@ pub struct SharedRpcService {
     probe: Arc<dyn RpcNodeProbe>,
     control: Arc<dyn RpcPoolControl>,
     discoveries: Mutex<HashMap<u64, Discovery>>,
+    running: Mutex<HashMap<u64, AbortHandle>>,
 }
 
 impl SharedRpcService {
@@ -44,6 +46,7 @@ impl SharedRpcService {
             probe,
             control,
             discoveries: Mutex::new(HashMap::new()),
+            running: Mutex::new(HashMap::new()),
         }
     }
 
@@ -213,7 +216,7 @@ impl SharedRpcService {
             );
         }
         let service = Arc::clone(self);
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let observe = |step: DiscoverStep| {
                 let mut jobs = service.jobs();
                 if let Some(job) = jobs.get_mut(&chain_id) {
@@ -239,6 +242,7 @@ impl SharedRpcService {
                 }
             }
         });
+        self.handles().insert(chain_id, task.abort_handle());
         self.discovery(chain_id)
             .await?
             .ok_or(AccountError::NotFound("discovery"))
@@ -263,6 +267,31 @@ impl SharedRpcService {
                 .sort_by_key(|(node, _)| (node.lagging, node.latency_ms));
         }
         Ok(Some(job))
+    }
+
+    pub fn cancel_discovery(&self, chain_id: u64) {
+        if let Some(task) = self.handles().remove(&chain_id) {
+            task.abort();
+        }
+        if let Some(job) = self.jobs().get_mut(&chain_id)
+            && job.running
+        {
+            job.running = false;
+            job.error = Some("Cancelled".to_owned());
+        }
+    }
+
+    fn handles(&self) -> MutexGuard<'_, HashMap<u64, AbortHandle>> {
+        self.running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn discovery_jobs(&self) -> Vec<(u64, Discovery)> {
+        self.jobs()
+            .iter()
+            .map(|(chain_id, job)| (*chain_id, job.clone()))
+            .collect()
     }
 
     fn jobs(&self) -> MutexGuard<'_, HashMap<u64, Discovery>> {

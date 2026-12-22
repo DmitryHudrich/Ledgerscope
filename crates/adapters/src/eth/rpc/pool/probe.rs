@@ -25,26 +25,6 @@ pub struct Probed {
     pub head: u64,
 }
 
-pub async fn all(
-    http: &Client,
-    candidates: Vec<Candidate>,
-    chain_id: u64,
-    dialect: Dialect,
-    probes: &Semaphore,
-    headers: &[NodeHeader],
-) -> Vec<Probed> {
-    observed(
-        http,
-        candidates,
-        chain_id,
-        dialect,
-        probes,
-        headers,
-        &|_| {},
-    )
-    .await
-}
-
 pub async fn observed(
     http: &Client,
     candidates: Vec<Candidate>,

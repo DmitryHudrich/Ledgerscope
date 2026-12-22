@@ -1,6 +1,10 @@
 use std::{collections::HashMap, io, sync::Arc};
 
-use crate::eth::rpc::{parse, pool::RpcPool};
+use crate::eth::{
+    ClickhouseTxRepository,
+    raw::{RawBlock, RawSource, RawTx, tx_key},
+    rpc::{parse, pool::RpcPool},
+};
 use alloy::{
     eips::{BlockId, BlockNumberOrTag},
     network::{AnyNetwork, AnyRpcBlock, AnyTransactionReceipt, TransactionBuilder},
@@ -19,6 +23,8 @@ use application::{
 };
 use domain::eth::{BlockRef, EthAddress, EthReceipt, MinedTx};
 use futures::{StreamExt, TryStreamExt};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 
 pub const DEFAULT_RATE_LIMIT_RPS: u32 = 15;
 
@@ -31,6 +37,7 @@ pub struct RpcTxSource {
     provider: RootProvider<AnyNetwork>,
     pool: Arc<RpcPool>,
     batch_blocks: usize,
+    archive: Option<ClickhouseTxRepository>,
 }
 
 impl RpcTxSource {
@@ -41,7 +48,12 @@ impl RpcTxSource {
             provider: RootProvider::new(client),
             pool,
             batch_blocks: DEFAULT_BATCH_BLOCKS,
+            archive: None,
         }
+    }
+
+    pub fn with_archive(self, archive: Option<ClickhouseTxRepository>) -> Self {
+        Self { archive, ..self }
     }
 
     pub fn with_batch_blocks(self, batch_blocks: usize) -> Self {
@@ -128,22 +140,30 @@ impl RpcTxSource {
         Ok(answers)
     }
 
+    async fn raw_values(&self, from: u64, to: u64) -> io::Result<(Vec<Value>, Vec<Value>)> {
+        let blocks = self.batch::<_, Value>("eth_getBlockByNumber", from, to, |block_number| {
+            (BlockNumberOrTag::Number(block_number), true)
+        });
+
+        let receipts = self.batch::<_, Value>("eth_getBlockReceipts", from, to, |block_number| {
+            (BlockNumberOrTag::Number(block_number),)
+        });
+
+        futures::future::try_join(blocks, receipts).await
+    }
+
     async fn mined_txs(&self, from_block: u64, to_block: u64) -> Result<Vec<MinedTx>, io::Error> {
-        let blocks = self.batch::<_, AnyRpcBlock>(
-            "eth_getBlockByNumber",
-            from_block,
-            to_block,
-            |block_number| (BlockNumberOrTag::Number(block_number), true),
-        );
+        let (blocks, receipts) = self.raw_values(from_block, to_block).await?;
 
-        let receipts = self.batch::<_, Vec<AnyTransactionReceipt>>(
-            "eth_getBlockReceipts",
-            from_block,
-            to_block,
-            |block_number| (BlockNumberOrTag::Number(block_number),),
-        );
+        if let Some(archive) = &self.archive {
+            let raw = raw_blocks_of(from_block, &blocks, &receipts);
+            if let Err(error) = archive.save_raw(&raw).await {
+                tracing::warn!("raw data of {from_block}..={to_block} was not stored: {error}");
+            }
+        }
 
-        let (blocks, receipts) = futures::future::try_join(blocks, receipts).await?;
+        let blocks: Vec<AnyRpcBlock> = typed(blocks)?;
+        let receipts: Vec<Vec<AnyTransactionReceipt>> = typed(receipts)?;
 
         let receipts: HashMap<TxHash, EthReceipt> = receipts
             .iter()
@@ -161,6 +181,86 @@ impl RpcTxSource {
         }
 
         Ok(mined)
+    }
+}
+
+fn typed<T: DeserializeOwned>(values: Vec<Value>) -> io::Result<Vec<T>> {
+    values
+        .into_iter()
+        .map(|value| {
+            serde_json::from_value(value)
+                .map_err(|error| io::Error::other(format!("the node sent an odd answer: {error}")))
+        })
+        .collect()
+}
+
+fn raw_blocks_of(from: u64, blocks: &[Value], receipts: &[Value]) -> Vec<RawBlock> {
+    blocks
+        .iter()
+        .zip(receipts)
+        .zip(from..)
+        .map(|((block, receipts), number)| {
+            let by_hash: HashMap<String, &Value> = receipts
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|receipt| {
+                    Some((tx_key(receipt.get("transactionHash")?.as_str()?), receipt))
+                })
+                .collect();
+            let mut header = block.clone();
+            let txs = header
+                .as_object_mut()
+                .and_then(|fields| fields.remove("transactions"));
+            let txs = txs
+                .as_ref()
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .zip(0..)
+                .filter_map(|(tx, index)| {
+                    let tx_hash = tx_key(tx.get("hash")?.as_str()?);
+                    let receipt = by_hash
+                        .get(&tx_hash)
+                        .map_or(Value::Null, |found| (*found).clone());
+                    Some(RawTx {
+                        tx_hash,
+                        index,
+                        tx: tx.clone(),
+                        receipt,
+                    })
+                })
+                .collect();
+            RawBlock {
+                number,
+                header,
+                txs,
+            }
+        })
+        .collect()
+}
+
+#[async_trait::async_trait]
+impl RawSource for RpcTxSource {
+    async fn raw_blocks(&self, from: u64, to: u64) -> io::Result<Vec<RawBlock>> {
+        let (blocks, receipts) = self.raw_values(from, to).await?;
+        Ok(raw_blocks_of(from, &blocks, &receipts))
+    }
+
+    fn traces_apart(&self) -> bool {
+        true
+    }
+
+    async fn traces(&self, from: u64, to: u64) -> io::Result<Vec<(u64, Value)>> {
+        let traces = self
+            .batch::<_, Value>("debug_traceBlockByNumber", from, to, |block_number| {
+                (
+                    BlockNumberOrTag::Number(block_number),
+                    json!({ "tracer": "callTracer" }),
+                )
+            })
+            .await?;
+        Ok((from..).zip(traces).collect())
     }
 }
 
@@ -243,5 +343,30 @@ impl EthTxSource for RpcTxSource {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_block_is_split_into_its_header_and_transactions_with_receipts() {
+        let blocks = [json!({
+            "number": "0x5",
+            "miner": "0xabc",
+            "transactions": [{ "hash": "0xAA", "nonce": "0x1" }, { "hash": "0xbb" }]
+        })];
+        let receipts = [json!([{ "transactionHash": "0xaa", "gasUsed": "0x5208" }])];
+        let split = raw_blocks_of(5, &blocks, &receipts);
+
+        assert_eq!(
+            split[0].header,
+            json!({ "number": "0x5", "miner": "0xabc" })
+        );
+        assert_eq!(split[0].txs[0].tx["nonce"], "0x1");
+        assert_eq!(split[0].txs[0].receipt["gasUsed"], "0x5208");
+        assert_eq!(split[0].txs[1].receipt, Value::Null);
+        assert_eq!(split[0].txs[1].index, 1);
     }
 }

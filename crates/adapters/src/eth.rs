@@ -7,6 +7,7 @@ pub mod etherscan;
 pub mod networks;
 pub mod online;
 mod rate_limiter;
+pub mod raw;
 pub mod redis;
 pub mod rpc;
 pub mod tron;
@@ -17,11 +18,16 @@ pub use chainlist::{ChainInfo, Chainlist, DEFAULT_CHAINLIST_URL, ETHEREUM};
 pub use clickhouse::{ChainTxCount, ClickhouseTxRepository, StorageUsage, TableUsage};
 pub use etherscan::EtherscanScreener;
 pub use online::OnlineLabels;
+pub use raw::{
+    BackfillStatus, RawArchive, RawBlock, RawFilter, RawPage, RawRow, RawSource, RawTransaction,
+    RawTx, StoredRanges,
+};
 pub use redis::RedisTxCache;
 pub use rpc::{
-    CallOutcome, DEFAULT_RATE_LIMIT_RPS, Dialect, FleetChain, FleetControl, ManagedNode,
-    NodeHeader, NodeStats, PersonalNodes, PersonalProbe, PoolNode, PoolTraffic, RpcCall, RpcFleet,
-    RpcMonitor, RpcPool, RpcPoolConfig, RpcTxSource, managed, node_label, served_chain,
+    CallOutcome, Capability, DEFAULT_RATE_LIMIT_RPS, Dialect, FleetChain, FleetControl,
+    ManagedNode, NodeData, NodeHeader, NodeScan, NodeStats, NodeSurvey, PersonalNodes,
+    PersonalProbe, PoolNode, PoolTraffic, RpcCall, RpcFleet, RpcMonitor, RpcPool, RpcPoolConfig,
+    RpcTxSource, Served, SurveyProgress, managed, node_label, served_chain,
 };
 pub use tron::TronTxSource;
 pub use trongrid::TronGridScreener;

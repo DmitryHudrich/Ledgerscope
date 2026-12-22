@@ -474,12 +474,6 @@ async fn the_registry_resolves_clusters_entities_and_reverts() {
         )
         .await
         .unwrap();
-    assert!(matches!(
-        h.attributions
-            .create(&bob, &team_scope, on_address(1, suspect.id))
-            .await,
-        Err(AccountError::Conflict(_))
-    ));
     h.attributions
         .create(&bob, &team_scope, on_address(1, suspect.id))
         .await

@@ -1,6 +1,9 @@
 pub mod auth;
 pub mod canvases;
 pub mod error;
+mod label_bulk;
+mod label_marks;
+mod label_table;
 pub mod labels;
 pub mod model;
 pub mod ports;
@@ -11,18 +14,24 @@ pub mod teams;
 pub use auth::{AuthService, Session};
 pub use canvases::{CanvasPatch, CanvasService, KEPT_AUTOSAVES, NewCanvas, OpenAt};
 pub use error::{AccountError, StoreError};
+pub use label_bulk::{BulkAction, BulkOutcome};
+pub use label_marks::MAX_MARKED_VALUE;
+pub use label_table::{
+    LabelFilter, LabelGroup, LabelOrigin, LabelPage, LabelRow, ProviderLabel, label_page,
+};
 pub use labels::{
-    LabelBatchItem, LabelChange, LabelService, MAX_LABEL_BATCH, NewLabel, NewLabels, VisibleLabel,
-    label_source,
+    LabelBatchItem, LabelChange, LabelService, MAX_LABEL_BATCH, NewLabel, NewLabels, SourceInput,
+    VisibleLabel, auto_evidence, label_source,
 };
 pub use model::{
     Canvas, CanvasRecord, CanvasShare, CanvasSummary, CanvasVersion, Credentials, DiscoverStep,
-    DiscoveredNode, Discovery, Member, Membership, Opened, PublicLink, RpcHeader, RpcNode,
-    SharedRpcNode, Team, User, UserLabel, VisibleCanvas,
+    DiscoveredNode, Discovery, LabelMark, LabelMarkVersion, LabelSource, LabelVersion, Member,
+    Membership, Opened, PublicLink, RpcHeader, RpcNode, SharedRpcNode, Team, User, UserLabel,
+    VisibleCanvas,
 };
 pub use ports::{
     CanvasStore, LabelStore, PasswordHasher, RpcNodeProbe, RpcNodeStore, RpcPoolControl,
-    SessionStore, SharedRpcStore, TeamStore, TokenMint, UserStore,
+    SessionStore, SharedRpcStore, TeamStore, TokenMint, UserStore, VersionDeleted,
 };
 pub use rpc_nodes::{HeaderEdit, RpcNodeEdit, RpcNodeService};
 pub use shared_rpc::{SharedRpcEdit, SharedRpcService};

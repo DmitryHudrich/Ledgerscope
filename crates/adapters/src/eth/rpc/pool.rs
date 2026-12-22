@@ -5,12 +5,13 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     sync::{
-        Arc, Mutex, OnceLock, RwLock,
+        Arc, Mutex, OnceLock, PoisonError, RwLock,
         atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
     task::{Context, Poll},
     time::Duration,
 };
+use tokio::sync::Notify;
 
 use alloy::{
     rpc::json_rpc::{RequestPacket, ResponsePacket},
@@ -214,6 +215,14 @@ impl Node {
     }
 }
 
+pub(crate) struct SurveyNode(Arc<Node>);
+
+impl SurveyNode {
+    pub(crate) fn label(&self) -> String {
+        self.0.label()
+    }
+}
+
 #[derive(Default)]
 struct Traffic {
     calls: AtomicU64,
@@ -245,8 +254,52 @@ pub struct RpcPool {
     managed: RwLock<Vec<ManagedNode>>,
     public_done: AtomicBool,
     scanned: AtomicBool,
+    gauge: Mutex<Gauge>,
+    halt: Notify,
     monitor: OnceLock<Arc<RpcMonitor>>,
     traffic: Traffic,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct NodeScan {
+    pub total: usize,
+    pub probed: usize,
+}
+
+#[derive(Default)]
+struct Gauge {
+    active: usize,
+    scan: NodeScan,
+}
+
+struct Scanning<'a>(&'a Mutex<Gauge>);
+
+impl<'a> Scanning<'a> {
+    fn start(gauge: &'a Mutex<Gauge>, total: usize) -> Self {
+        let mut held = gauge.lock().unwrap_or_else(PoisonError::into_inner);
+        held.active += 1;
+        held.scan.total += total;
+        drop(held);
+        Self(gauge)
+    }
+
+    fn probed(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .scan
+            .probed += 1;
+    }
+}
+
+impl Drop for Scanning<'_> {
+    fn drop(&mut self) {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        held.active = held.active.saturating_sub(1);
+        if held.active == 0 {
+            held.scan = NodeScan::default();
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -274,6 +327,8 @@ impl RpcPool {
             managed: RwLock::new(Vec::new()),
             public_done: AtomicBool::new(false),
             scanned: AtomicBool::new(false),
+            gauge: Mutex::new(Gauge::default()),
+            halt: Notify::new(),
             monitor: OnceLock::new(),
             traffic: Traffic::default(),
         })
@@ -285,6 +340,15 @@ impl RpcPool {
 
     pub fn scanned(&self) -> bool {
         self.scanned.load(Ordering::Relaxed)
+    }
+
+    pub fn scanning(&self) -> Option<NodeScan> {
+        let held = self.gauge.lock().unwrap_or_else(PoisonError::into_inner);
+        (held.active > 0).then_some(held.scan)
+    }
+
+    pub fn stop_scan(&self) {
+        self.halt.notify_waiters();
     }
 
     pub fn set_managed(&self, nodes: Vec<ManagedNode>) {
@@ -406,6 +470,52 @@ impl RpcPool {
         }
     }
 
+    pub(crate) fn survey_nodes(&self) -> Vec<SurveyNode> {
+        let mut seen = HashSet::new();
+        self.snapshot()
+            .iter()
+            .filter(|node| !node.personal && seen.insert(node.label()))
+            .map(|node| SurveyNode(node.clone()))
+            .collect()
+    }
+
+    pub(crate) async fn ask_node(
+        &self,
+        node: &SurveyNode,
+        path: &str,
+        body: &Value,
+    ) -> Option<(u16, String)> {
+        let node = &node.0;
+        let url = if path.is_empty() {
+            node.url.to_string()
+        } else {
+            format!("{}/{path}", node.url.as_str().trim_end_matches('/'))
+        };
+        let payload = serde_json::to_vec(body).ok()?;
+        let sent = payload.len();
+        let _permit = node.state.limiter.acquire(1).await;
+        let answer = self
+            .http
+            .post(url)
+            .timeout(HTTP_TIMEOUT)
+            .headers(self.headers_of(node))
+            .header(CONTENT_TYPE, "application/json")
+            .body(payload)
+            .send()
+            .await;
+        let Ok(response) = answer else {
+            self.traffic.record(sent, 0);
+            return None;
+        };
+        let status = response.status().as_u16();
+        let text = response.text().await.unwrap_or_default();
+        self.traffic.record(sent, text.len());
+        if status == 429 {
+            node.state.limiter.slow_down().await;
+        }
+        Some((status, text))
+    }
+
     pub fn nodes(&self) -> Vec<PoolNode> {
         let own: HashSet<String> = self
             .config
@@ -517,15 +627,24 @@ impl RpcPool {
             self.replace(Vec::new());
             return Ok(());
         }
-        let probed = probe::all(
-            &self.http,
-            candidates,
-            chain_id,
-            self.config.dialect,
-            probes,
-            &self.config.headers,
-        )
-        .await;
+        let scanning = Scanning::start(&self.gauge, total);
+        let probed_one = |_: Option<&probe::Probed>| scanning.probed();
+        let probed = tokio::select! {
+            probed = probe::observed(
+                &self.http,
+                candidates,
+                chain_id,
+                self.config.dialect,
+                probes,
+                &self.config.headers,
+                &probed_one,
+            ) => Some(probed),
+            () = self.halt.notified() => None,
+        };
+        drop(scanning);
+        let Some(probed) = probed else {
+            return Ok(());
+        };
         let chosen = self.choose(probed);
 
         let existing: HashMap<String, Arc<NodeState>> = self

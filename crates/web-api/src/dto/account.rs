@@ -3,9 +3,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use utoipa::ToSchema;
 
 use application::account::{
-    CanvasShare, CanvasVersion, DiscoveredNode, Discovery, HeaderEdit, LabelBatchItem, Member,
-    Membership, Opened, PublicLink, RpcHeader, RpcNode, SharedRpcNode, User, VisibleCanvas,
-    VisibleLabel,
+    CanvasShare, CanvasVersion, DiscoveredNode, Discovery, HeaderEdit, LabelBatchItem, LabelSource,
+    LabelVersion, Member, Membership, Opened, PublicLink, RpcHeader, RpcNode, SharedRpcNode,
+    SourceInput, User, VisibleCanvas, VisibleLabel,
 };
 use application::registry::SharedTeam;
 use domain::{
@@ -13,7 +13,10 @@ use domain::{
     registry::Scope,
 };
 
-use crate::{dto::registry::ScopeDto, routes::ApiError};
+use crate::{
+    dto::registry::{ScopeDto, SourceKindDto},
+    routes::ApiError,
+};
 
 fn stamp(at: OffsetDateTime) -> String {
     at.format(&Rfc3339).unwrap_or_default()
@@ -483,6 +486,8 @@ pub struct CreateLabelRequest {
     pub value: String,
     #[serde(default)]
     pub note: String,
+    #[serde(default)]
+    pub source: Option<LabelSourceRequest>,
     #[serde(alias = "owner")]
     pub scope: ScopeDto,
     #[serde(default)]
@@ -496,6 +501,8 @@ pub struct CreateLabelsRequest {
     pub value: String,
     #[serde(default)]
     pub note: String,
+    #[serde(default)]
+    pub source: Option<LabelSourceRequest>,
     #[serde(alias = "owner")]
     pub scope: ScopeDto,
     #[serde(default)]
@@ -571,6 +578,8 @@ pub struct UpdateLabelRequest {
     #[serde(default)]
     pub note: String,
     #[serde(default)]
+    pub source: Option<LabelSourceRequest>,
+    #[serde(default)]
     pub share_with: Option<Vec<String>>,
 }
 
@@ -585,6 +594,7 @@ pub struct UserLabelResponse {
     shared_with: Vec<SharedTeamResponse>,
     shared_via: Option<String>,
     writable: bool,
+    source: LabelSourceResponse,
     created_by: String,
     created_at: String,
     updated_at: String,
@@ -603,11 +613,101 @@ impl From<&VisibleLabel> for UserLabelResponse {
             shared_with: shared_response(&label.shared_with),
             shared_via: visible.via.clone(),
             writable: visible.access == LabelAccess::Write,
+            source: (&label.source).into(),
             created_by: label.created_by.to_string(),
             created_at: stamp(label.created_at),
             updated_at: stamp(label.updated_at),
         }
     }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct LabelSourceRequest {
+    #[serde(default)]
+    pub kind: Option<SourceKindDto>,
+    #[serde(default)]
+    #[schema(example = "Arkham")]
+    pub name: Option<String>,
+    #[serde(default)]
+    #[schema(example = "https://intel.arkm.com/explorer/address/0x…")]
+    pub reference: Option<String>,
+    #[serde(default)]
+    #[schema(example = 100, maximum = 100)]
+    pub confidence: Option<u8>,
+    #[serde(default)]
+    #[schema(max_length = 1000)]
+    pub evidence: Option<String>,
+}
+
+impl From<LabelSourceRequest> for SourceInput {
+    fn from(request: LabelSourceRequest) -> Self {
+        Self {
+            kind: request.kind.map(Into::into),
+            name: request.name,
+            reference: request.reference,
+            confidence: request.confidence,
+            evidence: request.evidence,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LabelSourceResponse {
+    kind: SourceKindDto,
+    name: String,
+    reference: String,
+    confidence: u8,
+    evidence: String,
+}
+
+impl From<&LabelSource> for LabelSourceResponse {
+    fn from(source: &LabelSource) -> Self {
+        Self {
+            kind: source.kind.into(),
+            name: source.name.clone(),
+            reference: source.reference.clone(),
+            confidence: source.confidence,
+            evidence: source.evidence.clone(),
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LabelVersionResponse {
+    id: String,
+    label_id: String,
+    value: String,
+    note: String,
+    source: LabelSourceResponse,
+    changed_by: String,
+    changed_by_name: String,
+    created_at: String,
+    current: bool,
+}
+
+impl LabelVersionResponse {
+    pub fn list(versions: &[LabelVersion]) -> Vec<Self> {
+        versions
+            .iter()
+            .enumerate()
+            .map(|(index, version)| Self {
+                id: version.id.to_string(),
+                label_id: version.label.to_string(),
+                value: version.value.to_string(),
+                note: version.note.clone(),
+                source: (&version.source).into(),
+                changed_by: version.changed_by.to_string(),
+                changed_by_name: version.changed_by_name.clone(),
+                created_at: stamp(version.created_at),
+                current: index == 0,
+            })
+            .collect()
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LabelVersionDeletedResponse {
+    pub label: Option<UserLabelResponse>,
 }
 
 #[derive(Deserialize, ToSchema)]

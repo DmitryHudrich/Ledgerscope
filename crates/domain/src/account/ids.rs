@@ -65,6 +65,7 @@ id!(TeamId);
 id!(CanvasId);
 id!(CanvasVersionId);
 id!(LabelId);
+id!(LabelVersionId);
 id!(LinkId);
 id!(RpcNodeId);
 id!(ObservationId);

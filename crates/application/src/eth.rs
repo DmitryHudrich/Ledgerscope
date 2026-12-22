@@ -163,7 +163,8 @@ pub use lowlevel::{LowLevelGraph, LowLevelNode};
 pub use ports::{
     ActorRepository, ActorResolver, AddressScreener, EthRpcSource, EthTxCache, EthTxIndex,
     EthTxRepository, EthTxSource, FetchRequest, LabelProvider, PoolRegistry, PoolRepository,
-    ProviderInfo, RefetchError, RefetchProgress, ScreenedActivity, ScreenerError, StoredLabel,
+    ProviderInfo, QueueControl, RefetchError, RefetchProgress, ScreenedActivity, ScreenerError,
+    StoredLabel,
 };
 pub use registry::ChainPoolRegistry;
 pub use scan::{NoScans, ScanBoard, ScanJob, ScanObserver, Transfer, report_transfer};

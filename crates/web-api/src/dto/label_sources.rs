@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use application::eth::{ProviderInfo, RefetchProgress, StoredLabel};
+use application::eth::{ProviderInfo, QueueControl, RefetchProgress, StoredLabel};
 
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -96,6 +96,7 @@ impl LabelSourcesResponse {
 #[derive(Serialize, ToSchema)]
 pub struct ProgressResponse {
     running: bool,
+    paused: bool,
     provider: Option<String>,
     total: usize,
     done: usize,
@@ -107,6 +108,7 @@ impl From<RefetchProgress> for ProgressResponse {
     fn from(progress: RefetchProgress) -> Self {
         Self {
             running: progress.running,
+            paused: progress.paused,
             provider: progress.provider,
             total: progress.total,
             done: progress.done,
@@ -141,4 +143,28 @@ impl StoredLabelsResponse {
     pub fn new(chain_id: u64, labels: Vec<SourcedLabelResponse>) -> Self {
         Self { chain_id, labels }
     }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueActionDto {
+    Pause,
+    Resume,
+    Cancel,
+}
+
+impl From<QueueActionDto> for QueueControl {
+    fn from(action: QueueActionDto) -> Self {
+        match action {
+            QueueActionDto::Pause => Self::Pause,
+            QueueActionDto::Resume => Self::Resume,
+            QueueActionDto::Cancel => Self::Cancel,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ControlLabelsRequest {
+    pub chain: Option<String>,
+    pub action: QueueActionDto,
 }

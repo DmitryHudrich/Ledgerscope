@@ -6,13 +6,17 @@ pub(crate) mod entities;
 pub(crate) mod graph_entities;
 pub(crate) mod identity;
 pub(crate) mod info;
+pub(crate) mod label_marks;
 pub(crate) mod label_sources;
+pub(crate) mod label_table;
 pub(crate) mod labels;
 pub(crate) mod monitor;
+pub(crate) mod raw;
 pub(crate) mod registry;
 pub(crate) mod rpc_nodes;
 pub(crate) mod rpc_pool;
 pub(crate) mod screener;
+pub(crate) mod tasks;
 pub(crate) mod teams;
 pub(crate) mod tls;
 
@@ -61,6 +65,8 @@ pub fn router(state: AppState) -> Router {
         .merge(info::router())
         .merge(labels::router())
         .merge(label_sources::router())
+        .merge(label_marks::router())
+        .merge(label_table::router())
         .merge(registry::router())
         .merge(entities::router())
         .merge(graph_entities::router())
@@ -68,9 +74,11 @@ pub fn router(state: AppState) -> Router {
         .merge(categories::router())
         .merge(api_keys::router())
         .merge(monitor::router())
+        .merge(raw::router())
         .merge(rpc_nodes::router())
         .merge(rpc_pool::router())
         .merge(screener::router())
+        .merge(tasks::router())
         .merge(tls::router())
         .merge(Scalar::with_url("/scalar", ApiDoc::openapi()))
         .route("/", get(index))

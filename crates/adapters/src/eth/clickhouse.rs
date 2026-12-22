@@ -1,5 +1,6 @@
 mod actor_row;
 mod pool_row;
+mod raw;
 mod row;
 
 use std::{collections::HashMap, io};
@@ -16,6 +17,8 @@ use crate::eth::{
     chainlist::ETHEREUM,
     clickhouse::{actor_row::ActorRow, pool_row::PoolRow, row::TxRow},
 };
+
+const MAX_QUERY_SIZE: &str = "4194304";
 
 const TXS_TABLE: &str = "txs";
 const BLOCKS_TABLE: &str = "indexed_blocks";
@@ -178,6 +181,9 @@ impl ClickhouseTxRepository {
         .await?;
         self.execute(ACTORS_SCHEMA, String::new()).await?;
         self.execute(POOLS_SCHEMA, String::new()).await?;
+        for schema in raw::RAW_SCHEMAS {
+            self.execute(schema, String::new()).await?;
+        }
 
         for (legacy, table, columns) in LEGACY_TABLES {
             self.adopt_legacy(legacy, table, columns).await?;
@@ -227,8 +233,13 @@ impl ClickhouseTxRepository {
                         sum(data_uncompressed_bytes) AS uncompressed_bytes \
                  FROM system.parts \
                  WHERE active AND database = currentDatabase() \
-                   AND table IN ('{TXS_TABLE}', '{BLOCKS_TABLE}', '{ACTORS_TABLE}', '{POOLS_TABLE}') \
-                 GROUP BY table ORDER BY bytes_on_disk DESC"
+                   AND table IN ('{TXS_TABLE}', '{BLOCKS_TABLE}', '{ACTORS_TABLE}', '{POOLS_TABLE}', \
+                                 '{}', '{}', '{}', '{}') \
+                 GROUP BY table ORDER BY bytes_on_disk DESC",
+                raw::RAW_BLOCKS_TABLE,
+                raw::RAW_TXS_TABLE,
+                raw::RAW_TRACES_TABLE,
+                raw::NODE_DATA_TABLE
             ))
             .await?;
         let chains = self
@@ -251,9 +262,13 @@ impl ClickhouseTxRepository {
         body: String,
     ) -> Result<String, io::Error> {
         let mut params = vec![
-            ("query", query),
             ("output_format_json_quote_64bit_integers", "0"),
+            ("max_query_size", MAX_QUERY_SIZE),
         ];
+
+        if !query.is_empty() {
+            params.push(("query", query));
+        }
 
         if let Some(database) = database {
             params.push(("database", database));
@@ -296,7 +311,7 @@ impl ClickhouseTxRepository {
 
     async fn rows<T: for<'de> Deserialize<'de>>(&self, query: &str) -> Result<Vec<T>, io::Error> {
         let text = self
-            .execute(&format!("{query} FORMAT JSONEachRow"), String::new())
+            .execute("", format!("{query} FORMAT JSONEachRow"))
             .await?;
 
         text.lines()

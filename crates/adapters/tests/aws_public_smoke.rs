@@ -1,5 +1,6 @@
 #![cfg(feature = "aws-public")]
 
+use adapters::eth::RawSource;
 use adapters::eth::aws_public::{AwsPublicConfig, AwsPublicTxSource};
 use application::eth::ports::EthTxSource;
 use domain::eth::BlockRange;
@@ -20,6 +21,7 @@ fn source(cache: &std::path::Path) -> Option<AwsPublicTxSource> {
             cache_dir: cache.to_path_buf(),
             keep_days: 1,
             window_blocks: 1_000,
+            traces: true,
         },
     ))
 }
@@ -55,6 +57,23 @@ async fn an_early_day_reads_back_with_its_logs() {
     );
     assert!(txs.iter().any(|tx| !tx.receipt().logs().is_empty()));
     assert!(txs.iter().any(|tx| !tx.tx().amount().is_zero()));
+
+    let raw = source
+        .raw_blocks(span.from_block(), span.to_block())
+        .await
+        .unwrap();
+    assert_eq!(raw.len(), 200);
+    let stored: usize = raw.iter().map(|block| block.txs.len()).sum();
+    assert_eq!(stored, txs.len());
+    let first = raw.iter().find_map(|block| block.txs.first()).unwrap();
+    assert!(first.tx["nonce"].is_string() && first.tx["gasPrice"].is_string());
+    assert!(first.receipt["gasUsed"].is_string());
+    assert!(raw[0].header["miner"].is_string());
+    let traces = source
+        .traces(span.from_block(), span.to_block())
+        .await
+        .unwrap();
+    assert!(!traces.is_empty());
 
     let _ = std::fs::remove_dir_all(cache);
 }

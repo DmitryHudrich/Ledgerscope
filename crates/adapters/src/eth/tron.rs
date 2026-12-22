@@ -15,7 +15,11 @@ use futures::{StreamExt, TryStreamExt};
 use reqwest::Url;
 use serde_json::{Value, json};
 
-use crate::eth::rpc::RpcPool;
+use crate::eth::{
+    ClickhouseTxRepository,
+    raw::{RawBlock, RawSource, RawTx, tx_key},
+    rpc::RpcPool,
+};
 
 pub const TRON_MAINNET: u64 = 728_126_428;
 pub const TRON_SHASTA: u64 = 2_494_104_990;
@@ -81,6 +85,7 @@ pub fn public_nodes(chain_id: u64) -> Vec<Url> {
 pub struct TronTxSource {
     pool: Arc<RpcPool>,
     assets: Mutex<HashMap<String, IssuedAsset>>,
+    archive: Option<ClickhouseTxRepository>,
 }
 
 impl TronTxSource {
@@ -88,10 +93,15 @@ impl TronTxSource {
         Self {
             pool,
             assets: Mutex::new(HashMap::new()),
+            archive: None,
         }
     }
 
-    async fn block(&self, number: u64) -> io::Result<Vec<MinedTx>> {
+    pub fn with_archive(self, archive: Option<ClickhouseTxRepository>) -> Self {
+        Self { archive, ..self }
+    }
+
+    async fn fetched(&self, number: u64) -> io::Result<(Value, Value)> {
         let body = json!({ "num": number, "visible": false });
         let (block, infos) = futures::future::try_join(
             self.pool
@@ -115,6 +125,19 @@ impl TronTxSource {
         } else {
             infos
         };
+
+        Ok((block, infos))
+    }
+
+    async fn block(&self, number: u64) -> io::Result<Vec<MinedTx>> {
+        let (block, infos) = self.fetched(number).await?;
+
+        if let Some(archive) = &self.archive {
+            let raw = raw_block(number, &block, &infos);
+            if let Err(error) = archive.save_raw(&[raw]).await {
+                tracing::warn!("raw data of block {number} was not stored: {error}");
+            }
+        }
 
         let infos: HashMap<&str, &Value> = infos
             .as_array()
@@ -246,6 +269,54 @@ impl TronTxSource {
             .expect("the lock is never poisoned")
             .insert(id.to_owned(), asset.clone());
         asset
+    }
+}
+
+fn raw_block(number: u64, block: &Value, infos: &Value) -> RawBlock {
+    let by_id: HashMap<&str, &Value> = infos
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|info| Some((info.get("id")?.as_str()?, info)))
+        .collect();
+    let mut header = block.clone();
+    let txs = header
+        .as_object_mut()
+        .and_then(|fields| fields.remove("transactions"));
+    let txs = txs
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .zip(0..)
+        .filter_map(|(tx, index)| {
+            let id = tx.get("txID")?.as_str()?;
+            Some(RawTx {
+                tx_hash: tx_key(id),
+                index,
+                tx: tx.clone(),
+                receipt: by_id.get(id).map_or(Value::Null, |info| (*info).clone()),
+            })
+        })
+        .collect();
+    RawBlock {
+        number,
+        header,
+        txs,
+    }
+}
+
+#[async_trait::async_trait]
+impl RawSource for TronTxSource {
+    async fn raw_blocks(&self, from: u64, to: u64) -> io::Result<Vec<RawBlock>> {
+        futures::stream::iter(from..=to)
+            .map(|number| async move {
+                let (block, infos) = self.fetched(number).await?;
+                Ok::<_, io::Error>(raw_block(number, &block, &infos))
+            })
+            .buffered(BLOCKS_IN_FLIGHT)
+            .try_collect()
+            .await
     }
 }
 

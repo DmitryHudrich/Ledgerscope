@@ -5,10 +5,10 @@ use crate::registry::SharedTeam;
 use domain::{
     account::{
         CanvasAccess, CanvasId, CanvasOpening, CanvasTitle, CanvasVersionId, DisplayName, Email,
-        LabelId, LabelValue, LinkId, Owner, RpcNodeId, ShareAccess, TeamId, TeamName, TeamRole,
-        UserId, VersionKind,
+        LabelId, LabelValue, LabelVersionId, LinkId, Owner, RpcNodeId, ShareAccess, TeamId,
+        TeamName, TeamRole, UserId, VersionKind,
     },
-    eth::EthAddress,
+    eth::{EthAddress, SourceKind},
     registry::Scope,
 };
 
@@ -118,6 +118,26 @@ pub struct PublicLink {
 }
 
 #[derive(Clone, Debug)]
+pub struct LabelMark {
+    pub chain_id: u64,
+    pub address: EthAddress,
+    pub value: String,
+    pub hidden: bool,
+    pub main: bool,
+    pub confidence: Option<u8>,
+    pub evidence: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LabelMarkVersion {
+    pub id: LabelVersionId,
+    pub confidence: Option<u8>,
+    pub evidence: Option<String>,
+    pub changed_by_name: String,
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug)]
 pub struct UserLabel {
     pub id: LabelId,
     pub scope: Scope,
@@ -127,9 +147,31 @@ pub struct UserLabel {
     pub address: EthAddress,
     pub value: LabelValue,
     pub note: String,
+    pub source: LabelSource,
     pub created_by: UserId,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LabelSource {
+    pub kind: SourceKind,
+    pub name: String,
+    pub reference: String,
+    pub confidence: u8,
+    pub evidence: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct LabelVersion {
+    pub id: LabelVersionId,
+    pub label: LabelId,
+    pub value: LabelValue,
+    pub note: String,
+    pub source: LabelSource,
+    pub changed_by: UserId,
+    pub changed_by_name: String,
+    pub created_at: OffsetDateTime,
 }
 
 #[derive(Clone, PartialEq, Eq)]

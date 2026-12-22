@@ -19,7 +19,7 @@ use crate::eth::{
     classificator::EthTxClassificator,
     lowlevel::{LowLevelGraph, LowLevelNode},
     ports::{ActorResolver, EthTxIndex, EthTxSource},
-    scan::{self, NoScans, ScanObserver, ScanRun},
+    scan::{self, CANCELLED, NoScans, ScanObserver, ScanRun},
     tags::TagEngine,
 };
 
@@ -517,8 +517,12 @@ impl EthExplorer {
         if !work.is_empty() && self.index.persistent() {
             let scan = ScanRun::begin(self.scans.as_ref(), &missing);
             let mut filled = Ok(());
+            let stop = self.scans.stop_signal(scan.id());
             for fill in &work {
-                filled = self.fill(*fill, scan.id()).await;
+                filled = tokio::select! {
+                    filled = self.fill(*fill, scan.id()) => filled,
+                    () = stop.notified() => Err(io::Error::other(CANCELLED)),
+                };
                 if filled.is_err() {
                     break;
                 }
@@ -568,7 +572,11 @@ impl EthExplorer {
     ) -> Result<Exploration<AddressGraph>, ExploreError> {
         self.weigh(&request)?;
         let run = BuildRun::begin(self.builds.as_ref(), request.spans());
-        let built = self.build(&request, &run).await;
+        let stop = run.stop_signal();
+        let built = tokio::select! {
+            built = self.build(&request, &run) => built,
+            () = stop.notified() => Err(ExploreError::Io(io::Error::other(CANCELLED))),
+        };
         run.finish(built.as_ref().err().map(ToString::to_string));
         built
     }

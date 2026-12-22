@@ -4,17 +4,18 @@ use crate::account::secrets::{SecretBox, is_sealed};
 
 use application::account::{
     Canvas, CanvasRecord, CanvasShare, CanvasStore, CanvasSummary, CanvasVersion, Credentials,
-    LabelStore, Member, Membership, PublicLink, RpcHeader, RpcNode, RpcNodeStore, SessionStore,
-    SharedRpcNode, SharedRpcStore, StoreError, Team, TeamStore, User, UserLabel, UserStore,
-    ports::CanvasChange,
+    LabelMark, LabelMarkVersion, LabelSource, LabelStore, LabelVersion, Member, Membership,
+    PublicLink, RpcHeader, RpcNode, RpcNodeStore, SessionStore, SharedRpcNode, SharedRpcStore,
+    StoreError, Team, TeamStore, User, UserLabel, UserStore, VersionDeleted, ports::CanvasChange,
 };
 use domain::{
     account::{
         CanvasId, CanvasOpening, CanvasTitle, CanvasVersionId, DisplayName, Email, LabelId,
-        LabelValue, LinkId, Owner, RpcNodeId, ShareAccess, TeamId, TeamName, TeamRole, UserId,
-        VersionKind,
+        LabelValue, LabelVersionId, LinkId, Owner, RpcNodeId, ShareAccess, TeamId, TeamName,
+        TeamRole, UserId, VersionKind,
     },
-    eth::EthAddress,
+    eth::{EthAddress, SourceKind},
+    registry::Scope,
 };
 use sqlx::{
     AssertSqlSafe, PgPool, Postgres, Row, Transaction,
@@ -55,7 +56,7 @@ const VERSION_COLUMNS: &str = "v.id, v.canvas_id, v.kind, v.label, v.chain_id, v
      v.created_by, u.name as author, v.created_at";
 
 const LABEL_SELECT: &str = "select l.id, l.owner_user_id, l.owner_team_id, l.canvas_id, l.chain_id, \
-     l.address, l.value, l.note, l.created_by, l.created_at, l.updated_at, t.name as team_name, \
+     l.address, l.value, l.note, l.source_kind, l.source_name, l.source_ref, l.confidence, l.evidence, l.created_by, l.created_at, l.updated_at, t.name as team_name, \
      coalesce((select json_agg(json_build_object('id', s.id, 'name', s.name) order by lower(s.name)) \
      from teams s where s.id = any(l.shared_team_ids)), '[]'::json) as shared_teams \
      from labels l \
@@ -261,10 +262,67 @@ fn label_of(row: &PgRow) -> Result<UserLabel, io::Error> {
         address: EthAddress::try_from(address).map_err(|_| corrupt("label address"))?,
         value: LabelValue::parse(&value).map_err(|_| corrupt("label"))?,
         note: row.try_get("note").map_err(failed)?,
+        source: source_of(row)?,
         created_by: UserId::from_uuid(row.try_get("created_by").map_err(failed)?),
         created_at: row.try_get("created_at").map_err(failed)?,
         updated_at: row.try_get("updated_at").map_err(failed)?,
     })
+}
+
+fn percent(stored: i16) -> Result<u8, io::Error> {
+    u8::try_from(stored).map_err(|_| corrupt("label confidence"))
+}
+
+fn source_of(row: &PgRow) -> Result<LabelSource, io::Error> {
+    let kind: String = row.try_get("source_kind").map_err(failed)?;
+    Ok(LabelSource {
+        kind: SourceKind::parse(&kind).ok_or_else(|| corrupt("label source kind"))?,
+        name: row.try_get("source_name").map_err(failed)?,
+        reference: row.try_get("source_ref").map_err(failed)?,
+        confidence: percent(row.try_get("confidence").map_err(failed)?)?,
+        evidence: row.try_get("evidence").map_err(failed)?,
+    })
+}
+
+fn label_version_of(row: &PgRow) -> Result<LabelVersion, io::Error> {
+    let value: String = row.try_get("value").map_err(failed)?;
+    Ok(LabelVersion {
+        id: LabelVersionId::from_uuid(row.try_get("id").map_err(failed)?),
+        label: LabelId::from_uuid(row.try_get("label_id").map_err(failed)?),
+        value: LabelValue::parse(&value).map_err(|_| corrupt("label version"))?,
+        note: row.try_get("note").map_err(failed)?,
+        source: source_of(row)?,
+        changed_by: UserId::from_uuid(row.try_get("changed_by").map_err(failed)?),
+        changed_by_name: row.try_get("author").map_err(failed)?,
+        created_at: row.try_get("created_at").map_err(failed)?,
+    })
+}
+
+async fn record_label_version(
+    tx: &mut Transaction<'static, Postgres>,
+    label: &UserLabel,
+    by: UserId,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "insert into label_versions (id, label_id, value, note, source_kind, source_name, \
+         source_ref, changed_by, created_at, confidence, evidence) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+    )
+    .bind(LabelVersionId::new().uuid())
+    .bind(label.id.uuid())
+    .bind(label.value.as_str())
+    .bind(&label.note)
+    .bind(label.source.kind.as_str())
+    .bind(&label.source.name)
+    .bind(&label.source.reference)
+    .bind(by.uuid())
+    .bind(label.updated_at)
+    .bind(i16::from(label.source.confidence))
+    .bind(&label.source.evidence)
+    .execute(&mut **tx)
+    .await
+    .map_err(failed)?;
+    Ok(())
 }
 
 async fn lock_team(
@@ -988,6 +1046,280 @@ impl CanvasStore for PgAccounts {
 
 #[async_trait::async_trait]
 impl LabelStore for PgAccounts {
+    async fn version_counts(&self, ids: &[LabelId]) -> Result<Vec<(LabelId, u32)>, io::Error> {
+        let wanted: Vec<_> = ids.iter().map(|id| id.uuid()).collect();
+        sqlx::query(
+            "select label_id, count(*) as total from label_versions \
+             where label_id = any($1) group by label_id",
+        )
+        .bind(wanted)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failed)?
+        .iter()
+        .map(|row| {
+            let total: i64 = row.try_get("total").map_err(failed)?;
+            Ok((
+                LabelId::from_uuid(row.try_get("label_id").map_err(failed)?),
+                u32::try_from(total).map_err(|_| corrupt("label version count"))?,
+            ))
+        })
+        .collect()
+    }
+
+    async fn mark_version_counts(
+        &self,
+        user: UserId,
+    ) -> Result<Vec<(u64, EthAddress, String, u32)>, io::Error> {
+        sqlx::query(
+            "select chain_id, address, value, count(*) as total from label_mark_versions \
+             where user_id = $1 group by chain_id, address, value",
+        )
+        .bind(user.uuid())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failed)?
+        .iter()
+        .map(|row| {
+            let chain_id: i64 = row.try_get("chain_id").map_err(failed)?;
+            let address: Vec<u8> = row.try_get("address").map_err(failed)?;
+            let total: i64 = row.try_get("total").map_err(failed)?;
+            Ok((
+                u64::try_from(chain_id).map_err(|_| corrupt("label version chain"))?,
+                EthAddress::try_from(address).map_err(|_| corrupt("label version address"))?,
+                row.try_get("value").map_err(failed)?,
+                u32::try_from(total).map_err(|_| corrupt("label version count"))?,
+            ))
+        })
+        .collect()
+    }
+
+    async fn mark_versions(
+        &self,
+        user: UserId,
+        chain_id: u64,
+        address: EthAddress,
+        value: &str,
+    ) -> Result<Vec<LabelMarkVersion>, io::Error> {
+        sqlx::query(
+            "select v.id, v.confidence, v.evidence, v.created_at, u.name as author \
+             from label_mark_versions v join users u on u.id = v.user_id \
+             where v.user_id = $1 and v.chain_id = $2 and v.address = $3 and v.value = $4 \
+             order by v.created_at desc, v.id desc",
+        )
+        .bind(user.uuid())
+        .bind(chain_param(chain_id)?)
+        .bind(address_bytes(&address))
+        .bind(value)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failed)?
+        .iter()
+        .map(|row| {
+            Ok(LabelMarkVersion {
+                id: LabelVersionId::from_uuid(row.try_get("id").map_err(failed)?),
+                confidence: row
+                    .try_get::<Option<i16>, _>("confidence")
+                    .map_err(failed)?
+                    .map(percent)
+                    .transpose()?,
+                evidence: row.try_get("evidence").map_err(failed)?,
+                changed_by_name: row.try_get("author").map_err(failed)?,
+                created_at: row.try_get("created_at").map_err(failed)?,
+            })
+        })
+        .collect()
+    }
+
+    async fn delete_mark_version(
+        &self,
+        user: UserId,
+        version: LabelVersionId,
+    ) -> Result<bool, io::Error> {
+        let mut tx = self.begin().await?;
+        let Some(removed) = sqlx::query(
+            "delete from label_mark_versions where id = $1 and user_id = $2 \
+             returning chain_id, address, value",
+        )
+        .bind(version.uuid())
+        .bind(user.uuid())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed)?
+        else {
+            return Ok(false);
+        };
+        let chain: i64 = removed.try_get("chain_id").map_err(failed)?;
+        let address: Vec<u8> = removed.try_get("address").map_err(failed)?;
+        let value: String = removed.try_get("value").map_err(failed)?;
+        let latest = sqlx::query(
+            "select confidence, evidence from label_mark_versions \
+             where user_id = $1 and chain_id = $2 and address = $3 and value = $4 \
+             order by created_at desc, id desc limit 1",
+        )
+        .bind(user.uuid())
+        .bind(chain)
+        .bind(&address)
+        .bind(&value)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed)?;
+        let (confidence, evidence): (Option<i16>, Option<String>) = match latest {
+            Some(row) => (
+                row.try_get("confidence").map_err(failed)?,
+                row.try_get("evidence").map_err(failed)?,
+            ),
+            None => (None, None),
+        };
+        for statement in [
+            "insert into label_marks (user_id, chain_id, address, value, confidence, evidence) \
+             values ($1, $2, $3, $4, $5, $6) \
+             on conflict (user_id, chain_id, address, value) do update set \
+             confidence = excluded.confidence, evidence = excluded.evidence",
+            "delete from label_marks \
+             where user_id = $1 and chain_id = $2 and address = $3 and value = $4 \
+             and not hidden and not main \
+             and $5::smallint is null and $6::text is null",
+        ] {
+            sqlx::query(statement)
+                .bind(user.uuid())
+                .bind(chain)
+                .bind(&address)
+                .bind(&value)
+                .bind(confidence)
+                .bind(&evidence)
+                .execute(&mut *tx)
+                .await
+                .map_err(failed)?;
+        }
+        tx.commit().await.map_err(failed)?;
+        Ok(true)
+    }
+
+    async fn marks(&self, user: UserId) -> Result<Vec<LabelMark>, io::Error> {
+        sqlx::query(
+            "select chain_id, address, value, hidden, main, confidence, evidence \
+             from label_marks where user_id = $1",
+        )
+        .bind(user.uuid())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failed)?
+        .iter()
+        .map(|row| {
+            let chain_id: i64 = row.try_get("chain_id").map_err(failed)?;
+            let address: Vec<u8> = row.try_get("address").map_err(failed)?;
+            Ok(LabelMark {
+                chain_id: u64::try_from(chain_id).map_err(|_| corrupt("label mark chain"))?,
+                address: EthAddress::try_from(address)
+                    .map_err(|_| corrupt("label mark address"))?,
+                value: row.try_get("value").map_err(failed)?,
+                hidden: row.try_get("hidden").map_err(failed)?,
+                main: row.try_get("main").map_err(failed)?,
+                confidence: row
+                    .try_get::<Option<i16>, _>("confidence")
+                    .map_err(failed)?
+                    .map(percent)
+                    .transpose()?,
+                evidence: row.try_get("evidence").map_err(failed)?,
+            })
+        })
+        .collect()
+    }
+
+    async fn set_mark(&self, user: UserId, mark: &LabelMark) -> Result<(), io::Error> {
+        let chain = chain_param(mark.chain_id)?;
+        let address = address_bytes(&mark.address);
+        let mut tx = self.begin().await?;
+        let before = sqlx::query(
+            "select confidence, evidence from label_marks \
+             where user_id = $1 and chain_id = $2 and address = $3 and value = $4 for update",
+        )
+        .bind(user.uuid())
+        .bind(chain)
+        .bind(&address)
+        .bind(&mark.value)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed)?;
+        let before: (Option<i16>, Option<String>) = match before {
+            Some(row) => (
+                row.try_get("confidence").map_err(failed)?,
+                row.try_get("evidence").map_err(failed)?,
+            ),
+            None => (None, None),
+        };
+        if before != (mark.confidence.map(i16::from), mark.evidence.clone()) {
+            sqlx::query(
+                "insert into label_mark_versions \
+                 (id, user_id, chain_id, address, value, confidence, evidence, created_at) \
+                 values ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(LabelVersionId::new().uuid())
+            .bind(user.uuid())
+            .bind(chain)
+            .bind(&address)
+            .bind(&mark.value)
+            .bind(mark.confidence.map(i16::from))
+            .bind(&mark.evidence)
+            .bind(OffsetDateTime::now_utc())
+            .execute(&mut *tx)
+            .await
+            .map_err(failed)?;
+        }
+        if mark.main {
+            for statement in [
+                "update label_marks set main = false \
+                 where user_id = $1 and chain_id = $2 and address = $3 and main",
+                "delete from label_marks \
+                 where user_id = $1 and chain_id = $2 and address = $3 \
+                 and not hidden and not main and confidence is null and evidence is null",
+            ] {
+                sqlx::query(statement)
+                    .bind(user.uuid())
+                    .bind(chain)
+                    .bind(&address)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+            }
+        }
+        if mark.hidden || mark.main || mark.confidence.is_some() || mark.evidence.is_some() {
+            sqlx::query(
+                "insert into label_marks \
+                 (user_id, chain_id, address, value, hidden, main, confidence, evidence) \
+                 values ($1, $2, $3, $4, $5, $6, $7, $8) \
+                 on conflict (user_id, chain_id, address, value) do update set \
+                 hidden = excluded.hidden, main = excluded.main, \
+                 confidence = excluded.confidence, evidence = excluded.evidence",
+            )
+            .bind(user.uuid())
+            .bind(chain)
+            .bind(&address)
+            .bind(&mark.value)
+            .bind(mark.hidden)
+            .bind(mark.main)
+            .bind(mark.confidence.map(i16::from))
+            .bind(&mark.evidence)
+            .execute(&mut *tx)
+            .await
+            .map_err(failed)?;
+        } else {
+            sqlx::query(
+                "delete from label_marks \
+                 where user_id = $1 and chain_id = $2 and address = $3 and value = $4",
+            )
+            .bind(user.uuid())
+            .bind(chain)
+            .bind(&address)
+            .bind(&mark.value)
+            .execute(&mut *tx)
+            .await
+            .map_err(failed)?;
+        }
+        tx.commit().await.map_err(failed)
+    }
+
     async fn visible(
         &self,
         visible: &Visibility,
@@ -1045,10 +1377,12 @@ impl LabelStore for PgAccounts {
 
     async fn insert(&self, label: &UserLabel) -> Result<(), StoreError> {
         let (owner_user, owner_team, owner_canvas) = scope_columns(label.scope);
+        let mut tx = self.begin().await?;
         sqlx::query(
             "insert into labels (id, owner_user_id, owner_team_id, canvas_id, chain_id, address, \
-             value, note, created_by, created_at, updated_at, shared_team_ids) \
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+             value, note, source_kind, source_name, source_ref, created_by, created_at, updated_at, \
+             shared_team_ids, confidence, evidence) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
         )
         .bind(label.id.uuid())
         .bind(owner_user)
@@ -1058,29 +1392,50 @@ impl LabelStore for PgAccounts {
         .bind(address_bytes(&label.address))
         .bind(label.value.as_str())
         .bind(&label.note)
+        .bind(label.source.kind.as_str())
+        .bind(&label.source.name)
+        .bind(&label.source.reference)
         .bind(label.created_by.uuid())
         .bind(label.created_at)
         .bind(label.updated_at)
         .bind(share_ids(&label.shared_with))
-        .execute(&self.pool)
+        .bind(i16::from(label.source.confidence))
+        .bind(&label.source.evidence)
+        .execute(&mut *tx)
         .await
         .map_err(|error| stored(error, "this address already carries that label"))?;
+        record_label_version(&mut tx, label, label.created_by).await?;
+        tx.commit().await.map_err(failed)?;
         Ok(())
     }
 
-    async fn update(&self, label: &UserLabel) -> Result<(), StoreError> {
+    async fn update(
+        &self,
+        label: &UserLabel,
+        new_version_by: Option<UserId>,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.begin().await?;
         sqlx::query(
-            "update labels set value = $2, note = $3, updated_at = $4, shared_team_ids = $5 \
-             where id = $1",
+            "update labels set value = $2, note = $3, source_kind = $4, source_name = $5, \
+             source_ref = $6, updated_at = $7, shared_team_ids = $8, confidence = $9, evidence = $10 where id = $1",
         )
         .bind(label.id.uuid())
         .bind(label.value.as_str())
         .bind(&label.note)
+        .bind(label.source.kind.as_str())
+        .bind(&label.source.name)
+        .bind(&label.source.reference)
         .bind(label.updated_at)
         .bind(share_ids(&label.shared_with))
-        .execute(&self.pool)
+        .bind(i16::from(label.source.confidence))
+        .bind(&label.source.evidence)
+        .execute(&mut *tx)
         .await
         .map_err(|error| stored(error, "this address already carries that label"))?;
+        if let Some(by) = new_version_by {
+            record_label_version(&mut tx, label, by).await?;
+        }
+        tx.commit().await.map_err(failed)?;
         Ok(())
     }
 
@@ -1091,6 +1446,140 @@ impl LabelStore for PgAccounts {
             .await
             .map_err(failed)?;
         Ok(())
+    }
+
+    async fn move_scope(
+        &self,
+        id: LabelId,
+        scope: Scope,
+        at: OffsetDateTime,
+    ) -> Result<(), StoreError> {
+        let (owner_user, owner_team, owner_canvas) = scope_columns(scope);
+        sqlx::query(
+            "update labels set owner_user_id = $2, owner_team_id = $3, canvas_id = $4, \
+             shared_team_ids = $5, updated_at = $6 where id = $1",
+        )
+        .bind(id.uuid())
+        .bind(owner_user)
+        .bind(owner_team)
+        .bind(owner_canvas)
+        .bind(share_ids(&[]))
+        .bind(at)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| stored(error, "this address already carries that label there"))?;
+        Ok(())
+    }
+
+    async fn user_names(&self, ids: &[UserId]) -> Result<Vec<(UserId, String)>, io::Error> {
+        let wanted: Vec<_> = ids.iter().map(|id| id.uuid()).collect();
+        sqlx::query("select id, name from users where id = any($1) order by name")
+            .bind(wanted)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(failed)?
+            .iter()
+            .map(|row| {
+                Ok((
+                    UserId::from_uuid(row.try_get("id").map_err(failed)?),
+                    row.try_get("name").map_err(failed)?,
+                ))
+            })
+            .collect()
+    }
+
+    async fn versions(&self, id: LabelId) -> Result<Vec<LabelVersion>, io::Error> {
+        sqlx::query(
+            "select v.id, v.label_id, v.value, v.note, v.source_kind, v.source_name, v.source_ref, v.confidence, v.evidence, \
+             v.changed_by, u.name as author, v.created_at \
+             from label_versions v join users u on u.id = v.changed_by \
+             where v.label_id = $1 order by v.created_at desc, v.id desc",
+        )
+        .bind(id.uuid())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(failed)?
+        .iter()
+        .map(label_version_of)
+        .collect()
+    }
+
+    async fn delete_version(
+        &self,
+        label: LabelId,
+        version: LabelVersionId,
+    ) -> Result<VersionDeleted, StoreError> {
+        let mut tx = self.begin().await?;
+        let locked = sqlx::query("select id from labels where id = $1 for update")
+            .bind(label.uuid())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(failed)?;
+        if locked.is_none() {
+            return Ok(VersionDeleted::Missing);
+        }
+        let removed = sqlx::query("delete from label_versions where id = $1 and label_id = $2")
+            .bind(version.uuid())
+            .bind(label.uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(failed)?;
+        if removed.rows_affected() == 0 {
+            return Ok(VersionDeleted::Missing);
+        }
+        let latest = sqlx::query(
+            "select value, note, source_kind, source_name, source_ref, confidence, evidence, created_at \
+             from label_versions where label_id = $1 \
+             order by created_at desc, id desc limit 1",
+        )
+        .bind(label.uuid())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed)?;
+        let outcome = match latest {
+            None => {
+                sqlx::query("delete from labels where id = $1")
+                    .bind(label.uuid())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failed)?;
+                VersionDeleted::LabelGone
+            }
+            Some(row) => {
+                let value: String = row.try_get("value").map_err(failed)?;
+                let note: String = row.try_get("note").map_err(failed)?;
+                let kind: String = row.try_get("source_kind").map_err(failed)?;
+                let name: String = row.try_get("source_name").map_err(failed)?;
+                let reference: String = row.try_get("source_ref").map_err(failed)?;
+                let at: OffsetDateTime = row.try_get("created_at").map_err(failed)?;
+                let confidence: i16 = row.try_get("confidence").map_err(failed)?;
+                let evidence: String = row.try_get("evidence").map_err(failed)?;
+                sqlx::query(
+                    "update labels set value = $2, note = $3, source_kind = $4, source_name = $5, \
+                     source_ref = $6, updated_at = $7, confidence = $8, evidence = $9 where id = $1",
+                )
+                .bind(label.uuid())
+                .bind(value)
+                .bind(note)
+                .bind(kind)
+                .bind(name)
+                .bind(reference)
+                .bind(at)
+                .bind(confidence)
+                .bind(evidence)
+                .execute(&mut *tx)
+                .await
+                .map_err(|error| {
+                    stored(
+                        error,
+                        "the address already carries the label this version would restore",
+                    )
+                })?;
+                VersionDeleted::Kept
+            }
+        };
+        tx.commit().await.map_err(failed)?;
+        Ok(outcome)
     }
 }
 

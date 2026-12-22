@@ -13,9 +13,9 @@ use crate::{
     auth::CurrentUser,
     dto::{
         label_sources::{
-            FetchLabelsRequest, LabelSourcesQuery, LabelSourcesResponse, ProgressQuery,
-            ProgressResponse, ProviderResponse, SourcedLabelResponse, StoredLabelsRequest,
-            StoredLabelsResponse,
+            ControlLabelsRequest, FetchLabelsRequest, LabelSourcesQuery, LabelSourcesResponse,
+            ProgressQuery, ProgressResponse, ProviderResponse, SourcedLabelResponse,
+            StoredLabelsRequest, StoredLabelsResponse,
         },
         parse_address,
     },
@@ -31,6 +31,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/label-sources", get(label_sources))
         .route("/label-sources/fetch", post(fetch))
+        .route("/label-sources/control", post(control))
         .route("/label-sources/labels", post(stored_labels))
         .route("/label-sources/progress", get(progress))
 }
@@ -222,5 +223,26 @@ pub(crate) async fn progress(
     Query(query): Query<ProgressQuery>,
 ) -> Result<Json<ProgressResponse>, ApiError> {
     let chain = chain(&state, query.chain.as_deref())?;
+    Ok(Json(chain.labels().progress().into()))
+}
+
+#[utoipa::path(
+    post,
+    path = "/label-sources/control",
+    tag = "labels",
+    request_body = ControlLabelsRequest,
+    responses(
+        (status = OK, description = "The label lookups of the chain are paused, resumed or cancelled; what was already answered stays stored", body = ProgressResponse),
+        (status = UNAUTHORIZED, description = "Not signed in", body = ErrorResponse),
+        (status = NOT_FOUND, description = "The chain is not served here", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn control(
+    State(state): State<AppState>,
+    _current: CurrentUser,
+    Json(request): Json<ControlLabelsRequest>,
+) -> Result<Json<ProgressResponse>, ApiError> {
+    let chain = chain(&state, request.chain.as_deref())?;
+    chain.labels().control(request.action.into());
     Ok(Json(chain.labels().progress().into()))
 }

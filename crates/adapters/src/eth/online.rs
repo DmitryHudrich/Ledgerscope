@@ -11,10 +11,12 @@ use std::{
 };
 
 use application::eth::ports::{
-    FetchRequest, LabelProvider, ProviderInfo, RefetchError, RefetchProgress, StoredLabel,
+    FetchRequest, LabelProvider, ProviderInfo, QueueControl, RefetchError, RefetchProgress,
+    StoredLabel,
 };
 use domain::eth::{AddressLabel, EthAddress};
 use serde::{Deserialize, Serialize};
+use tokio::sync::Notify;
 
 use crate::eth::rate_limiter::RateLimiter;
 
@@ -57,6 +59,8 @@ struct Queue {
     pending: VecDeque<EthAddress>,
     queued: HashSet<EthAddress>,
     running: bool,
+    paused: bool,
+    generation: u64,
 }
 
 struct Shared {
@@ -68,6 +72,7 @@ struct Shared {
     saving: tokio::sync::Mutex<()>,
     rejected: AtomicBool,
     queue: Mutex<Queue>,
+    wake: Notify,
     progress: Mutex<RefetchProgress>,
 }
 
@@ -114,8 +119,11 @@ fn merged(left: RefetchProgress, right: RefetchProgress) -> RefetchProgress {
         (false, true) => right.provider,
         (false, false) => left.provider.or(right.provider),
     };
+    let running = left.running || right.running;
+    let paused = running && (!left.running || left.paused) && (!right.running || right.paused);
     RefetchProgress {
-        running: left.running || right.running,
+        running,
+        paused,
         provider,
         total: left.total + right.total,
         done: left.done + right.done,
@@ -145,6 +153,7 @@ impl OnlineLabels {
                 saving: tokio::sync::Mutex::new(()),
                 rejected: AtomicBool::new(false),
                 queue: Mutex::new(Queue::default()),
+                wake: Notify::new(),
                 progress: Mutex::new(RefetchProgress::default()),
             }),
         }
@@ -263,6 +272,7 @@ impl Shared {
         }
         *state = RefetchProgress {
             running: true,
+            paused: false,
             provider: Some(self.name().to_owned()),
             total: added,
             done: 0,
@@ -270,13 +280,23 @@ impl Shared {
             note: None,
         };
         line.running = true;
+        line.paused = false;
+        let generation = line.generation;
         drop(state);
         drop(line);
-        tokio::spawn(Arc::clone(self).run());
+        tokio::spawn(Arc::clone(self).run(generation));
     }
 
-    fn next(&self, retry: &mut Vec<EthAddress>, retrying: &mut bool) -> Option<EthAddress> {
+    fn next(
+        &self,
+        generation: u64,
+        retry: &mut Vec<EthAddress>,
+        retrying: &mut bool,
+    ) -> Option<EthAddress> {
         let mut line = self.line();
+        if line.generation != generation {
+            return None;
+        }
         if line.pending.is_empty() && !*retrying && !retry.is_empty() {
             *retrying = true;
             for address in std::mem::take(retry) {
@@ -297,16 +317,79 @@ impl Shared {
         }
     }
 
-    fn abandon(&self) -> usize {
+    fn update(&self, generation: u64, apply: impl FnOnce(&mut RefetchProgress)) {
+        let line = self.line();
+        if line.generation == generation {
+            apply(&mut self.state());
+        }
+    }
+
+    fn give_up(&self, generation: u64, lost: usize) {
         let mut line = self.line();
-        let left = line.pending.len();
+        if line.generation != generation {
+            return;
+        }
+        let left = line.pending.len() + lost;
         line.pending.clear();
         line.queued.clear();
         line.running = false;
-        left
+        let mut state = self.state();
+        state.failed += left;
+        state.done += left;
     }
 
-    async fn run(self: Arc<Self>) {
+    fn pause_queue(&self) {
+        let mut line = self.line();
+        if line.running {
+            line.paused = true;
+            self.state().paused = true;
+        }
+    }
+
+    fn resume_queue(&self) {
+        let mut line = self.line();
+        line.paused = false;
+        self.state().paused = false;
+        drop(line);
+        self.wake.notify_waiters();
+    }
+
+    fn cancel_queue(&self) {
+        let mut line = self.line();
+        if !line.running {
+            return;
+        }
+        line.generation += 1;
+        line.pending.clear();
+        line.queued.clear();
+        line.running = false;
+        line.paused = false;
+        let mut state = self.state();
+        state.running = false;
+        state.paused = false;
+        state.total = state.done;
+        state.note = Some("Cancelled".to_owned());
+        drop(state);
+        drop(line);
+        self.wake.notify_waiters();
+    }
+
+    async fn resumed(&self, generation: u64) {
+        loop {
+            let woken = self.wake.notified();
+            tokio::pin!(woken);
+            woken.as_mut().enable();
+            {
+                let line = self.line();
+                if !line.paused || line.generation != generation {
+                    return;
+                }
+            }
+            woken.await;
+        }
+    }
+
+    async fn run(self: Arc<Self>, generation: u64) {
         let name = self.name().to_owned();
         let mut cooled = 0;
         let mut unanswered = 0;
@@ -316,7 +399,8 @@ impl Shared {
         let mut note = None;
 
         'work: loop {
-            let Some(address) = self.next(&mut retry, &mut retrying) else {
+            self.resumed(generation).await;
+            let Some(address) = self.next(generation, &mut retry, &mut retrying) else {
                 break;
             };
 
@@ -326,7 +410,7 @@ impl Shared {
                         cooled = 0;
                         unanswered = 0;
                         self.remember(address, labels);
-                        self.state().done += 1;
+                        self.update(generation, |state| state.done += 1);
                         finished += 1;
                         if finished % SAVE_EVERY == 0 {
                             self.persist().await;
@@ -337,43 +421,33 @@ impl Shared {
                         cooled += 1;
                         if cooled >= COOLDOWNS_BEFORE_GIVING_UP {
                             note = Some(format!("{name} keeps rate limiting, stopped"));
-                            let lost = self.abandon() + 1 + retry.len();
-                            let mut state = self.state();
-                            state.failed += lost;
-                            state.done += lost;
+                            self.give_up(generation, 1 + retry.len());
                             break 'work;
                         }
-                        self.state().note = Some(format!(
-                            "{name} is rate limiting, waiting {}s",
-                            cooldown.as_secs()
-                        ));
+                        let waiting =
+                            format!("{name} is rate limiting, waiting {}s", cooldown.as_secs());
+                        self.update(generation, |state| state.note = Some(waiting));
                         self.pause(cooldown).await;
                     }
                     Answer::Rejected => {
                         self.reject();
                         note = Some(format!("{name} refused the API key, stopped"));
-                        let lost = self.abandon() + 1 + retry.len();
-                        let mut state = self.state();
-                        state.failed += lost;
-                        state.done += lost;
+                        self.give_up(generation, 1 + retry.len());
                         break 'work;
                     }
                     Answer::Failed => {
                         unanswered += 1;
                         if retrying {
-                            let mut state = self.state();
-                            state.failed += 1;
-                            state.done += 1;
+                            self.update(generation, |state| {
+                                state.failed += 1;
+                                state.done += 1;
+                            });
                         } else {
                             retry.push(address);
                         }
                         if unanswered >= FAILURES_BEFORE_GIVING_UP {
                             note = Some(format!("{name} stopped answering, stopped"));
-                            let left = self.abandon();
-                            let mut state = self.state();
-                            state.failed += left + retry.len();
-                            state.done += left + retry.len();
-                            retry.clear();
+                            self.give_up(generation, retry.len());
                             break 'work;
                         }
                         break;
@@ -384,9 +458,11 @@ impl Shared {
         }
 
         self.persist().await;
-        let mut state = self.state();
-        state.running = false;
-        state.note = note;
+        self.update(generation, |state| {
+            state.running = false;
+            state.paused = false;
+            state.note = note;
+        });
     }
 }
 
@@ -465,6 +541,15 @@ impl LabelProvider for OnlineLabels {
 
     fn progress(&self) -> RefetchProgress {
         merged(self.shared.state().clone(), self.shared.inner.progress())
+    }
+
+    fn control(&self, control: QueueControl) {
+        match control {
+            QueueControl::Pause => self.shared.pause_queue(),
+            QueueControl::Resume => self.shared.resume_queue(),
+            QueueControl::Cancel => self.shared.cancel_queue(),
+        }
+        self.shared.inner.control(control);
     }
 }
 
@@ -655,6 +740,43 @@ mod tests {
             .expect("answered");
         assert!(!again.running);
         assert_eq!(fetcher.asked.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn a_paused_queue_waits_and_a_cancelled_one_drops_the_rest() {
+        let fetcher = scripted(Mood::Labeled);
+        let provider = provider(fetcher.clone(), None);
+
+        provider
+            .fetch(request(addresses(5), false))
+            .await
+            .expect("started");
+        provider.control(QueueControl::Pause);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let held = provider.progress();
+        assert!(held.running && held.paused);
+        assert_eq!(fetcher.asked.load(Ordering::Relaxed), 0);
+
+        provider.control(QueueControl::Resume);
+        assert_eq!(settle(&provider).await.done, 5);
+
+        provider
+            .fetch(request(addresses(5), true))
+            .await
+            .expect("started");
+        provider.control(QueueControl::Pause);
+        provider.control(QueueControl::Cancel);
+        let stopped = provider.progress();
+        assert!(!stopped.running && !stopped.paused);
+        assert_eq!((stopped.done, stopped.total), (0, 0));
+
+        provider
+            .fetch(request(addresses(2), true))
+            .await
+            .expect("started");
+        let again = settle(&provider).await;
+        assert_eq!((again.done, again.total), (2, 2));
+        assert_eq!(fetcher.asked.load(Ordering::Relaxed), 7);
     }
 
     #[tokio::test]

@@ -17,7 +17,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_COOLDOWN: Duration = Duration::from_secs(30);
 const LONGEST_COOLDOWN: Duration = Duration::from_secs(300);
 const LONGEST_LABEL: usize = 120;
-const TAG_FIELDS: [&str; 4] = ["publicTag", "blueTag", "greyTag", "redTag"];
+const TAG_FIELDS: [&str; 3] = ["publicTag", "blueTag", "greyTag"];
 
 pub fn serves(chain_id: u64) -> bool {
     chain_id == TRON_MAINNET
@@ -174,6 +174,13 @@ mod tests {
             tags(&body),
             vec!["Binance Hot Wallet", "JustLend", "Exchange"]
         );
+    }
+
+    #[test]
+    fn a_red_tag_is_never_a_label() {
+        let body = json!({"redTag": "Scam", "publicTag": "Binance Hot Wallet"});
+        assert_eq!(tags(&body), vec!["Binance Hot Wallet"]);
+        assert!(tags(&json!({"redTag": "Phishing"})).is_empty());
     }
 
     #[test]

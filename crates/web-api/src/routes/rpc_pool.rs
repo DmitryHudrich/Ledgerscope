@@ -25,7 +25,10 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/rpc-pool", get(list).post(add))
-        .route("/rpc-pool/discover", get(discovery).post(discover))
+        .route(
+            "/rpc-pool/discover",
+            get(discovery).post(discover).delete(cancel_discovery),
+        )
         .route("/rpc-pool/discovered", post(add_discovered))
         .route("/rpc-pool/{node_id}", delete(remove).patch(update))
 }
@@ -246,4 +249,27 @@ pub(crate) async fn add_discovered(
         .add_discovered(request.chain_id, request.urls)
         .await?;
     Ok(Json(DiscoveredBatchResponse::new(&added, failed)))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/rpc-pool/discover",
+    tag = "rpc-nodes",
+    params(PoolQuery),
+    responses(
+        (status = NO_CONTENT, description = "The running search for public nodes of the chain is stopped"),
+        (status = BAD_REQUEST, description = "No chain_id", body = ErrorResponse),
+        (status = FORBIDDEN, description = "Only curators manage the shared pool", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn cancel_discovery(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Query(query): Query<PoolQuery>,
+) -> Result<StatusCode, ApiError> {
+    let chain_id = query
+        .chain_id
+        .ok_or_else(|| ApiError::bad_request("chain_id is required"))?;
+    shared(&state, &current)?.cancel_discovery(chain_id);
+    Ok(StatusCode::NO_CONTENT)
 }

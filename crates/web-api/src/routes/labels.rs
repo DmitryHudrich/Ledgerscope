@@ -4,14 +4,14 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
 };
 use serde::Deserialize;
 use utoipa::IntoParams;
 
 use application::account::{LabelChange, NewLabel, NewLabels};
 use domain::{
-    account::LabelId,
+    account::{LabelId, LabelVersionId},
     eth::{AddressLabel, EthAddress},
 };
 
@@ -19,7 +19,8 @@ use crate::{
     auth::{CurrentUser, accounts},
     dto::{
         account::{
-            CreateLabelRequest, CreateLabelsRequest, LabelBatchResponse, UpdateLabelRequest,
+            CreateLabelRequest, CreateLabelsRequest, LabelBatchResponse,
+            LabelVersionDeletedResponse, LabelVersionResponse, UpdateLabelRequest,
             UserLabelResponse, parse_id, team_ids,
         },
         parse_address,
@@ -37,6 +38,11 @@ pub fn router() -> Router<AppState> {
         .route(
             "/labels/{label_id}",
             patch(update_label).delete(delete_label),
+        )
+        .route("/labels/{label_id}/versions", get(label_versions))
+        .route(
+            "/labels/{label_id}/versions/{version_id}",
+            delete(delete_label_version),
         )
 }
 
@@ -121,6 +127,7 @@ pub(crate) async fn create_label(
                 address,
                 value: request.value,
                 note: request.note,
+                source: request.source.map(Into::into),
                 share_with: team_ids(&request.share_with)?,
             },
         )
@@ -163,6 +170,7 @@ pub(crate) async fn create_labels(
                 addresses,
                 value: request.value,
                 note: request.note,
+                source: request.source.map(Into::into),
                 share_with: team_ids(&request.share_with)?,
             },
         )
@@ -194,6 +202,7 @@ pub(crate) async fn update_label(
             LabelChange {
                 value: request.value,
                 note: request.note,
+                source: request.source.map(Into::into),
                 share_with: request.share_with.as_deref().map(team_ids).transpose()?,
             },
         )
@@ -216,6 +225,60 @@ pub(crate) async fn delete_label(
     let id: LabelId = parse_id(&raw, "label")?;
     accounts(&state)?.labels.delete(&current.actor, id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    get,
+    path = "/labels/{label_id}/versions",
+    tag = "labels",
+    params(("label_id" = String, Path, description = "Label id")),
+    responses(
+        (status = OK, description = "Every kept version of the label, newest first; the first one is what the label holds now", body = Vec<LabelVersionResponse>),
+        (status = NOT_FOUND, description = "No label you can see has that id", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn label_versions(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(raw): Path<String>,
+) -> Result<Json<Vec<LabelVersionResponse>>, ApiError> {
+    let id: LabelId = parse_id(&raw, "label")?;
+    let versions = accounts(&state)?
+        .labels
+        .versions(&current.actor, id)
+        .await?;
+    Ok(Json(LabelVersionResponse::list(&versions)))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/labels/{label_id}/versions/{version_id}",
+    tag = "labels",
+    params(
+        ("label_id" = String, Path, description = "Label id"),
+        ("version_id" = String, Path, description = "Version id"),
+    ),
+    responses(
+        (status = OK, description = "The version is erased for good. Erasing the current version puts the label back to the newest one left; erasing the last one removes the label, and then label is null", body = LabelVersionDeletedResponse),
+        (status = NOT_FOUND, description = "No such label or version", body = ErrorResponse),
+        (status = CONFLICT, description = "The version the label would fall back to clashes with another label on the address", body = ErrorResponse),
+        (status = FORBIDDEN, description = "The label is read-only to you", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn delete_label_version(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path((raw_label, raw_version)): Path<(String, String)>,
+) -> Result<Json<LabelVersionDeletedResponse>, ApiError> {
+    let id: LabelId = parse_id(&raw_label, "label")?;
+    let version: LabelVersionId = parse_id(&raw_version, "label version")?;
+    let label = accounts(&state)?
+        .labels
+        .delete_version(&current.actor, id, version)
+        .await?;
+    Ok(Json(LabelVersionDeletedResponse {
+        label: label.as_ref().map(UserLabelResponse::from),
+    }))
 }
 
 pub async fn graph_labels(

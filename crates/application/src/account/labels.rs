@@ -3,16 +3,19 @@ use std::{collections::HashMap, sync::Arc};
 use time::OffsetDateTime;
 
 use domain::{
-    account::{LabelAccess, LabelId, LabelNote, LabelValue, Owner, TeamId},
-    eth::{AddressLabel, EthAddress},
-    registry::Scope,
+    account::{
+        LabelAccess, LabelId, LabelNote, LabelValue, LabelVersionId, Owner, TeamId, UserId,
+        bounded_text,
+    },
+    eth::{AddressLabel, EthAddress, SourceKind},
+    registry::{Scope, SourceName},
 };
 
 use crate::{
     account::{
         AccountError,
-        model::{User, UserLabel},
-        ports::LabelStore,
+        model::{LabelSource, LabelVersion, User, UserLabel},
+        ports::{LabelStore, VersionDeleted},
     },
     registry::{Actor, Gate, ScopeInput},
 };
@@ -22,6 +25,100 @@ pub const TEAM_SOURCE_PREFIX: &str = "team:";
 pub const GLOBAL_SOURCE: &str = "global";
 pub const CANVAS_SOURCE: &str = "canvas";
 pub const MAX_LABEL_BATCH: usize = 5_000;
+pub const MAX_SOURCE_REFERENCE: usize = 500;
+pub const FULL_CONFIDENCE: u8 = 100;
+pub const MAX_EVIDENCE: usize = 1_000;
+
+pub fn auto_evidence(kind: SourceKind, name: &str, note: &str, reference: &str) -> String {
+    let subject = match kind {
+        SourceKind::User => return String::new(),
+        SourceKind::Provider => "Reported by the service",
+        SourceKind::Agent => "Set by the agent",
+        SourceKind::Heuristic => "Derived by the heuristic",
+    };
+    let mut text = format!("{subject} {name}");
+    for (title, part) in [("note", note.trim()), ("reference", reference.trim())] {
+        if !part.is_empty() {
+            text.push_str(&format!("; {title}: {part}"));
+        }
+    }
+    text.chars().take(MAX_EVIDENCE).collect()
+}
+
+impl LabelSource {
+    fn automatic(&self, note: &str) -> String {
+        auto_evidence(self.kind, &self.name, note, &self.reference)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SourceInput {
+    pub kind: Option<SourceKind>,
+    pub name: Option<String>,
+    pub reference: Option<String>,
+    pub confidence: Option<u8>,
+    pub evidence: Option<String>,
+}
+
+impl SourceInput {
+    fn resolve(
+        &self,
+        actor: &Actor,
+        current: Option<&LabelSource>,
+    ) -> Result<LabelSource, AccountError> {
+        let kind = self
+            .kind
+            .or(current.map(|source| source.kind))
+            .unwrap_or_else(|| actor.source_kind());
+        let named = self
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        let name = match named {
+            Some(name) => SourceName::parse(name)?.into_inner(),
+            None => match current {
+                Some(current) if current.kind == kind => current.name.clone(),
+                _ if kind == actor.source_kind() => {
+                    SourceName::parse(&actor.default_source_name())?.into_inner()
+                }
+                _ => {
+                    return Err(AccountError::invalid(
+                        "name the source: the provider, the person or the heuristic the label came from",
+                    ));
+                }
+            },
+        };
+        let reference = match self.reference.as_deref() {
+            Some(raw) => bounded_text("source reference", raw, 0, MAX_SOURCE_REFERENCE)?,
+            None => current
+                .map(|source| source.reference.clone())
+                .unwrap_or_default(),
+        };
+        let confidence = self
+            .confidence
+            .or(current.map(|source| source.confidence))
+            .unwrap_or(FULL_CONFIDENCE);
+        if confidence > FULL_CONFIDENCE {
+            return Err(AccountError::invalid(
+                "confidence is a percent from 0 to 100",
+            ));
+        }
+        let evidence = match self.evidence.as_deref() {
+            Some(raw) => bounded_text("evidence", raw, 0, MAX_EVIDENCE)?,
+            None => current
+                .map(|source| source.evidence.clone())
+                .unwrap_or_default(),
+        };
+        Ok(LabelSource {
+            kind,
+            name,
+            reference,
+            confidence,
+            evidence,
+        })
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct NewLabel {
@@ -30,6 +127,7 @@ pub struct NewLabel {
     pub address: EthAddress,
     pub value: String,
     pub note: String,
+    pub source: Option<SourceInput>,
     pub share_with: Vec<TeamId>,
 }
 
@@ -40,6 +138,7 @@ pub struct NewLabels {
     pub addresses: Vec<EthAddress>,
     pub value: String,
     pub note: String,
+    pub source: Option<SourceInput>,
     pub share_with: Vec<TeamId>,
 }
 
@@ -47,6 +146,7 @@ pub struct NewLabels {
 pub struct LabelChange {
     pub value: String,
     pub note: String,
+    pub source: Option<SourceInput>,
     pub share_with: Option<Vec<TeamId>>,
 }
 
@@ -73,8 +173,8 @@ pub struct LabelBatchItem {
 }
 
 pub struct LabelService {
-    labels: Arc<dyn LabelStore>,
-    gate: Arc<Gate>,
+    pub(super) labels: Arc<dyn LabelStore>,
+    pub(super) gate: Arc<Gate>,
 }
 
 fn order(scope: Scope) -> u8 {
@@ -138,6 +238,10 @@ impl LabelService {
             .collect())
     }
 
+    pub async fn authors(&self, ids: &[UserId]) -> Result<Vec<(UserId, String)>, AccountError> {
+        Ok(self.labels.user_names(ids).await?)
+    }
+
     pub async fn for_graph(
         &self,
         user: &User,
@@ -174,6 +278,7 @@ impl LabelService {
                     addresses: vec![new.address],
                     value: new.value,
                     note: new.note,
+                    source: new.source,
                     share_with: new.share_with,
                 },
             )
@@ -198,6 +303,10 @@ impl LabelService {
         viewer.writable(scope)?;
         let value = LabelValue::parse(&new.value)?;
         let note = LabelNote::parse(&new.note)?.into_inner();
+        let mut source = new.source.unwrap_or_default().resolve(actor, None)?;
+        if source.evidence.is_empty() {
+            source.evidence = source.automatic(&note);
+        }
         let team_name = match scope {
             Scope::Owned(Owner::Team(team)) => self.labels.team_name(team).await?,
             _ => None,
@@ -220,6 +329,7 @@ impl LabelService {
                 address,
                 value: value.clone(),
                 note: note.clone(),
+                source: source.clone(),
                 created_by: actor.user.id,
                 created_at: now,
                 updated_at: now,
@@ -244,13 +354,27 @@ impl LabelService {
         change: LabelChange,
     ) -> Result<VisibleLabel, AccountError> {
         let mut label = self.writable(actor, id).await?;
-        label.value = LabelValue::parse(&change.value)?;
-        label.note = LabelNote::parse(&change.note)?.into_inner();
+        let value = LabelValue::parse(&change.value)?;
+        let note = LabelNote::parse(&change.note)?.into_inner();
+        let mut source = match &change.source {
+            Some(input) => input.resolve(actor, Some(&label.source))?,
+            None => label.source.clone(),
+        };
+        let previous = label.source.automatic(&label.note);
+        if source.evidence.is_empty() || source.evidence == previous {
+            source.evidence = source.automatic(&note);
+        }
+        let revised = value != label.value || note != label.note || source != label.source;
+        label.value = value;
+        label.note = note;
+        label.source = source;
         if let Some(teams) = change.share_with {
             label.shared_with = self.gate.shares(label.scope, &teams).await?;
         }
         label.updated_at = OffsetDateTime::now_utc();
-        self.labels.update(&label).await?;
+        self.labels
+            .update(&label, revised.then_some(actor.user.id))
+            .await?;
 
         Ok(VisibleLabel {
             label,
@@ -264,7 +388,45 @@ impl LabelService {
         Ok(self.labels.delete(id).await?)
     }
 
-    async fn writable(&self, actor: &Actor, id: LabelId) -> Result<UserLabel, AccountError> {
+    pub async fn versions(
+        &self,
+        actor: &Actor,
+        id: LabelId,
+    ) -> Result<Vec<LabelVersion>, AccountError> {
+        let viewer = self.gate.viewer(actor).await?;
+        self.labels
+            .label(id, &viewer.visibility())
+            .await?
+            .ok_or(AccountError::NotFound("label"))?;
+        Ok(self.labels.versions(id).await?)
+    }
+
+    pub async fn delete_version(
+        &self,
+        actor: &Actor,
+        id: LabelId,
+        version: LabelVersionId,
+    ) -> Result<Option<VisibleLabel>, AccountError> {
+        self.writable(actor, id).await?;
+        match self.labels.delete_version(id, version).await? {
+            VersionDeleted::Missing => Err(AccountError::NotFound("label version")),
+            VersionDeleted::LabelGone => Ok(None),
+            VersionDeleted::Kept => {
+                let label = self.writable(actor, id).await?;
+                Ok(Some(VisibleLabel {
+                    label,
+                    access: LabelAccess::Write,
+                    via: None,
+                }))
+            }
+        }
+    }
+
+    pub(super) async fn writable(
+        &self,
+        actor: &Actor,
+        id: LabelId,
+    ) -> Result<UserLabel, AccountError> {
         let viewer = self.gate.viewer(actor).await?;
         let label = self
             .labels

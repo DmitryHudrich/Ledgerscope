@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use tokio::sync::Notify;
 
 use domain::eth::BlockRange;
 use tokio::sync::broadcast;
@@ -52,6 +53,10 @@ pub trait BuildObserver: Send + Sync {
     fn advance(&self, job: u64, done: u64, txs: u64);
 
     fn finish(&self, job: u64, error: Option<String>);
+
+    fn stop_signal(&self, _job: u64) -> Arc<Notify> {
+        Arc::new(Notify::new())
+    }
 }
 
 pub struct NoBuilds;
@@ -99,6 +104,11 @@ impl<'a> BuildRun<'a> {
         if let Some(job) = self.job {
             self.builds.advance(job, done, txs);
         }
+    }
+
+    pub fn stop_signal(&self) -> Arc<Notify> {
+        self.job
+            .map_or_else(Default::default, |job| self.builds.stop_signal(job))
     }
 
     pub fn finish(mut self, error: Option<String>) {
@@ -188,6 +198,10 @@ impl BuildBoard {
     pub fn subscribe(&self) -> broadcast::Receiver<BuildJob> {
         self.board.subscribe()
     }
+
+    pub fn stop(&self, id: u64) -> bool {
+        self.board.stop(id)
+    }
 }
 
 struct ChainBuilds {
@@ -232,7 +246,12 @@ impl BuildObserver for ChainBuilds {
         });
     }
 
+    fn stop_signal(&self, job: u64) -> Arc<Notify> {
+        self.board.board.signal(job)
+    }
+
     fn finish(&self, job: u64, error: Option<String>) {
+        self.board.board.forget(job);
         self.board.board.change(job, |job| {
             job.finished_ms = Some(now_ms());
             job.error = error;

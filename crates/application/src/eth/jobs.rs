@@ -1,13 +1,13 @@
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use tokio::sync::broadcast;
+use tokio::sync::{Notify, broadcast};
 
 pub(crate) const KEPT_JOBS: usize = 50;
 const STREAM_BUFFER: usize = 256;
@@ -33,6 +33,7 @@ pub struct JobBoard<J> {
     next_id: AtomicU64,
     jobs: Mutex<VecDeque<J>>,
     stream: broadcast::Sender<J>,
+    stops: Mutex<HashMap<u64, Arc<Notify>>>,
 }
 
 impl<J: Job> Default for JobBoard<J> {
@@ -42,6 +43,7 @@ impl<J: Job> Default for JobBoard<J> {
             next_id: AtomicU64::new(1),
             jobs: Mutex::new(VecDeque::new()),
             stream,
+            stops: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -56,6 +58,35 @@ impl<J: Job> JobBoard<J> {
             .filter(|job| chain_id.is_none_or(|chain_id| job.chain_id() == chain_id))
             .cloned()
             .collect()
+    }
+
+    pub(crate) fn signal(&self, id: u64) -> Arc<Notify> {
+        self.stops
+            .lock()
+            .expect("the lock is never poisoned")
+            .entry(id)
+            .or_default()
+            .clone()
+    }
+
+    pub(crate) fn stop(&self, id: u64) -> bool {
+        let running = self
+            .jobs
+            .lock()
+            .expect("the lock is never poisoned")
+            .iter()
+            .any(|job| job.id() == id && job.running());
+        if running {
+            self.signal(id).notify_one();
+        }
+        running
+    }
+
+    pub(crate) fn forget(&self, id: u64) {
+        self.stops
+            .lock()
+            .expect("the lock is never poisoned")
+            .remove(&id);
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<J> {

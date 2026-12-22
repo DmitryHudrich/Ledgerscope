@@ -13,9 +13,9 @@ use anyhow::Context;
 use adapters::account::{Argon2Hasher, PgAccounts, RandomTokens, SecretBox};
 use adapters::eth::{
     Chainlist, ClickhouseTxRepository, Dialect, EtherscanScreener, FleetChain, FleetControl,
-    NodeHeader, PersonalNodes, PersonalProbe, RedisTxCache, RpcFleet, RpcMonitor, RpcPool,
-    RpcPoolConfig, RpcTxSource, TronGridScreener, TronTxSource, managed, networks::known_name,
-    tron, trongrid,
+    NodeHeader, NodeSurvey, PersonalNodes, PersonalProbe, RawArchive, RawSource, RedisTxCache,
+    RpcFleet, RpcMonitor, RpcPool, RpcPoolConfig, RpcTxSource, TronGridScreener, TronTxSource,
+    managed, networks::known_name, tron, trongrid,
 };
 use adapters::eth::{OnlineLabels, cryptolabel::CryptoLabelFetcher, tronscan::TronscanFetcher};
 use adapters::observe::PgObservations;
@@ -127,9 +127,23 @@ pub struct ChainState {
     pool: Arc<RpcPool>,
     screener: Option<Arc<dyn AddressScreener>>,
     labels: Arc<dyn LabelProvider>,
+    raw: Option<Arc<RawArchive>>,
+    survey: Option<Arc<NodeSurvey>>,
 }
 
 impl ChainState {
+    pub fn survey(&self) -> Option<&Arc<NodeSurvey>> {
+        self.survey.as_ref()
+    }
+
+    pub fn rpc(&self) -> &dyn EthRpcSource {
+        self.rpc.as_ref()
+    }
+
+    pub fn raw(&self) -> Option<&Arc<RawArchive>> {
+        self.raw.as_ref()
+    }
+
     pub fn screener(&self) -> Option<&dyn AddressScreener> {
         self.screener.as_deref()
     }
@@ -343,7 +357,20 @@ impl AppState {
                 .pool(chain_id)
                 .expect("every chain got a pool in the fleet");
             pool.watch(monitor.clone());
-            let (tx_source, rpc_source) = sources(meta.family, pool.clone(), &config.indexer);
+            let archive_store = shared
+                .repository
+                .as_ref()
+                .filter(|_| meta.network != Network::Devnet)
+                .map(|repository| repository.for_chain(chain_id));
+            let (tx_source, rpc_source, raw_source) = sources(
+                meta.family,
+                pool.clone(),
+                &config.indexer,
+                archive_store.clone(),
+            );
+            let survey = archive_store
+                .clone()
+                .map(|store| Arc::new(NodeSurvey::new(pool.clone(), store)));
             let storage = if meta.network == Network::Devnet {
                 storage(&SharedStorage::none(), chain_id, tx_source)
             } else {
@@ -375,8 +402,16 @@ impl AppState {
                 &config.indexer.aws_public,
                 &http_client,
                 chain_id,
+                archive_store.clone(),
                 |upstream| stored(&shared, chain_id, upstream),
             );
+            let (dataset, raw_dataset) = match dataset {
+                Some((dataset, raw)) => (Some(dataset), Some(raw)),
+                None => (None, None),
+            };
+            let raw = archive_store.map(|store| {
+                Arc::new(RawArchive::new(raw_source, store).with_dataset(raw_dataset))
+            });
 
             let explorer = EthExplorer::new(
                 index,
@@ -408,6 +443,8 @@ impl AppState {
                     pool,
                     screener,
                     labels: label_provider,
+                    raw,
+                    survey,
                 },
             );
         }
@@ -566,15 +603,24 @@ fn sources(
     family: Family,
     pool: Arc<RpcPool>,
     indexer: &IndexerConfig,
-) -> (Arc<dyn EthTxSource>, Arc<dyn EthRpcSource>) {
+    archive: Option<ClickhouseTxRepository>,
+) -> (
+    Arc<dyn EthTxSource>,
+    Arc<dyn EthRpcSource>,
+    Arc<dyn RawSource>,
+) {
     match family {
         Family::Evm => {
-            let source = Arc::new(RpcTxSource::new(pool).with_batch_blocks(indexer.batch_blocks));
-            (source.clone(), source)
+            let source = Arc::new(
+                RpcTxSource::new(pool)
+                    .with_batch_blocks(indexer.batch_blocks)
+                    .with_archive(archive),
+            );
+            (source.clone(), source.clone(), source)
         }
         Family::Tron => {
-            let source = Arc::new(TronTxSource::new(pool));
-            (source.clone(), source)
+            let source = Arc::new(TronTxSource::new(pool).with_archive(archive));
+            (source.clone(), source.clone(), source)
         }
     }
 }

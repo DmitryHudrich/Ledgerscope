@@ -3,9 +3,9 @@ use std::sync::Arc;
 use adapters::account::{Argon2Hasher, PgAccounts, RandomTokens};
 use application::{
     account::{
-        AccountError, AuthService, CanvasPatch, CanvasService, KEPT_AUTOSAVES, LabelChange,
-        LabelService, NewCanvas, NewLabel, OpenAt, Opened, RpcHeader, RpcNodeProbe, RpcNodeService,
-        TeamService,
+        AccountError, AuthService, BulkAction, CanvasPatch, CanvasService, KEPT_AUTOSAVES,
+        LabelChange, LabelMark, LabelService, NewCanvas, NewLabel, OpenAt, Opened, RpcHeader,
+        RpcNodeProbe, RpcNodeService, SourceInput, TeamService,
     },
     registry::{Actor, Gate, ScopeInput},
 };
@@ -13,7 +13,7 @@ use domain::{
     account::{
         CanvasAccess, CanvasOpening, LabelAccess, Owner, ShareAccess, TeamRole, VersionKind,
     },
-    eth::EthAddress,
+    eth::{EthAddress, SourceKind},
 };
 use serde_json::json;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
@@ -468,6 +468,7 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
                 address: wallet,
                 value: "Suspect".to_owned(),
                 note: "seen at the mixer".to_owned(),
+                source: None,
                 share_with: Vec::new(),
             },
         )
@@ -483,6 +484,7 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
                 address: wallet,
                 value: "Exchange deposit".to_owned(),
                 note: String::new(),
+                source: None,
                 share_with: Vec::new(),
             },
         )
@@ -498,6 +500,7 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
                     address: wallet,
                     value: "suspect".to_owned(),
                     note: String::new(),
+                    source: None,
                     share_with: Vec::new(),
                 }
             )
@@ -554,6 +557,7 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
                 LabelChange {
                     value: "Renamed".to_owned(),
                     note: String::new(),
+                    source: None,
                     share_with: None,
                 },
             )
@@ -567,6 +571,7 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
             LabelChange {
                 value: "Binance deposit".to_owned(),
                 note: String::new(),
+                source: None,
                 share_with: None,
             },
         )
@@ -594,6 +599,7 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
                 address: wallet,
                 value: "Only on this board".to_owned(),
                 note: String::new(),
+                source: None,
                 share_with: Vec::new(),
             },
         )
@@ -609,6 +615,7 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
                     address: wallet,
                     value: "Intruder".to_owned(),
                     note: String::new(),
+                    source: None,
                     share_with: Vec::new(),
                 }
             )
@@ -625,6 +632,7 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
                     address: wallet,
                     value: "Everyone".to_owned(),
                     note: String::new(),
+                    source: None,
                     share_with: Vec::new(),
                 }
             )
@@ -660,6 +668,7 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
                 address: lent,
                 value: "Shared lead".to_owned(),
                 note: String::new(),
+                source: None,
                 share_with: vec![team_id],
             },
         )
@@ -681,6 +690,7 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
                 LabelChange {
                     value: "Taken over".to_owned(),
                     note: String::new(),
+                    source: None,
                     share_with: None,
                 },
             )
@@ -694,6 +704,7 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
             LabelChange {
                 value: "Shared lead".to_owned(),
                 note: String::new(),
+                source: None,
                 share_with: Some(Vec::new()),
             },
         )
@@ -721,6 +732,172 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
             .unwrap()
             .len(),
         1
+    );
+
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn label_versions_keep_every_edit_until_erased() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let alice = h
+        .auth
+        .register(
+            "versions-alice@example.com",
+            "Alice",
+            "correct horse battery",
+        )
+        .await
+        .unwrap();
+    let bob = h
+        .auth
+        .register("versions-bob@example.com", "Bob", "correct horse battery")
+        .await
+        .unwrap();
+    let actor = Actor::session(alice.user.clone());
+    let wallet = EthAddress::from([9; 20]);
+
+    let created = h
+        .labels
+        .create(
+            &actor,
+            NewLabel {
+                scope: ScopeInput::User,
+                chain_id: 1,
+                address: wallet,
+                value: "Binance hot".to_owned(),
+                note: String::new(),
+                source: Some(SourceInput {
+                    kind: Some(SourceKind::Provider),
+                    name: Some("Arkham".to_owned()),
+                    reference: Some("https://intel.arkm.com".to_owned()),
+                    confidence: None,
+                    evidence: None,
+                }),
+                share_with: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.label.source.kind, SourceKind::Provider);
+    assert_eq!(created.label.source.name, "Arkham");
+    let id = created.label.id;
+
+    assert!(matches!(
+        h.labels
+            .create(
+                &actor,
+                NewLabel {
+                    scope: ScopeInput::User,
+                    chain_id: 1,
+                    address: wallet,
+                    value: "Unnamed".to_owned(),
+                    note: String::new(),
+                    source: Some(SourceInput {
+                        kind: Some(SourceKind::Provider),
+                        name: None,
+                        reference: None,
+                        confidence: None,
+                        evidence: None,
+                    }),
+                    share_with: Vec::new(),
+                },
+            )
+            .await,
+        Err(AccountError::Invalid(_))
+    ));
+
+    let edit = |value: &str| LabelChange {
+        value: value.to_owned(),
+        note: String::new(),
+        source: None,
+        share_with: None,
+    };
+    h.labels
+        .update(&actor, id, edit("Binance 14"))
+        .await
+        .unwrap();
+    h.labels
+        .update(&actor, id, edit("Binance 14"))
+        .await
+        .unwrap();
+    let edited = h
+        .labels
+        .update(
+            &actor,
+            id,
+            LabelChange {
+                source: Some(SourceInput {
+                    kind: Some(SourceKind::User),
+                    name: None,
+                    reference: Some(String::new()),
+                    confidence: None,
+                    evidence: None,
+                }),
+                ..edit("Binance 14 hot")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(edited.label.source.kind, SourceKind::User);
+    assert_eq!(edited.label.source.name, "Alice");
+
+    let versions = h.labels.versions(&actor, id).await.unwrap();
+    let values: Vec<&str> = versions
+        .iter()
+        .map(|version| version.value.as_str())
+        .collect();
+    assert_eq!(values, ["Binance 14 hot", "Binance 14", "Binance hot"]);
+    assert!(matches!(
+        h.labels
+            .versions(&Actor::session(bob.user.clone()), id)
+            .await,
+        Err(AccountError::NotFound(_))
+    ));
+    assert!(matches!(
+        h.labels
+            .delete_version(&Actor::session(bob.user.clone()), id, versions[0].id)
+            .await,
+        Err(AccountError::NotFound(_))
+    ));
+
+    let middle = h
+        .labels
+        .delete_version(&actor, id, versions[1].id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(middle.label.value.as_str(), "Binance 14 hot");
+
+    let fallen_back = h
+        .labels
+        .delete_version(&actor, id, versions[0].id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fallen_back.label.value.as_str(), "Binance hot");
+    assert_eq!(fallen_back.label.source.name, "Arkham");
+    assert_eq!(h.labels.versions(&actor, id).await.unwrap().len(), 1);
+
+    assert!(matches!(
+        h.labels.delete_version(&actor, id, versions[0].id).await,
+        Err(AccountError::NotFound(_))
+    ));
+    assert!(
+        h.labels
+            .delete_version(&actor, id, versions[2].id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        h.labels
+            .visible(&actor, Some(1), Some(&[wallet]))
+            .await
+            .unwrap()
+            .is_empty()
     );
 
     h.stop().await;
@@ -792,4 +969,274 @@ async fn personal_rpc_nodes_stay_with_their_owner() {
     assert_eq!(nodes.list(&alice, Some(1)).await.unwrap().len(), 1);
 
     harness.stop().await;
+}
+
+#[tokio::test]
+async fn bulk_label_actions_check_every_label_on_its_own() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let alice = h
+        .auth
+        .register("bulk-alice@example.com", "Alice", "correct horse battery")
+        .await
+        .unwrap();
+    let bob = h
+        .auth
+        .register("bulk-bob@example.com", "Bob", "correct horse battery")
+        .await
+        .unwrap();
+    let actor = Actor::session(alice.user.clone());
+    let stranger = Actor::session(bob.user.clone());
+    let team = h.teams.create(&alice.user, "Desk").await.unwrap();
+    let new = |scope: ScopeInput| NewLabel {
+        scope,
+        chain_id: 1,
+        address: EthAddress::from([8; 20]),
+        value: "Binance".to_owned(),
+        note: "seen".to_owned(),
+        source: None,
+        share_with: Vec::new(),
+    };
+    let own = h
+        .labels
+        .create(&actor, new(ScopeInput::User))
+        .await
+        .unwrap();
+    let id = own.label.id;
+
+    let refused = h
+        .labels
+        .bulk(&stranger, vec![id], BulkAction::Delete)
+        .await
+        .unwrap();
+    assert!(refused[0].outcome.is_err());
+
+    let sourced = h
+        .labels
+        .bulk(
+            &actor,
+            vec![id],
+            BulkAction::Source(SourceInput {
+                kind: Some(SourceKind::Provider),
+                name: Some("Arkham".to_owned()),
+                reference: None,
+                confidence: None,
+                evidence: None,
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(sourced[0].outcome.is_ok());
+    assert_eq!(h.labels.versions(&actor, id).await.unwrap().len(), 2);
+
+    let to_team = ScopeInput::Team {
+        team_id: team.team.id,
+    };
+    let moved = h
+        .labels
+        .bulk(&actor, vec![id], BulkAction::Move(to_team.clone()))
+        .await
+        .unwrap();
+    assert!(moved[0].outcome.is_ok());
+    let seen = h.labels.visible(&actor, Some(1), None).await.unwrap();
+    assert_eq!(seen[0].label.scope.as_str(), "team");
+    assert_eq!(seen[0].label.value.as_str(), "Binance");
+
+    let second = h
+        .labels
+        .create(&actor, new(ScopeInput::User))
+        .await
+        .unwrap();
+    let clash = h
+        .labels
+        .bulk(&actor, vec![second.label.id], BulkAction::Move(to_team))
+        .await
+        .unwrap();
+    assert!(matches!(clash[0].outcome, Err(AccountError::Conflict(_))));
+
+    let names = h.labels.authors(&[alice.user.id]).await.unwrap();
+    assert_eq!(names, [(alice.user.id, "Alice".to_owned())]);
+
+    let gone = h
+        .labels
+        .bulk(&actor, vec![id, second.label.id], BulkAction::Delete)
+        .await
+        .unwrap();
+    assert!(gone.iter().all(|item| item.outcome.is_ok()));
+    assert!(
+        h.labels
+            .visible(&actor, Some(1), None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn label_marks_hide_and_name_per_user() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let alice = h
+        .auth
+        .register("marks-alice@example.com", "Alice", "correct horse battery")
+        .await
+        .unwrap();
+    let actor = Actor::session(alice.user.clone());
+    let mark = |value: &str, hidden: bool, main: bool| LabelMark {
+        chain_id: 1,
+        address: EthAddress::from([9; 20]),
+        value: value.to_owned(),
+        hidden,
+        main,
+        confidence: None,
+        evidence: None,
+    };
+    let stored = async || {
+        let mut marks: Vec<(String, bool, bool)> = h
+            .labels
+            .marks(&actor)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|mark| (mark.value, mark.hidden, mark.main))
+            .collect();
+        marks.sort();
+        marks
+    };
+    let set = async |next: LabelMark| h.labels.set_mark(alice.user.id, next).await;
+
+    set(mark("Binance", false, true)).await.unwrap();
+    set(mark("Scam", true, false)).await.unwrap();
+    set(mark("Exchange", false, true)).await.unwrap();
+    assert_eq!(
+        stored().await,
+        [
+            ("Exchange".to_owned(), false, true),
+            ("Scam".to_owned(), true, false)
+        ]
+    );
+    assert!(set(mark("Scam", true, true)).await.is_err());
+
+    set(mark("Scam", false, false)).await.unwrap();
+    set(mark("Exchange", true, false)).await.unwrap();
+    assert_eq!(stored().await, [("Exchange".to_owned(), true, false)]);
+
+    let rated = |confidence: u8, main: bool| LabelMark {
+        confidence: Some(confidence),
+        ..mark("Rated", false, main)
+    };
+    set(rated(40, true)).await.unwrap();
+    set(mark("Other", false, true)).await.unwrap();
+    let kept = h.labels.marks(&actor).await.unwrap();
+    assert!(
+        kept.iter()
+            .any(|mark| mark.value == "Rated" && mark.confidence == Some(40) && !mark.main)
+    );
+    assert!(set(rated(101, false)).await.is_err());
+    set(rated(100, false)).await.unwrap();
+    let left = h.labels.marks(&actor).await.unwrap();
+    assert!(left.iter().all(|mark| mark.value != "Rated"));
+
+    let noted = |text: &str| LabelMark {
+        evidence: Some(text.to_owned()),
+        ..mark("Noted", false, false)
+    };
+    let history = async || {
+        h.labels
+            .mark_versions(&actor, 1, EthAddress::from([9; 20]), "Noted")
+            .await
+            .unwrap()
+    };
+    set(noted("first")).await.unwrap();
+    set(noted("second")).await.unwrap();
+    set(noted("second")).await.unwrap();
+    let versions = history().await;
+    assert_eq!(versions.len(), 2);
+    let counted = h.labels.mark_version_counts(&actor).await.unwrap();
+    assert!(
+        counted
+            .iter()
+            .any(|entry| entry.2 == "Noted" && entry.3 == 2)
+    );
+    h.labels
+        .delete_mark_version(&actor, versions[0].id)
+        .await
+        .unwrap();
+    let applied = h.labels.marks(&actor).await.unwrap();
+    assert!(
+        applied
+            .iter()
+            .any(|mark| mark.evidence.as_deref() == Some("first"))
+    );
+    h.labels
+        .delete_mark_version(&actor, versions[1].id)
+        .await
+        .unwrap();
+    assert!(history().await.is_empty());
+    let applied = h.labels.marks(&actor).await.unwrap();
+    assert!(applied.iter().all(|mark| mark.value != "Noted"));
+
+    drop((set, stored, history));
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn labels_not_set_by_a_person_get_evidence_by_themselves() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let alice = h
+        .auth
+        .register("evidence@example.com", "Alice", "correct horse battery")
+        .await
+        .unwrap();
+    let actor = Actor::session(alice.user.clone());
+    let provider = |name: &str| SourceInput {
+        kind: Some(SourceKind::Provider),
+        name: Some(name.to_owned()),
+        reference: None,
+        confidence: None,
+        evidence: None,
+    };
+    let created = h
+        .labels
+        .create(
+            &actor,
+            NewLabel {
+                scope: ScopeInput::User,
+                chain_id: 1,
+                address: EthAddress::from([6; 20]),
+                value: "Kraken".to_owned(),
+                note: "hot wallet".to_owned(),
+                source: Some(provider("Arkham")),
+                share_with: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        created.label.source.evidence,
+        "Reported by the service Arkham; note: hot wallet"
+    );
+    let renamed = h
+        .labels
+        .update(
+            &actor,
+            created.label.id,
+            LabelChange {
+                value: "Kraken".to_owned(),
+                note: String::new(),
+                source: Some(provider("TRM")),
+                share_with: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(renamed.label.source.evidence, "Reported by the service TRM");
+
+    h.stop().await;
 }
