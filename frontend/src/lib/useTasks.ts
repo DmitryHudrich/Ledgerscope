@@ -5,6 +5,7 @@ import { fetchTasks, type ServerTask } from '../api/tasks';
 import { errorText } from '../components/Modal';
 import { formatCount } from './format';
 import { useDiscoveryJobs, type DiscoveryJob } from './rpcDiscovery';
+import { useStoredSet } from './stored';
 
 const BUSY_MS = 1500;
 const IDLE_MS = 5000;
@@ -157,7 +158,7 @@ function fromAdding(job: DiscoveryJob): BackgroundTask {
 export function useTasks({ enabled, watching, scans, builds, labelError, loading }: Options): Tasks {
   const [server, setServer] = useState<ServerTask[]>([]);
   const [unreachable, setUnreachable] = useState<string | null>(null);
-  const [cleared, setCleared] = useState<ReadonlySet<string>>(new Set());
+  const [cleared, setCleared] = useStoredSet('tasks.cleared');
   const discoveries = useDiscoveryJobs();
   const [asked, setAsked] = useState(0);
   const refresh = useCallback(() => setAsked((value) => value + 1), []);

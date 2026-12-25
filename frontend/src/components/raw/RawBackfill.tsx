@@ -4,6 +4,7 @@ import { cancelBackfill, fetchBackfill, startBackfill, type Backfill } from '../
 import { FormError, errorText } from '../Modal';
 import { Button, PanelTitle } from '../ui';
 import { BackfillProgress } from './BackfillProgress';
+import { flag, useStored } from '../../lib/stored';
 
 interface Props {
   chains: Array<{ chain_id: number; name: string }>;
@@ -16,8 +17,8 @@ export function RawBackfill({ chains, chainId }: Props) {
   const [chain, setChain] = useState<number | null>(chainId ?? chains[0]?.chain_id ?? null);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [traces, setTraces] = useState(false);
-  const [dataset, setDataset] = useState(false);
+  const [traces, setTraces] = useStored('backfill.traces', false, flag);
+  const [dataset, setDataset] = useStored('backfill.dataset', false, flag);
   const [status, setStatus] = useState<Backfill | null>(null);
   const [error, setError] = useState<string | null>(null);
 

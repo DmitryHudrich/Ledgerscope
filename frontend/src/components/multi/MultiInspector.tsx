@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 
 import type { Me } from '../../api/account';
 import type { AddressInfo } from '../../api/registry';
@@ -26,6 +26,7 @@ import { Button, Dot, MetaList, PanelSection, PanelTitle, cx, focusRing } from '
 import { EntitySummary } from './EntitySummary';
 import { MultiLabels } from './MultiLabels';
 import { addressName } from '../../lib/labelDisplay';
+import { flag, useStored } from '../../lib/stored';
 
 interface Props {
   ids: Set<string>;
@@ -63,10 +64,10 @@ const TABLE = 'w-full border-collapse text-xs [&_td]:border-t [&_td]:border-hair
 
 export function MultiInspector(props: Props) {
   const { ids, model, chainId, me, accountsEnabled, readOnly, groups, scanning, scannable, fadedCount } = props;
-  const [showAllWallets, setShowAllWallets] = useState(false);
-  const [showAllAssets, setShowAllAssets] = useState(false);
-  const [showAllPeers, setShowAllPeers] = useState(false);
-  const [peersOpen, setPeersOpen] = useState(false);
+  const [showAllWallets, setShowAllWallets] = useStored('selection.all-wallets', false, flag);
+  const [showAllAssets, setShowAllAssets] = useStored('selection.all-assets', false, flag);
+  const [showAllPeers, setShowAllPeers] = useStored('selection.all-peers', false, flag);
+  const [peersOpen, setPeersOpen] = useStored('selection.peers-open', false, flag);
 
   const nodes = useMemo(
     () => [...ids].map((id) => model.byId.get(id)).filter((node): node is GraphNode => node !== undefined),

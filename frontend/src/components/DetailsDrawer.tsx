@@ -28,6 +28,7 @@ import {
 } from './ui';
 import { arkhamLink, displayAddress, explorerLink, nativeSymbol } from '../lib/chain';
 import { addressName } from '../lib/labelDisplay';
+import { flag, useStored } from '../lib/stored';
 
 interface Props {
   node: GraphNode;
@@ -103,9 +104,9 @@ export function DetailsDrawer({
 }: Props) {
   const explorer = explorerLink(chain, node.id);
   const arkham = arkhamLink(chain, node.id);
-  const [showAllPeers, setShowAllPeers] = useState(false);
-  const [showAllAssets, setShowAllAssets] = useState(false);
-  const [peersOpen, setPeersOpen] = useState(false);
+  const [showAllPeers, setShowAllPeers] = useStored('inspector.all-peers', false, flag);
+  const [showAllAssets, setShowAllAssets] = useStored('inspector.all-assets', false, flag);
+  const [peersOpen, setPeersOpen] = useStored('inspector.peers-open', false, flag);
   const [copied, setCopied] = useState(false);
   const taintRows = useMemo(() => {
     const keys = new Set([...node.taintIn.keys(), ...node.taintHeld.keys(), ...node.taintFunded.keys()]);

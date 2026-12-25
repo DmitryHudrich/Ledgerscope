@@ -27,6 +27,7 @@ import {
   sourceProblem,
   type SourceDraft,
 } from './LabelSource';
+import { oneOf, useStored } from '../../lib/stored';
 
 interface Props {
   me: Me;
@@ -57,8 +58,8 @@ function ownedBy(label: UserLabel, filter: OwnerFilter): boolean {
 export function LabelsDialog({ me, chains, chainId, onFocusAddress, onChanged, onClose }: Props) {
   const [labels, setLabels] = useState<UserLabel[] | null>(null);
   const [chainFilter, setChainFilter] = useState<string>(chainId !== null ? String(chainId) : 'all');
-  const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>('all');
-  const [kindFilter, setKindFilter] = useState<LabelSourceKind | 'all'>('all');
+  const [ownerFilter, setOwnerFilter] = useStored<OwnerFilter>('labels.owner', 'all', oneOf<OwnerFilter>(['all', 'user', 'team', 'global', 'canvas', 'shared']));
+  const [kindFilter, setKindFilter] = useStored<LabelSourceKind | 'all'>('labels.kind', 'all', oneOf<LabelSourceKind | 'all'>(['all', 'user', 'provider', 'agent', 'heuristic']));
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
   const [value, setValue] = useState('');

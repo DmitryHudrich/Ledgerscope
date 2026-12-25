@@ -2,6 +2,8 @@
 
 EVM and Tron transaction analysis: address graph, labels and actor classification, plus a passive TLS observer.
 
+![Entity view: registry entities, their wallets and money flows on a Tron investigation canvas](docs/images/entity-view.png)
+
 ## TODO: tracer (swaps, DEX, labels)
 
 Context: analysis of a LedgerScope export (Ethereum, blocks 26306142–26323955). The export only contains ERC-20 transfers and failed calls, so swaps and protocols have to be reconstructed by us. The export is capped at 20,000 transactions (~55% of the range covered).

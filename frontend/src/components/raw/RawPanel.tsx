@@ -12,6 +12,7 @@ import { FormError, errorText } from '../Modal';
 import { Badge, Button, cx, focusRing } from '../ui';
 import { BackfillProgress } from './BackfillProgress';
 import { summarize } from './fields';
+import { flag, useStored } from '../../lib/stored';
 
 export interface RawFocus {
   tx_hash: string;
@@ -60,7 +61,7 @@ function Party({ address, onPick }: { address: string | null; onPick: (address: 
 }
 
 export function RawPanel({ chainId, curator, focus, onFocus, scope, onScopeClear, graphHashes, graphBlocks, groups, onHideTxs, onGroupTxs }: Props) {
-  const [onGraph, setOnGraph] = useState(false);
+  const [onGraph, setOnGraph] = useStored('raw.on-graph', false, flag);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set());
   const [address, setAddress] = useState('');
   const [fromBlock, setFromBlock] = useState('');

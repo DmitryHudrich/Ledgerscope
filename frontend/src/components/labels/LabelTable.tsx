@@ -24,6 +24,7 @@ import { Button, Input, cx, focusRing } from '../ui';
 import { MarkVersions } from './MarkVersions';
 import { ConflictToggle, DateFilter, MultiFilter, SearchBox } from './LabelFilters';
 import { labelMark, setLabelMark, useLabelDisplay } from '../../lib/labelDisplay';
+import { flag, listOf, oneOf, text as storedText, useStored, type Parse } from '../../lib/stored';
 
 const PAGE = 50;
 const TYPING_MS = 300;
@@ -56,16 +57,16 @@ function dayStart(value: string, shift = 0): number | undefined {
 }
 
 export function LabelTable({ me, chains, chainId, onFocusAddress, onChanged }: Props) {
-  const [chain, setChain] = useState<string[]>(chainId === null ? [] : [String(chainId)]);
-  const [origin, setOrigin] = useState<LabelOrigin[]>([]);
-  const [kind, setKind] = useState<LabelSourceKind[]>([]);
-  const [source, setSource] = useState<string[]>([]);
-  const [author, setAuthor] = useState<string[]>([]);
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [chain, setChain] = useStored<string[]>('label-table.chain', chainId === null ? [] : [String(chainId)], listOf(storedText));
+  const [origin, setOrigin] = useStored<LabelOrigin[]>('label-table.origin', [], listOf(storedText as Parse<LabelOrigin>));
+  const [kind, setKind] = useStored<LabelSourceKind[]>('label-table.kind', [], listOf(oneOf<LabelSourceKind>(['user', 'provider', 'agent', 'heuristic'])));
+  const [source, setSource] = useStored<string[]>('label-table.source', [], listOf(storedText));
+  const [author, setAuthor] = useStored<string[]>('label-table.author', [], listOf(storedText));
+  const [from, setFrom] = useStored('label-table.from', '', storedText);
+  const [to, setTo] = useStored('label-table.to', '', storedText);
   const [text, setText] = useState('');
   const [needle, setNeedle] = useState('');
-  const [conflicts, setConflicts] = useState(false);
+  const [conflicts, setConflicts] = useStored('label-table.conflicts', false, flag);
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<LabelTablePage | null>(null);
   const [loading, setLoading] = useState(false);

@@ -7,6 +7,7 @@ import { formatRelative } from '../../lib/format';
 import { downloadJson } from '../../lib/exportGraph';
 import { FormError, Modal, errorText } from '../Modal';
 import { Button, Input, cx, focusRing } from '../ui';
+import { oneOf, useStored } from '../../lib/stored';
 
 interface Props {
   chains: ChainInfo[];
@@ -37,7 +38,7 @@ export function TlsDeanonDialog({ chains, chainId, canvasRange, onChange, onClos
   const [run, setRun] = useState<CorrelateResult | null>(null);
   const [fromBlock, setFromBlock] = useState('');
   const [upToBlock, setUpToBlock] = useState('');
-  const [view, setView] = useState<'ip' | 'wallet'>('ip');
+  const [view, setView] = useStored<'ip' | 'wallet'>('tls.view', 'ip', oneOf<'ip' | 'wallet'>(['ip', 'wallet']));
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

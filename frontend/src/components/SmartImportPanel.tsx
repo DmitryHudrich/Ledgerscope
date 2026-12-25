@@ -22,6 +22,7 @@ import {
 import { FormError, errorText } from './Modal';
 import { Button, Checkbox, FieldLabel, Input, PanelSection, PanelTitle, cx } from './ui';
 import { addressName } from '../lib/labelDisplay';
+import { flag, oneOf, useStored } from '../lib/stored';
 
 interface Props {
   chain: ChainInfo;
@@ -168,13 +169,13 @@ export function SmartImportPanel({ chain, initialAddress, head, maxBlocks, curre
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
-  const [gap, setGap] = useState(GAP_PRESETS[1].seconds);
-  const [pad, setPad] = useState(PAD_PRESETS[0].seconds);
+  const [gap, setGap] = useStored('import.gap', GAP_PRESETS[1].seconds, oneOf(GAP_PRESETS.map((preset) => preset.seconds)));
+  const [pad, setPad] = useStored('import.pad', PAD_PRESETS[0].seconds, oneOf(PAD_PRESETS.map((preset) => preset.seconds)));
   const [anchors, setAnchors] = useState<number[]>([]);
   const [keepRanges, setKeepRanges] = useState(hasRoots);
   const [extraDraft, setExtraDraft] = useState('');
-  const [join, setJoin] = useState(false);
-  const [order, setOrder] = useState<LoadOrder>('all');
+  const [join, setJoin] = useStored('import.join', false, flag);
+  const [order, setOrder] = useStored<LoadOrder>('import.order', 'all', oneOf<LoadOrder>(['all', 'contacts-first', 'contacts-only']));
   const [edits, setEdits] = useState<Map<string, { from: string; to: string }>>(new Map());
   const [editing, setEditing] = useState<string | null>(null);
   const controllers = useRef(new Map<string, AbortController>());

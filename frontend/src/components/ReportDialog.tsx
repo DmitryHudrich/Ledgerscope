@@ -21,6 +21,7 @@ import { downloadText, fileStem, printHtml, renderCsv, renderHtml, renderJson, r
 import { Modal, errorText } from './Modal';
 import { Select } from './registry/common';
 import { Button, Checkbox, Input, cx, focusRing } from './ui';
+import { oneOf, useStored } from '../lib/stored';
 
 export type ReportMode = 'report' | 'data';
 
@@ -89,7 +90,7 @@ export function ReportDialog(props: Props) {
     const scope = props.selected.length > 0 ? 'selected' : loaded.addressScope === 'selected' || loaded.addressScope === 'selectedNeighbors' ? 'all' : loaded.addressScope;
     return { ...loaded, format, addressScope: scope, author: loaded.author || props.author };
   });
-  const [tab, setTab] = useState<Tab>('document');
+  const [tab, setTab] = useStored<Tab>('report.tab', 'document', oneOf<Tab>(TABS.map(([id]) => id)));
   const [fields, setFields] = useState<Field[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

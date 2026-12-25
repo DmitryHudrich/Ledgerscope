@@ -20,6 +20,7 @@ import { FormError, errorText } from '../Modal';
 import { BlockHash } from './BlockHash';
 import { Badge, Button, cx, focusRing } from '../ui';
 import { native, summarize, type Summary } from './fields';
+import { readLayout, restoredPositions, useLayoutWriter } from '../../lib/layoutStore';
 
 interface Props {
   chainId: number | null;
@@ -81,8 +82,16 @@ const NO_ANNOTATIONS: Annotation[] = [];
 const ignore = () => undefined;
 const LAYOUTS = new Map<number, Map<string, NodePosition>>();
 
+function recall(chainId: number): Map<string, NodePosition> {
+  const known = LAYOUTS.get(chainId);
+  if (known) return known;
+  const saved = restoredPositions(readLayout(`rawgraph:${chainId}`)?.positions ?? new Map());
+  if (saved.size > 0) LAYOUTS.set(chainId, saved);
+  return saved;
+}
+
 function remember(chainId: number, model: GraphModel): Map<string, NodePosition> {
-  const stored = LAYOUTS.get(chainId) ?? new Map<string, NodePosition>();
+  const stored = recall(chainId);
   for (const [id, position] of positionsOf(model)) stored.set(id, position);
   LAYOUTS.set(chainId, stored);
   return stored;
@@ -248,12 +257,13 @@ export function RawGraphPanel({ chainId, palette, labelMode, showFlow, showTrans
   const last = useRef<{ chainId: number; model: GraphModel } | null>(null);
   const model = useMemo(() => {
     const id = chainId ?? 0;
-    const previous = last.current?.chainId === id ? remember(id, last.current.model) : LAYOUTS.get(id);
+    const previous = last.current?.chainId === id ? remember(id, last.current.model) : recall(id);
     return rawModel(parsed, roots, previous);
   }, [parsed, roots]);
   useLayoutEffect(() => {
     last.current = { chainId: chainId ?? 0, model };
   }, [model]);
+  useLayoutWriter(() => (last.current ? [{ scope: `rawgraph:${last.current.chainId}`, nodes: last.current.model.byId }] : []));
   useEffect(() => () => {
     if (last.current) remember(last.current.chainId, last.current.model);
   }, []);

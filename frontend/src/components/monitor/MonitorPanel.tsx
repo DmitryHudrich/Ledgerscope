@@ -14,6 +14,7 @@ import { formatCount, formatRelative } from '../../lib/format';
 import type { MonitorState } from '../../lib/useMonitor';
 import { IconSearch } from '../Icons';
 import { Badge, Button, cx, focusRing } from '../ui';
+import { flag, oneOf, useStored } from '../../lib/stored';
 
 interface Props {
   monitor: MonitorState;
@@ -74,11 +75,11 @@ function segmented<T extends string>(value: T, options: Array<[T, string]>, onCh
 }
 
 export function MonitorPanel({ monitor, chains, chainId }: Props) {
-  const [tab, setTab] = useState<Tab>('log');
-  const [scope, setScope] = useState<Scope>('current');
-  const [show, setShow] = useState<Show>('all');
+  const [tab, setTab] = useStored<Tab>('monitor.tab', 'log', oneOf<Tab>(['log', 'nodes', 'scans']));
+  const [scope, setScope] = useStored<Scope>('monitor.scope', 'current', oneOf<Scope>(['current', 'all']));
+  const [show, setShow] = useStored<Show>('monitor.show', 'all', oneOf<Show>(['all', 'problems']));
   const [query, setQuery] = useState('');
-  const [follow, setFollow] = useState(true);
+  const [follow, setFollow] = useStored('monitor.follow', true, flag);
   const [nodes, setNodes] = useState<NodeHealth[] | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
   const list = useRef<HTMLDivElement>(null);

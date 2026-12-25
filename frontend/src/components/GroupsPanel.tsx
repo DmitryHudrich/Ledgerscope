@@ -8,6 +8,7 @@ import { GROUP_COLORS, groupStats, type GraphGroup } from '../lib/groups';
 import { IconChevron, IconEye, IconEyeOff, IconTarget } from './Icons';
 import { Badge, Button, PanelSection, PanelTitle, cx, focusRing } from './ui';
 import { addressName } from '../lib/labelDisplay';
+import { maybeText, useStored } from '../lib/stored';
 
 interface Props {
   groups: GraphGroup[];
@@ -42,7 +43,7 @@ export function GroupsPanel({
   onShowAllNodes,
   onShowAllTxs,
 }: Props) {
-  const [open, setOpen] = useState<string | null>(groups[0]?.id ?? null);
+  const [open, setOpen] = useStored<string | null>('groups.open', groups[0]?.id ?? null, maybeText);
   const [name, setName] = useState('');
   const [renaming, setRenaming] = useState<string | null>(null);
   const [showAllHidden, setShowAllHidden] = useState(false);

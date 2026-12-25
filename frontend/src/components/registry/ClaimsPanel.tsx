@@ -6,6 +6,7 @@ import { formatRelative } from '../../lib/format';
 import { FormError, errorText } from '../Modal';
 import { Button, Input, cx, focusRing } from '../ui';
 import { ScopeTag, percent } from './common';
+import { oneOf, useStored } from '../../lib/stored';
 
 interface Props {
   me: Me;
@@ -34,7 +35,7 @@ function entityOf(claim: Claim): string | null {
 }
 
 export function ClaimsPanel({ me, onOpenEntity }: Props) {
-  const [status, setStatus] = useState<ClaimStatus>('pending');
+  const [status, setStatus] = useStored<ClaimStatus>('claims.status', 'pending', oneOf<ClaimStatus>(['pending', 'accepted', 'rejected']));
   const [claims, setClaims] = useState<Claim[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [note, setNote] = useState('');

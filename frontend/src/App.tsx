@@ -112,8 +112,7 @@ import {
   restoredPositions,
   toDocument,
   type CanvasDocument,
-  type CanvasState,
-} from './lib/canvasDocument';
+  type CanvasState, type SavedPosition } from './lib/canvasDocument';
 import { clearSession, readLastCanvas, readSession, writeLastCanvas, writeSession } from './lib/session';
 import { applySelection, component, grow, invert, neighborsOnly, shrink, type SelectMode } from './lib/selection';
 import { useAccount } from './lib/useAccount';
@@ -129,6 +128,8 @@ import { formatRelative } from './lib/format';
 import { useMonitor, type Health } from './lib/useMonitor';
 import { readPalette, useTheme, type VizPalette } from './lib/theme';
 import { addressName, applyLabelDisplay, clearLabelMarks, mainLabel, reloadLabelMarks, setDisplayChain, useLabelDisplay } from './lib/labelDisplay';
+import { useStored, useStoredSet, type Parse } from './lib/stored';
+import { clearLayout, readLayout, useLayoutWriter } from './lib/layoutStore';
 
 const INITIAL_SELECTION: BlockBounds = { from: 21_000_000, to: 21_000_010 };
 const FALLBACK_LIMITS = { maxDepth: 5, maxRoots: 64, maxBlocks: Number.POSITIVE_INFINITY };
@@ -416,6 +417,13 @@ function storedSelection(coverage: CoverageResponse, maxBlocks: number): BlockSp
   }];
 }
 
+const storedAnnotationStyle: Parse<AnnotationStyle> = (raw) => {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const record = raw as Record<string, unknown>;
+  const entries = Object.entries(DEFAULT_ANNOTATION_STYLE).map(([key, fallback]) => [key, typeof record[key] === typeof fallback ? record[key] : fallback]);
+  return Object.fromEntries(entries) as AnnotationStyle;
+};
+
 export default function App() {
   const [theme, setTheme] = useTheme();
   const [palette, setPalette] = useState<VizPalette>(() => readPalette());
@@ -479,7 +487,7 @@ export default function App() {
   const [dimmed, setDimmed] = useState<Set<string>>(() => new Set());
   const [annotations, setAnnotations] = useState<Annotation[]>(readAnnotations);
   const [annotationTool, setAnnotationTool] = useState<AnnotationTool>('select');
-  const [annotationStyle, setAnnotationStyle] = useState<AnnotationStyle>(DEFAULT_ANNOTATION_STYLE);
+  const [annotationStyle, setAnnotationStyle] = useStored<AnnotationStyle>('annotation-style', DEFAULT_ANNOTATION_STYLE, storedAnnotationStyle);
   const [views, setViews] = useState(initialView.views);
   const [activeView, setActiveView] = useState<ViewKind>(initialView.activeView);
   const activeViewRef = useRef(activeView);
@@ -521,7 +529,7 @@ export default function App() {
       return;
     }
   }, [views.graph.outlines, outlinedEntityIds]);
-  const [hiddenEntityIds, setHiddenEntityIds] = useState<Set<string>>(() => new Set());
+  const [hiddenEntityIds, setHiddenEntityIds] = useStoredSet('hidden-entities');
   const [displayMode, setDisplayMode] = useState<DisplayMode>(initialView.displayMode);
   const [timeline, setTimeline] = useState(initialView.timeline);
   const [entitiesView, setEntitiesView] = useState(initialView.entitiesView);
@@ -844,6 +852,7 @@ export default function App() {
   const entitiesAvailable = !!account.me && !publicView && !!account.config?.enabled;
   const entitiesShown = entitiesView && entitiesAvailable;
   const entitiesNodes = useRef<ReadonlyMap<string, GraphModel['nodes'][number]>>(new Map());
+  const savedEntities = useRef<ReadonlyMap<string, SavedPosition>>(new Map());
   const entityView = useEntityViewSettings(chainId);
   const linkTool = entityView.relate;
   const clickedBefore = useRef(selectedIds);
@@ -922,6 +931,14 @@ export default function App() {
       else entitiesDragged.current.set(id, node);
     }
     const seeds = new Map([...entitiesDragged.current, ...entitiesNodes.current]);
+    let recalled = 0;
+    for (const node of members.nodes) {
+      const saved = seeds.has(node.id) ? undefined : savedEntities.current.get(node.id);
+      if (!saved) continue;
+      seeds.set(node.id, { ...node, x: saved.x, y: saved.y, fx: saved.pinned ? saved.x : null, fy: saved.pinned ? saved.y : null });
+      recalled += 1;
+    }
+    if (!sameGraph && recalled > 0 && recalled === members.nodes.length) entitiesSteady.current = true;
     const ringed = trail.reduce<ReadonlyMap<string, GraphModel['nodes'][number]>>((known, id) => ringAround(known, members, id, new Set(peekedIds(shownAddressModel, id))), placeRoute(seeds, members, entityView.route));
     return detachedModel(members, graft ? graftAround(ringed, members) : ringed);
   }, [entitiesShown, shownAddressModel, graphEntities.owner, entityExtras, entityView.click, entityView.hover, entityView.held, entityView.opened, entityView.route, peek]);
@@ -1975,12 +1992,30 @@ export default function App() {
     if (userId) void reloadLabelMarks().catch(() => undefined);
   }, [userId]);
 
+  const viewedVersion = useRef<{ canvas: string; at: string } | null>(null);
+  const layoutScope = (id: string) => (viewedVersion.current?.canvas === id ? `${id}@${viewedVersion.current.at}` : id);
+  useLayoutWriter(() => {
+    if (publicView) return [];
+    const scope = canvas ? layoutScope(canvas.id) : 'local';
+    return [{ scope, nodes: modelRef.current.byId }, { scope: `${scope}|entities`, nodes: entitiesNodes.current }];
+  });
+  const adoptLayout = useCallback((scope: string, document: CanvasDocument, since: number) => {
+    const graphLayout = readLayout(scope);
+    if (graphLayout && graphLayout.at > since) Object.assign(document.positions, Object.fromEntries(graphLayout.positions));
+    const entityLayout = readLayout(`${scope}|entities`);
+    savedEntities.current = entityLayout && entityLayout.at > since ? entityLayout.positions : new Map();
+    entitiesNodes.current = new Map();
+    entitiesDragged.current.clear();
+  }, []);
+
   const openCanvas = useCallback(async (id: string, at?: string): Promise<boolean> => {
     const before = canvasContext();
     try {
       const opened = await canvasApi.open(id, at);
       setCanvasContext(opened.canvas.id, opened.canvas.access !== 'view');
       const document = parseDocument(opened.document);
+      viewedVersion.current = at ? { canvas: opened.canvas.id, at } : null;
+      adoptLayout(at ? `${opened.canvas.id}@${at}` : opened.canvas.id, document, Date.parse(opened.opened?.created_at ?? opened.canvas.updated_at));
       const print = applyDocument(document);
       const saved = [...document.graph?.nodes ?? [], ...document.trace?.nodes ?? []];
       void refreshUserLabels([...new Set(saved.map((node) => node.address))], document.chain_id).catch(() => undefined);
@@ -2002,7 +2037,7 @@ export default function App() {
       setNotice(`Could not open the canvas: ${errorText(cause)}`);
       return false;
     }
-  }, [account.me, applyDocument, refreshUserLabels]);
+  }, [account.me, adoptLayout, applyDocument, refreshUserLabels]);
 
   const save = useCallback(async (label?: string) => {
     if (publicView) return;
@@ -2030,6 +2065,7 @@ export default function App() {
         const latest = await canvasApi.open(canvas.id, 'snapshot');
         saved = await canvasApi.update(canvas.id, latest.canvas.version, { document, chain_id: document.chain_id, snapshot_label: label });
       }
+      viewedVersion.current = null;
       setCanvas(saved);
       setSavedPrint(print);
       setOpenedVersion(null);
@@ -2083,6 +2119,9 @@ export default function App() {
     inFlight.current?.abort();
     detachCanvas();
     clearSession();
+    clearLayout('local');
+    clearLayout('local|entities');
+    savedEntities.current = new Map();
     setLoading(false);
     setPending(null);
     setError(null);
@@ -2119,11 +2158,13 @@ export default function App() {
     const raw = readSession();
     if (!raw) return;
     try {
-      applyDocument(parseDocument(raw));
+      const document = parseDocument(raw);
+      adoptLayout('local', document, 0);
+      applyDocument(document);
     } catch {
       return;
     }
-  }, [applyDocument]);
+  }, [adoptLayout, applyDocument]);
 
   const restoreSession = useCallback(async (me: Me): Promise<boolean> => {
     const last = readLastCanvas(me.user.id);
@@ -3115,7 +3156,7 @@ export default function App() {
           resolveFocus={resolveFocus}
           handle={copy > 1 ? copyHandle(CANVAS_WINDOW[layout], copy) : canvasHandles[layout]}
         />
-        <Button variant="ghost" icon className="absolute bottom-2 right-2 z-10" title={VIEW_PANEL_TITLE[layout]} aria-label={VIEW_PANEL_TITLE[layout]} onClick={() => openViewPanel(layout)}>
+        <Button variant="ghost" icon className="absolute bottom-2 right-2 z-10" title={VIEW_PANEL_TITLE[layout]} aria-label={VIEW_PANEL_TITLE[layout]} aria-pressed={viewPanels.includes(layout)} onClick={() => toggleWindow(VIEW_PANEL_ID[layout], viewPanels.includes(layout), () => openViewPanel(layout), () => closeViewPanel(layout))}>
           <IconSettings />
         </Button>
         {entities && (
@@ -3357,7 +3398,7 @@ export default function App() {
           decoded={rawModel}
           nodeLabels={nodeLabels}
           onOpenTx={openRawTx}
-          onSettings={() => openViewPanel('rawgraph')}
+          onSettings={() => toggleWindow(VIEW_PANEL_ID.rawgraph, viewPanels.includes('rawgraph'), () => openViewPanel('rawgraph'), () => closeViewPanel('rawgraph'))}
           mirror={rawMirror}
           details={rawDetails && copy === 1}
           onInspect={inspectRaw}

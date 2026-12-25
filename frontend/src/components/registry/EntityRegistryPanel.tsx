@@ -48,6 +48,7 @@ import {
   useDebounced,
 } from './common';
 import { addressName } from '../../lib/labelDisplay';
+import { readStored, text, useStored, writeStored, type Parse } from '../../lib/stored';
 
 export interface CanvasBridge {
   valueAddresses: (field: string, value: string) => string[];
@@ -68,8 +69,18 @@ interface Props {
 
 type View = { kind: 'list' } | { kind: 'entity'; id: string } | { kind: 'new'; name: string };
 
+const storedView: Parse<View> = (raw) => {
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const { kind, id } = raw as { kind?: unknown; id?: unknown };
+  if (kind === 'list') return { kind };
+  return kind === 'entity' && typeof id === 'string' ? { kind, id } : undefined;
+};
+
 export function EntityRegistryPanel({ me, chains, defaultChain, initialEntity, onFocusAddress, canvas }: Props) {
-  const [view, setView] = useState<View>(initialEntity ? { kind: 'entity', id: initialEntity } : { kind: 'list' });
+  const [view, setView] = useState<View>(() => (initialEntity ? { kind: 'entity', id: initialEntity } : readStored<View>('registry.view', { kind: 'list' }, storedView)));
+  useEffect(() => {
+    if (view.kind !== 'new') writeStored('registry.view', view);
+  }, [view]);
   const [trail, setTrail] = useState<View[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [fields, setFields] = useState<Field[]>([]);
@@ -133,8 +144,8 @@ function EntityList({ categories, onOpen, onCreate }: {
   onCreate: (name: string) => void;
 }) {
   const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('');
-  const [kind, setKind] = useState('');
+  const [category, setCategory] = useStored('registry.category', '', text);
+  const [kind, setKind] = useStored('registry.kind', '', text);
   const [items, setItems] = useState<Entity[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

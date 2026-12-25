@@ -362,11 +362,7 @@ mod tests {
         }
     }
 
-    fn link_for<'a>(
-        links: &'a [IpWalletLink],
-        who: IpAddr,
-        what: EthAddress,
-    ) -> Option<&'a IpWalletLink> {
+    fn link_for(links: &[IpWalletLink], who: IpAddr, what: EthAddress) -> Option<&IpWalletLink> {
         links
             .iter()
             .find(|link| link.src_ip == who && link.address == what)

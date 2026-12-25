@@ -23,6 +23,7 @@ import { CopyAddress } from './CopyAddress';
 import { errorText } from './Modal';
 import { Badge, Button, Input, PanelSection, PanelTitle, cx } from './ui';
 import { addressName } from '../lib/labelDisplay';
+import { oneOf, useStored, useStoredSet } from '../lib/stored';
 
 const MAX_TRANSFERS = 50_000;
 
@@ -80,7 +81,7 @@ interface EntitiesProps {
 
 export function EntitiesPanel({ state, edges, outlines, onToggleOutlines, outlinedEntities, onToggleEntityOutline, hiddenEntities, onToggleHidden, onCanvas, signedIn, onHighlight, onUnhighlight, isHighlighted, valueAddresses, onOpen, onCenter }: EntitiesProps) {
   const [query, setQuery] = useState('');
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [expanded, setExpanded] = useStoredSet('entities.expanded');
   const entities = state.data?.entities ?? [];
   const shown = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -156,8 +157,8 @@ const SUGGESTED_KINDS: Array<[RelationKind, string]> = [
 ];
 
 function SuggestionsBox({ state }: { state: GraphEntitiesState }) {
-  const [tab, setTab] = useState<'suggested' | 'dismissed'>('suggested');
-  const [kind, setKind] = useState<RelationKind>('associated_with');
+  const [tab, setTab] = useStored<'suggested' | 'dismissed'>('entities.suggestions-tab', 'suggested', oneOf<'suggested' | 'dismissed'>(['suggested', 'dismissed']));
+  const [kind, setKind] = useStored<RelationKind>('entities.suggestion-kind', 'associated_with', oneOf<RelationKind>(SUGGESTED_KINDS.map(([value]) => value)));
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const suggestions = state.data?.suggestions ?? [];
@@ -496,7 +497,7 @@ export function InterplayPanel({ chainId, edges, signedIn, entityMembers, onHigh
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [clipped, setClipped] = useState(false);
-  const [signal, setSignal] = useState<InterplaySignal | 'all'>('all');
+  const [signal, setSignal] = useStored<InterplaySignal | 'all'>('entities.interplay-signal', 'all', oneOf<InterplaySignal | 'all'>(['all', 'forwarder', 'round_trip', 'recurring', 'layered', 'shared_funder']));
 
   const names = useMemo(() => new Map((report?.entities ?? []).map((entity) => [entity.id, entity.name] as const)), [report]);
   const findings = useMemo(

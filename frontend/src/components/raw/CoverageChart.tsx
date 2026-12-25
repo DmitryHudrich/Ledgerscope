@@ -4,6 +4,7 @@ import { fetchNodeData, fetchStoredCoverage, surveyNodes, type BlockSpan, type N
 import { formatCount, formatRelative } from '../../lib/format';
 import { FormError, errorText } from '../Modal';
 import { Button, PanelTitle, cx } from '../ui';
+import { oneOf, useStored } from '../../lib/stored';
 
 interface Props {
   chains: Array<{ chain_id: number; name: string }>;
@@ -89,8 +90,8 @@ export function CoverageChart({ chains, chainId, curator }: Props) {
   const [chain, setChain] = useState<number | null>(chainId ?? chains[0]?.chain_id ?? null);
   const [survey, setSurvey] = useState<NodeSurvey | null>(null);
   const [stored, setStored] = useState<StoredCoverage | null>(null);
-  const [kind, setKind] = useState('blocks');
-  const [scale, setScale] = useState<Scale>('chain');
+  const [kind, setKind] = useStored('coverage.kind', 'blocks', oneOf(KINDS.map(([name]) => name)));
+  const [scale, setScale] = useStored<Scale>('coverage.scale', 'chain', oneOf<Scale>(['chain', 'stored']));
   const [cursor, setCursor] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
