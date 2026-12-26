@@ -16,8 +16,8 @@ pub mod teams;
 pub use auth::{AuthService, Session};
 pub use canvases::{CanvasPatch, CanvasService, KEPT_AUTOSAVES, NewCanvas, OpenAt};
 pub use cases::{
-    Case, CaseEdit, CaseRecord, CaseService, CaseStore, Comment, CommentTarget, CommentVersion,
-    NewCase, SharedAddress, VisibleCase, changes,
+    Case, CaseEdit, CaseGuest, CaseRecord, CaseService, CaseStore, Comment, CommentTarget,
+    CommentVersion, NewCase, Outline, PREVIEW_SPAN, Preview, SharedAddress, VisibleCase, changes,
 };
 pub use error::{AccountError, StoreError};
 pub use journal::{

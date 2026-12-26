@@ -1,4 +1,4 @@
-import { get, patch, post, put, remove, type CanvasAccess, type CanvasInfo, type Owner, type OwnerRequest } from './account';
+import { get, patch, post, put, remove, type CanvasAccess, type CanvasInfo, type Owner, type OwnerRequest, type Share, type ShareAccess } from './account';
 
 export type CaseStatus = 'new' | 'active' | 'paused' | 'closed';
 export type CasePriority = 'low' | 'normal' | 'high';
@@ -9,6 +9,7 @@ export interface CaseInfo {
   number: number;
   owner: Owner;
   access: CanvasAccess;
+  guest: boolean;
   title: string;
   description: string;
   status: CaseStatus;
@@ -63,6 +64,13 @@ export interface SharedAddress {
   canvas_ids: string[];
 }
 
+export interface CanvasPreview {
+  canvas_id: string;
+  nodes: number;
+  points: Array<[number, number]>;
+  lines: Array<[number, number]>;
+}
+
 export interface LogEntry {
   id: number;
   at: string;
@@ -102,6 +110,10 @@ export const caseApi = {
   attach: (id: string, canvas: string) => put<void>(`/cases/${id}/canvases/${canvas}`, {}),
   detach: (id: string, canvas: string) => remove(`/cases/${id}/canvases/${canvas}`),
   shared: (id: string) => get<SharedAddress[]>(`/cases/${id}/shared-addresses`),
+  previews: (id: string) => get<CanvasPreview[]>(`/cases/${id}/previews`),
+  guests: (id: string) => get<Share[]>(`/cases/${id}/guests`),
+  invite: (id: string, email: string, access: ShareAccess) => put<Share>(`/cases/${id}/guests`, { email, access }),
+  dismiss: (id: string, userId: string) => remove(`/cases/${id}/guests/${userId}`),
   comments: (id: string) => get<CaseComment[]>(`/cases/${id}/comments`),
   comment: (id: string, body: string, check: boolean, target: CommentTarget) =>
     post<CaseComment>(`/cases/${id}/comments`, { body, check, ...target }),

@@ -2,6 +2,7 @@
 pub mod aws_public;
 pub mod chainlist;
 pub mod clickhouse;
+pub mod crossings;
 pub mod cryptolabel;
 pub mod etherscan;
 pub mod networks;

@@ -1,11 +1,11 @@
 use std::{collections::HashMap, io};
 
-use alloy_primitives::{Bytes, TxHash};
+use alloy_primitives::{B256, Bytes, TxHash, U256};
 use futures::stream::BoxStream;
 
 use domain::eth::{
     Actor, ActorHint, AddressLabel, BlockBucket, BlockRange, BlockRef, BlockSource, EthAddress,
-    EthReceipt, IndexCoverage, MinedTx, NativeMove, PoolCandidate, PoolInfo, PoolKey,
+    EthLog, EthReceipt, IndexCoverage, MinedTx, NativeMove, PoolCandidate, PoolInfo, PoolKey,
 };
 
 #[async_trait::async_trait]
@@ -192,6 +192,22 @@ impl std::fmt::Display for RefetchError {
 
 impl std::error::Error for RefetchError {}
 
+#[derive(Clone, Debug, Default)]
+pub struct LogQuery {
+    pub addresses: Vec<EthAddress>,
+    pub events: Vec<B256>,
+    pub topic: Option<B256>,
+    pub from_block: u64,
+    pub to_block: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct FoundLog {
+    pub log: EthLog,
+    pub block: u64,
+    pub tx_hash: TxHash,
+}
+
 pub type BlockMoves = (TxHash, Vec<NativeMove>);
 
 #[async_trait::async_trait]
@@ -206,6 +222,23 @@ pub trait EthRpcSource: Send + Sync {
     async fn receipt(&self, tx_hash: &TxHash) -> Result<Option<EthReceipt>, io::Error>;
 
     async fn native_moves(&self, _tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error> {
+        Ok(None)
+    }
+
+    async fn balance_at(
+        &self,
+        _owner: &EthAddress,
+        _token: Option<&EthAddress>,
+        _block: u64,
+    ) -> Result<Option<U256>, io::Error> {
+        Ok(None)
+    }
+
+    async fn logs(&self, _query: &LogQuery) -> Result<Option<Vec<FoundLog>>, io::Error> {
+        Ok(None)
+    }
+
+    async fn block_time(&self, _block: u64) -> Result<Option<u64>, io::Error> {
         Ok(None)
     }
 

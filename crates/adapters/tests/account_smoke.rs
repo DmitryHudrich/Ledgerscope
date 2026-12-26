@@ -6,7 +6,7 @@ use application::{
         AccountError, ActorVia, AuthService, BulkAction, CanvasPatch, CanvasService, CaseEdit,
         CaseService, CommentTarget, JournalPage, JournalStore, KEPT_AUTOSAVES, LabelChange,
         LabelMark, LabelService, NewCanvas, NewCase, NewEntry, NewLabel, OpenAt, Opened, RpcHeader,
-        RpcNodeProbe, RpcNodeService, SourceInput, SubjectKind, TeamService,
+        RpcNodeProbe, RpcNodeService, SourceInput, SubjectKind, TeamService, User,
     },
     registry::{Actor, Gate, ScopeInput},
 };
@@ -103,7 +103,13 @@ impl Harness {
                     Vec::<String>::new(),
                 )),
             ),
-            cases: CaseService::new(store.clone(), store.clone(), store.clone(), store.clone()),
+            cases: CaseService::new(
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store.clone(),
+                store.clone(),
+            ),
             store: store.clone(),
             rpc_nodes: RpcNodeService::new(store, Arc::new(HttpsOnly), 2),
             admin_url,
@@ -1537,5 +1543,305 @@ async fn cases_keep_canvases_comments_and_an_append_only_log() {
     h.cases.delete(&owner, id).await.unwrap();
     assert_eq!(h.canvases.list(&editor).await.unwrap().len(), 2);
     assert_eq!(h.cases.team_log(&owner, team, page).await.unwrap().len(), 1);
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn a_case_carries_its_labels_guests_and_numbers() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let mut users = Vec::new();
+    for name in ["owner", "editor", "guest", "friend"] {
+        let session = h
+            .auth
+            .register(&format!("{name}@example.com"), name, "a long password 1")
+            .await
+            .unwrap();
+        users.push(session.user);
+    }
+    let [owner, editor, guest, friend] = users.try_into().unwrap();
+    let team = h.teams.create(&owner, "Desk").await.unwrap().team.id;
+    h.teams
+        .add_member(&owner, team, "editor@example.com", TeamRole::Editor)
+        .await
+        .unwrap();
+    let new = |owner| NewCase {
+        owner,
+        title: "Bridge".to_owned(),
+        description: String::new(),
+        priority: CasePriority::Normal,
+    };
+    let case = h
+        .cases
+        .create(&editor, new(Owner::Team(team)))
+        .await
+        .unwrap();
+    let id = case.record.case.id;
+    let own = h
+        .cases
+        .create(&editor, new(Owner::User(editor.id)))
+        .await
+        .unwrap();
+    assert_eq!(
+        (case.record.case.number, own.record.case.number),
+        (1, 1),
+        "each space counts its own cases"
+    );
+    h.cases.delete(&editor, own.record.case.id).await.unwrap();
+    let next = h
+        .cases
+        .create(&editor, new(Owner::User(editor.id)))
+        .await
+        .unwrap();
+    assert_eq!(next.record.case.number, 2, "a number is never given twice");
+
+    let mut canvases = Vec::new();
+    for title in ["In", "Out"] {
+        let canvas = h
+            .canvases
+            .create(
+                &editor,
+                NewCanvas {
+                    owner: Owner::User(editor.id),
+                    title: title.to_owned(),
+                    chain_id: 1,
+                    document: json!({"graph": {"nodes": [{"address": "0x01", "labels": [
+                        {"value": "a", "source": "team:Desk"},
+                        {"value": "b", "source": "you"},
+                        {"value": "c", "source": "case"},
+                        {"value": "d", "source": "Etherscan"},
+                    ]}], "edges": [{"from": "0x01", "to": "0x02"}]},
+                    "positions": {"0x01": {"x": 0, "y": 0}, "0x02": {"x": 5, "y": 5}, "0x03": {"x": "bad"}}}),
+                },
+            )
+            .await
+            .unwrap()
+            .summary
+            .id;
+        assert!(h.canvases.transfer(&owner, canvas, team).await.is_err());
+        let moved = h.canvases.transfer(&editor, canvas, team).await.unwrap();
+        assert_eq!(moved.summary.owner, Owner::Team(team));
+        assert!(h.canvases.transfer(&editor, canvas, team).await.is_err());
+        h.cases.attach(&editor, id, canvas).await.unwrap();
+        canvases.push(canvas);
+    }
+    h.canvases
+        .share(&owner, canvases[0], "friend@example.com", ShareAccess::Edit)
+        .await
+        .unwrap();
+
+    let on = |user: &User, canvas| Actor::session(user.clone()).on_canvas(Some(canvas));
+    let label = |scope, value: &str| NewLabel {
+        scope,
+        chain_id: 1,
+        address: EthAddress::from([7; 20]),
+        value: value.to_owned(),
+        note: String::new(),
+        source: None,
+        share_with: Vec::new(),
+    };
+    let in_case = ScopeInput::Case { case_id: id };
+    let made = h
+        .labels
+        .create(
+            &on(&editor, canvases[0]),
+            label(in_case.clone(), "Maybe an exchange"),
+        )
+        .await
+        .unwrap();
+    h.labels
+        .create(
+            &on(&editor, canvases[0]),
+            label(ScopeInput::Team { team_id: team }, "Team secret"),
+        )
+        .await
+        .unwrap();
+    let values = async |actor: Actor| {
+        let mut found: Vec<String> = h
+            .labels
+            .visible(&actor, None, None)
+            .await
+            .unwrap()
+            .iter()
+            .map(|item| item.label.value.as_str().to_owned())
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(
+        values(on(&editor, canvases[1])).await,
+        ["Maybe an exchange", "Team secret"],
+        "a case label shows on every canvas of the case"
+    );
+    assert_eq!(
+        values(Actor::session(editor.clone())).await,
+        ["Team secret"]
+    );
+    assert!(
+        values(on(&friend, canvases[0])).await.is_empty(),
+        "one shared canvas does not open the case layer"
+    );
+    let seen = h.canvases.list(&friend).await.unwrap();
+    assert_eq!((seen.len(), seen[0].summary.case), (1, None));
+
+    assert!(h.cases.open(&guest, id).await.is_err());
+    assert!(
+        h.cases
+            .invite(&editor, id, "guest@example.com", ShareAccess::View)
+            .await
+            .is_err()
+    );
+    assert!(
+        h.cases
+            .invite(&owner, id, "editor@example.com", ShareAccess::View)
+            .await
+            .is_err()
+    );
+    h.cases
+        .invite(&owner, id, "guest@example.com", ShareAccess::View)
+        .await
+        .unwrap();
+    let opened = h.cases.open(&guest, id).await.unwrap();
+    assert!(opened.guest && opened.access == CanvasAccess::View);
+    assert_eq!(h.cases.list(&guest).await.unwrap().len(), 1);
+    assert_eq!(h.canvases.list(&guest).await.unwrap().len(), 2);
+    assert_eq!(h.cases.canvases(&guest, id).await.unwrap().len(), 2);
+    assert_eq!(
+        values(on(&guest, canvases[1])).await,
+        ["Maybe an exchange"],
+        "a guest sees the case labels and not the team ones"
+    );
+    let previews = h.cases.previews(&guest, id).await.unwrap();
+    assert_eq!(previews.len(), 2);
+    assert_eq!(
+        (previews[0].nodes, previews[0].lines.len()),
+        (2, 1),
+        "broken positions are skipped"
+    );
+    let kept = async |user: &User| {
+        let (_, document, _) = h
+            .canvases
+            .open(user, canvases[0], OpenAt::Latest)
+            .await
+            .unwrap();
+        document["graph"]["nodes"][0]["labels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|label| label["value"].as_str().unwrap().to_owned())
+            .collect::<String>()
+    };
+    assert_eq!(kept(&editor).await, "abcd");
+    assert_eq!(kept(&guest).await, "cd");
+    assert_eq!(kept(&friend).await, "d");
+    h.cases
+        .add_comment(&guest, id, CommentTarget::default(), "Looks right", false)
+        .await
+        .unwrap();
+    let page = JournalPage {
+        before: None,
+        limit: 10,
+    };
+    assert!(h.cases.log(&guest, id, page).await.is_err());
+    assert!(h.cases.guests(&guest, id).await.is_err());
+    assert!(
+        h.canvases
+            .autosave(&guest, canvases[0], json!({}))
+            .await
+            .is_err()
+    );
+    h.cases
+        .invite(&owner, id, "guest@example.com", ShareAccess::Edit)
+        .await
+        .unwrap();
+    h.canvases
+        .autosave(&guest, canvases[0], json!({}))
+        .await
+        .unwrap();
+    assert!(h.cases.detach(&guest, id, canvases[0]).await.is_err());
+    let version = opened.record.case.version;
+    let retitle = CaseEdit {
+        version,
+        title: Some("Mine".to_owned()),
+        ..CaseEdit::default()
+    };
+    assert!(h.cases.update(&guest, id, retitle).await.is_err());
+
+    let close = CaseEdit {
+        version,
+        status: Some(CaseStatus::Closed),
+        resolution: Some("Done".to_owned()),
+        ..CaseEdit::default()
+    };
+    let closed = h.cases.update(&owner, id, close).await.unwrap();
+    assert!(matches!(
+        h.canvases.autosave(&owner, canvases[0], json!({})).await,
+        Err(AccountError::Conflict(_))
+    ));
+    assert!(matches!(
+        h.canvases.delete(&owner, canvases[0]).await,
+        Err(AccountError::Conflict(_))
+    ));
+    assert!(
+        h.labels
+            .create(&on(&owner, canvases[0]), label(in_case.clone(), "Late"))
+            .await
+            .is_err()
+    );
+    let reopen = CaseEdit {
+        version: closed.record.case.version,
+        status: Some(CaseStatus::Active),
+        ..CaseEdit::default()
+    };
+    h.cases.update(&owner, id, reopen).await.unwrap();
+    h.canvases
+        .autosave(&owner, canvases[0], json!({}))
+        .await
+        .unwrap();
+
+    let raised = h
+        .labels
+        .bulk(
+            &on(&editor, canvases[0]),
+            vec![made.label.id],
+            BulkAction::Move(ScopeInput::Team { team_id: team }),
+        )
+        .await
+        .unwrap();
+    assert!(raised[0].outcome.is_ok());
+    assert_eq!(
+        values(Actor::session(editor.clone())).await,
+        ["Maybe an exchange", "Team secret"]
+    );
+
+    h.cases.dismiss(&guest, id, guest.id).await.unwrap();
+    assert!(h.cases.open(&guest, id).await.is_err());
+    assert!(h.canvases.list(&guest).await.unwrap().is_empty());
+    h.cases
+        .invite(&owner, id, "guest@example.com", ShareAccess::Edit)
+        .await
+        .unwrap();
+    h.teams
+        .add_member(&owner, team, "guest@example.com", TeamRole::Viewer)
+        .await
+        .unwrap();
+    assert!(!h.cases.open(&guest, id).await.unwrap().guest);
+    h.teams.remove_member(&owner, team, guest.id).await.unwrap();
+    assert!(
+        h.cases.open(&guest, id).await.is_err(),
+        "leaving the team takes the case away"
+    );
+
+    h.labels
+        .create(&on(&editor, canvases[0]), label(in_case, "Short lived"))
+        .await
+        .unwrap();
+    h.cases.delete(&owner, id).await.unwrap();
+    assert_eq!(
+        values(on(&editor, canvases[0])).await,
+        ["Maybe an exchange", "Team secret"]
+    );
+
     h.stop().await;
 }

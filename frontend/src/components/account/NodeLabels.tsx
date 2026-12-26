@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
 import { labelApi, labelOwnerName, type Me, type UserLabel } from '../../api/account';
+import { labelTableApi } from '../../api/labelTable';
 import { scopeRequest } from '../../api/registry';
-import { ScopePicker, ShareTeams } from '../registry/common';
+import { ScopePicker, Select, ShareTeams, useWritableScopes } from '../registry/common';
 import { errorText } from '../Modal';
 import { Button, Input, PanelSection, PanelTitle, cx, focusRing } from '../ui';
 import {
@@ -41,6 +42,7 @@ export function NodeLabels({ me, chainId, address, readOnly, onSignIn, onChanged
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useLabelDisplay();
+  const scopes = useWritableScopes(me);
 
   const reload = useCallback(async () => {
     if (!me || chainId === null) {
@@ -70,6 +72,15 @@ export function NodeLabels({ me, chainId, address, readOnly, onSignIn, onChanged
     } finally {
       setBusy(false);
     }
+  };
+
+  const raise = (label: UserLabel, scope: string) => attempt(async () => {
+    const result = await labelTableApi.bulk([label.id], { type: 'move', scope: scopeRequest(scope) });
+    if (result.failed.length > 0) throw new Error(result.failed[0].error);
+  });
+  const wider = (label: UserLabel) => {
+    if (!label.writable || (label.owner.kind !== 'canvas' && label.owner.kind !== 'case')) return [];
+    return scopes.filter(({ value: scope }) => scope !== 'canvas' && scope !== 'user' && scope !== label.owner.kind);
   };
 
   if (readOnly) return null;
@@ -153,6 +164,19 @@ export function NodeLabels({ me, chainId, address, readOnly, onSignIn, onChanged
             )}
             {label.note && editing !== label.id && <span className="text-[11px] text-text-secondary">{label.note}</span>}
             {editing !== label.id && <SourceLine source={label.source} />}
+            {editing !== label.id && wider(label).length > 0 && (
+              <Select
+                className="h-6 justify-self-start px-1 text-[11px]"
+                aria-label={`Raise ${label.value} to a wider level`}
+                title="The source and the versions stay with the label"
+                value=""
+                disabled={busy}
+                onChange={(event) => void raise(label, event.target.value)}
+              >
+                <option value="">Raise to…</option>
+                {wider(label).map((scope) => <option key={scope.value} value={scope.value}>{scope.title}</option>)}
+              </Select>
+            )}
             {history === label.id && (
               <LabelVersions
                 label={label}

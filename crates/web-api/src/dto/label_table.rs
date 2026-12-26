@@ -31,6 +31,7 @@ pub enum LabelOriginDto {
     Team,
     Global,
     Canvas,
+    Case,
     Shared,
     Provider,
 }
@@ -42,6 +43,7 @@ impl From<LabelOriginDto> for LabelOrigin {
             LabelOriginDto::Team => Self::Team,
             LabelOriginDto::Global => Self::Global,
             LabelOriginDto::Canvas => Self::Canvas,
+            LabelOriginDto::Case => Self::Case,
             LabelOriginDto::Shared => Self::Shared,
             LabelOriginDto::Provider => Self::Provider,
         }

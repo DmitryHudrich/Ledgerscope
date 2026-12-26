@@ -60,6 +60,7 @@ pub struct Config {
     pub accounts: AccountsConfig,
     pub screener: ScreenerConfig,
     pub prices: PricesConfig,
+    pub risk: RiskConfig,
 }
 
 impl Default for Config {
@@ -78,6 +79,33 @@ impl Default for Config {
             accounts: AccountsConfig::default(),
             screener: ScreenerConfig::default(),
             prices: PricesConfig::default(),
+            risk: RiskConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RiskConfig {
+    pub sanctions: bool,
+    pub sanctions_hours: u64,
+    pub tron_freezes: bool,
+    pub ethereum_freezes: bool,
+    pub freezes_minutes: u64,
+    pub watch: bool,
+    pub watch_minutes: u64,
+}
+
+impl Default for RiskConfig {
+    fn default() -> Self {
+        Self {
+            sanctions: true,
+            sanctions_hours: 24,
+            tron_freezes: true,
+            ethereum_freezes: false,
+            freezes_minutes: 30,
+            watch: true,
+            watch_minutes: 10,
         }
     }
 }
@@ -939,6 +967,13 @@ impl Config {
         anyhow::ensure!(
             self.prices.min_confidence_percent <= 100,
             "prices.min_confidence_percent must be between 0 and 100"
+        );
+
+        anyhow::ensure!(
+            self.risk.sanctions_hours > 0
+                && self.risk.freezes_minutes > 0
+                && self.risk.watch_minutes > 0,
+            "risk.sanctions_hours, risk.freezes_minutes and risk.watch_minutes must be at least 1"
         );
 
         if self.accounts.enabled {

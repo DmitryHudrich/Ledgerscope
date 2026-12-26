@@ -6,7 +6,7 @@ pub mod values;
 pub use access::{Scope, ScopeRights, entity_risk, registry_access};
 pub use ids::{
     ApiKeyId, AttributionId, CategoryId, ClaimId, ClusterId, DismissalId, EntityId, FactId,
-    FieldId, MemberId, OperationId, RelationId,
+    FieldId, MemberId, OperationId, RelationId, RuleSetId, WatchEventId, WatchId,
 };
 pub use kinds::{
     AddressRole, ClaimKind, ClaimStatus, EntityKind, FieldKind, Heuristic, KeyScope, Method, Names,

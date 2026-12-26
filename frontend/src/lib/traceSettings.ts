@@ -1,4 +1,4 @@
-import type { TraceDirection, TraceSettings } from '../api/types';
+import type { TaintMethod, TraceDirection, TraceSettings } from '../api/types';
 
 const KEY = 'ledgerscope:trace:v1';
 
@@ -8,8 +8,12 @@ export const DEFAULT_TRACE: TraceSettings = {
   minSharePercent: 1,
   maxOrigins: 48,
   stops: [],
+  method: 'haircut',
+  compare: false,
+  ruleSet: null,
 };
 
+export const METHODS: TaintMethod[] = ['haircut', 'fifo', 'poison'];
 const DIRECTIONS: TraceDirection[] = ['forward', 'backward', 'both'];
 
 function bounded(value: unknown, fallback: number, min: number, max: number): number {
@@ -26,6 +30,9 @@ export function readTrace(): TraceSettings {
       minSharePercent: bounded(raw.minSharePercent, DEFAULT_TRACE.minSharePercent, 0, 100),
       maxOrigins: Math.round(bounded(raw.maxOrigins, DEFAULT_TRACE.maxOrigins, 1, 256)),
       stops: Array.isArray(raw.stops) ? raw.stops.filter((stop): stop is string => typeof stop === 'string').slice(0, 500) : [],
+      method: METHODS.includes(raw.method as TaintMethod) ? raw.method as TaintMethod : DEFAULT_TRACE.method,
+      compare: raw.compare === true,
+      ruleSet: typeof raw.ruleSet === 'string' ? raw.ruleSet : null,
     };
   } catch {
     return DEFAULT_TRACE;

@@ -8,6 +8,7 @@ pub mod label_table;
 pub mod monitor;
 pub mod raw;
 pub mod registry;
+pub mod risk;
 pub mod screener;
 pub mod taint;
 pub mod tasks;

@@ -55,12 +55,15 @@ export function useCase(me: Me | null, canvas: CanvasInfo | null): OpenCase {
         caseApi.canvases(target),
         caseApi.comments(target),
         caseApi.shared(target),
-        info.owner.kind === 'team'
+        info.owner.kind === 'team' && !info.guest
           ? teamApi.detail(info.owner.id).then((team) => team.members.map((member) => ({ id: member.user.id, name: member.user.name })))
           : Promise.resolve([{ id: userId, name: userName }]),
       ]);
       if (wanted.current !== target || turn.current !== mine) return;
-      setData({ info, canvases, comments, shared: byAddress(shared), people });
+      const known = info.guest
+        ? [...new Map([...people, ...comments.map((comment) => ({ id: comment.author_id, name: comment.author_name }))].map((person) => [person.id, person])).values()]
+        : people;
+      setData({ info, canvases, comments, shared: byAddress(shared), people: known });
       setError(null);
       setRevision((current) => current + 1);
     } catch (cause) {

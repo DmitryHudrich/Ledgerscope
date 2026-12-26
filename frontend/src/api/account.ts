@@ -76,6 +76,7 @@ export interface CanvasInfo {
   case_id: string | null;
   owner: Owner;
   access: CanvasAccess;
+  frozen: boolean;
   created_by: string;
   updated_by: string;
   created_at: string;
@@ -109,7 +110,7 @@ export interface PublicLink {
 }
 
 export interface LabelOwner {
-  kind: 'global' | 'user' | 'team' | 'canvas';
+  kind: 'global' | 'user' | 'team' | 'canvas' | 'case';
   id: string | null;
   team_name: string | null;
 }
@@ -294,6 +295,7 @@ export const canvasApi = {
   ) =>
     patch<CanvasInfo>(`/canvases/${id}`, { version, ...change }),
   delete: (id: string) => remove(`/canvases/${id}`),
+  transfer: (id: string, teamId: string) => post<CanvasInfo>(`/canvases/${id}/transfer`, { team_id: teamId }),
   shares: (id: string) => get<Share[]>(`/canvases/${id}/shares`),
   share: (id: string, email: string, access: ShareAccess) => put<Share>(`/canvases/${id}/shares`, { email, access }),
   unshare: (id: string, userId: string) => remove(`/canvases/${id}/shares/${userId}`),
@@ -404,11 +406,20 @@ export const rpcPoolApi = {
 export function ownerName(owner: Owner | LabelOwner): string {
   if (owner.kind === 'global') return 'Global';
   if (owner.kind === 'canvas') return 'This canvas';
+  if (owner.kind === 'case') return 'This case';
   return owner.kind === 'team' ? (owner.team_name ?? 'Team') : 'Personal';
 }
 
 export function labelOwnerName(label: UserLabel): string {
   return label.shared_via ? `Shared · ${label.shared_via}` : ownerName(label.owner);
+}
+
+export function canEditCanvas(canvas: CanvasInfo): boolean {
+  return canvas.access !== 'view' && !canvas.frozen;
+}
+
+export function canHandOver(canvas: CanvasInfo, me: Me): boolean {
+  return canvas.owner.kind === 'user' && canvas.owner.id === me.user.id && !canvas.case_id;
 }
 
 export function canManageTeam(role: TeamRole): boolean {
@@ -420,5 +431,5 @@ export function canEditTeam(role: TeamRole): boolean {
 }
 
 export function isUserLabelSource(source: string): boolean {
-  return source === 'you' || source === 'global' || source === 'canvas' || source.startsWith('team:');
+  return source === 'you' || source === 'global' || source === 'canvas' || source === 'case' || source.startsWith('team:');
 }

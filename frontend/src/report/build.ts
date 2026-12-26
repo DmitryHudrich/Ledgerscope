@@ -5,11 +5,12 @@ import { isUserLabelSource } from '../api/account';
 import { edgeEndpoints, edgeFlavor, edgeTransfer, type EdgeFlavor } from '../api/edges';
 import { KIND_TITLE, RELATION_TITLE, type EntityLink, type Fact, type Field, type GraphEntity } from '../api/registry';
 import type { Quote } from '../api/valuations';
-import type { AddressLabel, ChainInfo, GraphEdge } from '../api/types';
-import type { GraphModel, GraphNode } from '../graph/model';
+import type { AddressLabel, ChainInfo, GraphEdge, TaintAsset, TraceRisk } from '../api/types';
+import { taintAssetKey, type GraphModel, type GraphNode } from '../graph/model';
 import { displayAddress } from '../lib/chain';
 import { GAP_TEXT, sourceTitle, type FiatEntry } from '../lib/fiat';
 import type { GraphGroup } from '../lib/groups';
+import { METHOD_TITLE, RISK_TITLE, categoryTitle, directionTitle, percent, shareBps } from '../lib/risk';
 import { ADDRESS_COLUMNS, ENTITY_FIELDS, FIAT_COLUMNS, TRANSFER_COLUMNS, type ReportOptions } from './options';
 
 export interface Table {
@@ -74,6 +75,7 @@ export interface ReportInput {
   fields: Field[];
   groups: GraphGroup[];
   links: EntityLink[];
+  risk: TraceRisk | null;
   fiat: ReportFiat | null;
   snapshot: ((addresses: Set<string>, entities: Set<string>) => string | null) | null;
 }
@@ -1025,6 +1027,58 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
         level: 1,
         blocks: [{ kind: 'table', table: table('taint', 'Taint', [['address', 'Address'], ['entity', 'Entity'], ['role', 'Role'], ['step', 'Step', true], ['received', 'Tainted in'], ['held', 'Held'], ['funded', 'Passed on']], rows) }],
       });
+    }
+    const risk = input.risk;
+    if (risk && risk.exposures.length > 0) {
+      const units = (asset: TaintAsset, raw: string) => {
+        const key = taintAssetKey(asset);
+        const meta = assetMeta.get(key);
+        return `${amount(BigInt(raw), meta?.decimals ?? null)} ${meta?.symbol ?? key}`;
+      };
+      const blocks: Block[] = [{
+        kind: 'kv',
+        rows: [
+          ['Traced addresses', risk.seeds.map(addr).join(', ')],
+          ['Counting method', METHOD_TITLE[risk.method]],
+          ['Risk rules', `${risk.rule_set.name} v${risk.rule_set.version}`],
+        ],
+      }];
+      if (risk.unopened.length > 0) blocks.push({ kind: 'text', text: 'The balances before the block range are not known for some addresses, so the shares are an upper limit.' });
+      if (risk.gapped) blocks.push({ kind: 'text', text: 'The block range has gaps, so the shares may be off.' });
+      blocks.push(risk.verdicts.length > 0
+        ? {
+          kind: 'table',
+          table: table('verdicts', 'Risk findings', [['finding', 'Finding'], ['risk', 'Risk'], ['direction', 'Direction'], ['amount', 'Amount', true], ['share', 'Share', true], ['hops', 'Nearest, hops', true], ['grounds', 'Sources']], risk.verdicts.map((verdict) => ({
+            finding: verdict.title,
+            risk: RISK_TITLE[verdict.risk],
+            direction: directionTitle(verdict.direction),
+            amount: units(verdict.asset, verdict.amount),
+            share: percent(verdict.share_bps),
+            hops: verdict.nearest ?? '',
+            grounds: [...new Set(verdict.grounds.map((mark) => `${mark.source.kind}:${mark.source.name}`))].join('; '),
+          }))),
+        }
+        : { kind: 'text', text: 'No rule fired. This covers only the traced part and does not mean the funds are clean.' });
+      const shares = risk.exposures.flatMap((exposure) => [
+        ...exposure.categories.map((share) => ({
+          direction: directionTitle(exposure.direction),
+          category: categoryTitle(share.category),
+          share: percent(share.share_bps),
+          amount: units(exposure.asset, share.amount),
+          direct: units(exposure.asset, share.direct),
+          hops: share.nearest ?? '',
+        })),
+        ...(BigInt(exposure.unattributed) > 0n ? [{
+          direction: directionTitle(exposure.direction),
+          category: 'Not traced',
+          share: percent(shareBps(exposure.unattributed, exposure.total)),
+          amount: units(exposure.asset, exposure.unattributed),
+          direct: '',
+          hops: '',
+        }] : []),
+      ]);
+      blocks.push({ kind: 'table', table: table('exposure', 'Exposure by category', [['direction', 'Direction'], ['category', 'Category'], ['share', 'Share', true], ['amount', 'Amount', true], ['direct', 'Of it directly', true], ['hops', 'Nearest, hops', true]], shares) });
+      sections.push({ id: 'exposure', title: 'Risk and exposure', level: 1, blocks });
     }
   }
 

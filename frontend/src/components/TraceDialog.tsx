@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import type { TraceDirection, TraceSettings } from '../api/types';
+import { riskApi } from '../api/risk';
+import type { RuleSet, TaintMethod, TraceDirection, TraceSettings } from '../api/types';
 import { displayAddress, parseAddressList } from '../lib/chain';
 import { DIRECTION_TITLE } from '../lib/traceSettings';
 import { Modal } from './Modal';
-import { Button, Field, FieldLabel, Input, cx } from './ui';
+import { Button, Checkbox, Field, FieldLabel, Input, cx } from './ui';
+import { Select } from './registry/common';
 import { addressName } from '../lib/labelDisplay';
 
 interface Props {
@@ -12,22 +14,50 @@ interface Props {
   initial: TraceSettings;
   maxDepth: number;
   busy: boolean;
+  signedIn: boolean;
   onTrace: (settings: TraceSettings) => void;
   onClose: () => void;
 }
 
 const DIRECTIONS: Array<{ value: TraceDirection; hint: string }> = [
-  { value: 'forward', hint: 'Haircut: every outgoing transfer carries the tainted share of the balance it was paid from.' },
-  { value: 'backward', hint: 'Walks the incoming transfers back and splits what the address received between the sources, pro rata.' },
+  { value: 'forward', hint: 'Follows the outgoing transfers to exchanges, bridges and other services.' },
+  { value: 'backward', hint: 'Walks the incoming transfers back and splits what the address received between the sources.' },
   { value: 'both', hint: 'Runs both and draws them as one layer.' },
 ];
 
-export function TraceDialog({ seeds, initial, maxDepth, busy, onTrace, onClose }: Props) {
+const METHOD_HINT: Array<{ value: TaintMethod; title: string; hint: string }> = [
+  { value: 'haircut', title: 'Pro rata (haircut)', hint: 'Every payment carries the same share as the balance it was paid from.' },
+  { value: 'fifo', title: 'First in, first out (FIFO)', hint: 'What came first leaves first.' },
+  { value: 'poison', title: 'Everything touched (poison)', hint: 'One traced coin marks the whole balance. An upper limit, not an estimate.' },
+];
+
+export function TraceDialog({ seeds, initial, maxDepth, busy, signedIn, onTrace, onClose }: Props) {
   const [direction, setDirection] = useState<TraceDirection>(initial.direction);
   const [hops, setHops] = useState(String(Math.min(initial.hops, maxDepth)));
   const [share, setShare] = useState(String(initial.minSharePercent));
   const [origins, setOrigins] = useState(String(initial.maxOrigins));
   const [stops, setStops] = useState(initial.stops.map(displayAddress).join('\n'));
+
+  const [method, setMethod] = useState<TaintMethod>(initial.method);
+  const [compare, setCompare] = useState(initial.compare);
+  const [ruleSet, setRuleSet] = useState(initial.ruleSet);
+  const [ruleSets, setRuleSets] = useState<RuleSet[]>([]);
+
+  useEffect(() => {
+    if (!signedIn) {
+      setRuleSet(null);
+      return;
+    }
+    let alive = true;
+    riskApi.ruleSets().then((found) => {
+      if (!alive) return;
+      setRuleSets(found);
+      setRuleSet((current) => (found.some((set) => set.id === current) ? current : null));
+    }).catch(() => alive && setRuleSet(null));
+    return () => {
+      alive = false;
+    };
+  }, [signedIn]);
 
   const parsedHops = Number(hops);
   const parsedShare = Number(share);
@@ -47,6 +77,9 @@ export function TraceDialog({ seeds, initial, maxDepth, busy, onTrace, onClose }
       minSharePercent: parsedShare,
       maxOrigins: originsBad ? initial.maxOrigins : parsedOrigins,
       stops: stopList.addresses,
+      method,
+      compare,
+      ruleSet,
     });
   };
 
@@ -109,6 +142,23 @@ export function TraceDialog({ seeds, initial, maxDepth, busy, onTrace, onClose }
         </div>
 
         <Field>
+          <FieldLabel htmlFor="trace-method">How shares are counted</FieldLabel>
+          <Select id="trace-method" value={method} onChange={(event) => setMethod(event.target.value as TaintMethod)}>
+            {METHOD_HINT.map((option) => <option key={option.value} value={option.value}>{option.title}</option>)}
+          </Select>
+          <span className="text-[11px] text-text-muted">{METHOD_HINT.find((option) => option.value === method)?.hint}</span>
+          <Checkbox checked={compare} onChange={(event) => setCompare(event.target.checked)}>Also count by the other two and compare</Checkbox>
+        </Field>
+        {ruleSets.length > 1 && (
+          <Field>
+            <FieldLabel htmlFor="trace-rules">Risk rules</FieldLabel>
+            <Select id="trace-rules" value={ruleSet ?? ''} onChange={(event) => setRuleSet(event.target.value || null)}>
+              {ruleSets.map((set) => <option key={set.id ?? ''} value={set.id ?? ''} data-no-i18n>{set.name} v{set.version}</option>)}
+            </Select>
+          </Field>
+        )}
+
+        <Field>
           <FieldLabel htmlFor="trace-stops">Stop at these addresses</FieldLabel>
           <textarea
             id="trace-stops"
@@ -118,7 +168,7 @@ export function TraceDialog({ seeds, initial, maxDepth, busy, onTrace, onClose }
               'min-h-[60px] resize-y rounded-ui-sm border border-hairline bg-plane px-2 py-1 font-mono-ui text-xs text-inherit focus:border-accent focus:outline-none',
               stopList.invalid.length > 0 && 'border-critical',
             )}
-            placeholder="One per line. Labeled addresses (exchanges, bridges) stop the trace anyway."
+            placeholder="One per line. Exchanges, mixers, bridges and other services stop the trace anyway; labeled personal wallets do not."
             value={stops}
             onChange={(event) => setStops(event.target.value)}
           />

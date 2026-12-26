@@ -119,6 +119,8 @@ pub trait CanvasStore: Send + Sync {
 
     async fn delete(&self, id: CanvasId) -> Result<(), io::Error>;
 
+    async fn hand_over(&self, id: CanvasId, from: UserId, to: TeamId) -> Result<bool, io::Error>;
+
     async fn shares(&self, id: CanvasId) -> Result<Vec<CanvasShare>, io::Error>;
 
     async fn put_share(

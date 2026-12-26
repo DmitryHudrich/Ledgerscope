@@ -1,4 +1,4 @@
-use domain::eth::{Tag, TagSource, TagSubject};
+use domain::eth::{AddressLabel, Tag, TagSource, TagSubject};
 
 use super::{Flows, Heuristic};
 
@@ -59,17 +59,39 @@ const KEYWORDS: &[(&str, &[&str])] = &[
         "entity.lending",
         &["aave", "compound", "morpho", "maker", "spark"],
     ),
-    (
-        "entity.sanctioned",
-        &["ofac", "sanction", "exploit", "hacker", "phish", "scam"],
-    ),
+    ("entity.sanctioned", &["ofac", "sanction"]),
+    ("entity.illicit", &["exploit", "hacker", "phish", "scam"]),
 ];
+
+const CATEGORIES: &[(&str, &str)] = &[
+    ("entity.sanctioned", "sanctioned_entity"),
+    ("entity.illicit", "illicit"),
+    ("entity.mixer", "mixer"),
+    ("entity.exchange", "exchange"),
+    ("entity.bridge", "bridge"),
+    ("entity.dex", "defi_protocol"),
+    ("entity.lending", "defi_protocol"),
+];
+
+pub fn label_category(label: &AddressLabel) -> Option<(&'static str, &'static str)> {
+    let value = label.value().to_lowercase();
+    CATEGORIES
+        .iter()
+        .filter(|(key, _)| !label.is_warning() || *key == "entity.illicit")
+        .find_map(|(key, category)| {
+            let (_, words) = KEYWORDS.iter().find(|(known, _)| known == key)?;
+            words
+                .iter()
+                .find(|word| value.contains(*word))
+                .map(|word| (*category, *word))
+        })
+}
 
 pub struct LabelKeywords;
 
 impl Heuristic for LabelKeywords {
     fn source(&self) -> TagSource {
-        TagSource::heuristic("label_keywords", 1)
+        TagSource::heuristic("label_keywords", 2)
     }
 
     fn tag(&self, flows: &Flows<'_>) -> Vec<Tag> {
@@ -129,6 +151,22 @@ mod tests {
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].key(), "entity.exchange");
         assert!(tags[0].note().contains("etherscan-json"));
+    }
+
+    #[test]
+    fn a_scam_is_not_a_sanction() {
+        let named = |value: &str| {
+            label_category(&AddressLabel::new(
+                value.to_owned(),
+                "etherscan-json".to_owned(),
+            ))
+            .map(|(category, _)| category)
+        };
+        assert_eq!(named("Fake_Phishing123"), Some("illicit"));
+        assert_eq!(named("OFAC: Garantex Exchange"), Some("sanctioned_entity"));
+        assert_eq!(named("Bybit Exploiter 4"), Some("illicit"));
+        assert_eq!(named("Bybit 7"), Some("exchange"));
+        assert_eq!(named("alice.eth"), None);
     }
 
     #[test]

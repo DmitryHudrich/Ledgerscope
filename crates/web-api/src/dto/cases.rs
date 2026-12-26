@@ -1,4 +1,6 @@
-use application::account::{Comment, CommentVersion, LogEntry, SharedAddress, VisibleCase};
+use application::account::{
+    Comment, CommentVersion, LogEntry, Preview, SharedAddress, VisibleCase,
+};
 use domain::account::{CasePriority, CaseStatus, CheckState};
 use serde::{Deserialize, Deserializer, Serialize};
 use time::{
@@ -91,6 +93,7 @@ pub struct CaseResponse {
     number: i64,
     owner: OwnerResponse,
     access: &'static str,
+    guest: bool,
     title: String,
     description: String,
     status: CaseStatusDto,
@@ -116,6 +119,7 @@ impl From<&VisibleCase> for CaseResponse {
             number: case.number,
             owner: OwnerResponse::new(case.owner, record.team_name.clone()),
             access: visible.access.as_str(),
+            guest: visible.guest,
             title: case.title.clone(),
             description: case.description.clone(),
             status: case.status.into(),
@@ -259,6 +263,29 @@ impl From<&LogEntry> for LogEntryResponse {
             details: entry.details.clone(),
             case_id: entry.case.map(|case| case.to_string()),
             canvas_id: entry.canvas.map(|canvas| canvas.to_string()),
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PreviewResponse {
+    canvas_id: String,
+    nodes: usize,
+    points: Vec<[u16; 2]>,
+    lines: Vec<[usize; 2]>,
+}
+
+impl From<&Preview> for PreviewResponse {
+    fn from(preview: &Preview) -> Self {
+        Self {
+            canvas_id: preview.canvas.to_string(),
+            nodes: preview.nodes,
+            points: preview.points.iter().map(|(x, y)| [*x, *y]).collect(),
+            lines: preview
+                .lines
+                .iter()
+                .map(|(from, to)| [*from, *to])
+                .collect(),
         }
     }
 }

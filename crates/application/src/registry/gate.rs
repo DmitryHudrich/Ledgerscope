@@ -4,9 +4,7 @@ use std::{
 };
 
 use domain::{
-    account::{
-        CanvasAccess, CanvasId, LabelAccess, Owner, TeamId, TeamRole, UserId, canvas_access,
-    },
+    account::{CanvasAccess, CanvasId, CaseId, LabelAccess, Owner, TeamId, TeamRole, UserId},
     registry::{Scope, ScopeRights, registry_access},
 };
 
@@ -55,17 +53,23 @@ impl Gate {
             .into_iter()
             .map(|membership| (membership.team.id, membership.role))
             .collect();
-        let canvas = match actor.canvas {
-            Some(id) => self
-                .canvas_access(actor.user.id, id)
-                .await?
-                .map(|access| (id, access)),
+        let record = match actor.canvas {
+            Some(id) => self.canvases.record(id, actor.user.id).await?,
             None => None,
         };
+        let canvas = record.as_ref().and_then(|record| {
+            let access = record.access(actor.user.id)?;
+            Some((record.summary.id, record.settled(access)))
+        });
+        let case = record.as_ref().and_then(|record| {
+            let access = record.case_access(actor.user.id)?;
+            Some((record.summary.case?, record.settled(access)))
+        });
         Ok(Viewer {
             user: actor.user.id,
             teams,
             canvas,
+            case,
             curator: self.is_curator(&actor.user),
             writes: actor.can_write(),
         })
@@ -139,16 +143,6 @@ impl Gate {
         }
         Ok(found)
     }
-
-    async fn canvas_access(
-        &self,
-        user: UserId,
-        id: CanvasId,
-    ) -> Result<Option<CanvasAccess>, AccountError> {
-        Ok(self.canvases.record(id, user).await?.and_then(|record| {
-            canvas_access(user, record.summary.owner, record.team_role, record.share)
-        }))
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -156,6 +150,7 @@ pub struct Viewer {
     pub user: UserId,
     teams: HashMap<TeamId, TeamRole>,
     canvas: Option<(CanvasId, CanvasAccess)>,
+    case: Option<(CaseId, CanvasAccess)>,
     curator: bool,
     writes: bool,
 }
@@ -168,6 +163,7 @@ impl Viewer {
             user: Some(self.user),
             teams,
             canvas: self.canvas.map(|(id, _)| id),
+            case: self.case.map(|(id, _)| id),
         }
     }
 
@@ -183,6 +179,10 @@ impl Viewer {
             },
             canvas: match (scope, self.canvas) {
                 (Scope::Canvas(wanted), Some((open, access))) if wanted == open => Some(access),
+                _ => None,
+            },
+            case: match (scope, self.case) {
+                (Scope::Case(wanted), Some((open, access))) if wanted == open => Some(access),
                 _ => None,
             },
             curator: self.curator,
@@ -232,6 +232,9 @@ impl Viewer {
             Some(LabelAccess::Read) if scope.is_canvas() => Err(AccountError::forbidden(
                 "this canvas is open to you for viewing only",
             )),
+            Some(LabelAccess::Read) if scope.is_case() => Err(AccountError::forbidden(
+                "this case is closed or open to you for viewing only",
+            )),
             Some(LabelAccess::Read) => Err(AccountError::forbidden(
                 "team viewers cannot change the registry",
             )),
@@ -253,6 +256,10 @@ impl Viewer {
                 Ok(Scope::Canvas(*canvas_id))
             }
             ScopeInput::Canvas { .. } => Err(AccountError::NotFound("canvas")),
+            ScopeInput::Case { case_id } if self.case.is_some_and(|(open, _)| open == *case_id) => {
+                Ok(Scope::Case(*case_id))
+            }
+            ScopeInput::Case { .. } => Err(AccountError::NotFound("case of the open canvas")),
         }
     }
 
@@ -271,6 +278,7 @@ pub(crate) fn viewer_for_tests(
         user,
         teams: teams.iter().copied().collect(),
         canvas: None,
+        case: None,
         curator,
         writes: true,
     }
@@ -342,5 +350,24 @@ mod tests {
         viewer.canvas = Some((canvas, CanvasAccess::Edit));
         assert!(viewer.writable(Scope::Canvas(canvas)).is_ok());
         assert_eq!(viewer.visibility().canvas, Some(canvas));
+    }
+
+    #[test]
+    fn a_case_scope_opens_only_through_that_case() {
+        let case = CaseId::new();
+        let mut viewer = viewer_for_tests(UserId::new(), &[], false);
+        viewer.canvas = Some((CanvasId::new(), CanvasAccess::Edit));
+
+        assert!(viewer.scope(&ScopeInput::Case { case_id: case }).is_err());
+        assert!(viewer.writable(Scope::Case(case)).is_err());
+
+        viewer.case = Some((case, CanvasAccess::Edit));
+        assert_eq!(
+            viewer.scope(&ScopeInput::Case { case_id: case }).ok(),
+            Some(Scope::Case(case))
+        );
+        assert!(viewer.writable(Scope::Case(case)).is_ok());
+        assert!(viewer.writable(Scope::Case(CaseId::new())).is_err());
+        assert_eq!(viewer.visibility().case, Some(case));
     }
 }

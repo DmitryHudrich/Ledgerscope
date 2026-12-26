@@ -58,9 +58,10 @@ pub struct Known {
 fn specificity(scope: Scope) -> u8 {
     match scope {
         Scope::Canvas(_) => 0,
-        Scope::Owned(Owner::User(_)) => 1,
-        Scope::Owned(Owner::Team(_)) => 2,
-        Scope::Global => 3,
+        Scope::Case(_) => 1,
+        Scope::Owned(Owner::User(_)) => 2,
+        Scope::Owned(Owner::Team(_)) => 3,
+        Scope::Global => 4,
     }
 }
 

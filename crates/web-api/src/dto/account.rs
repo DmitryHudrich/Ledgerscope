@@ -3,9 +3,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use utoipa::ToSchema;
 
 use application::account::{
-    CanvasShare, CanvasVersion, DiscoveredNode, Discovery, HeaderEdit, LabelBatchItem, LabelSource,
-    LabelVersion, Member, Membership, Opened, PublicLink, RpcHeader, RpcNode, SharedRpcNode,
-    SourceInput, User, VisibleCanvas, VisibleLabel,
+    CanvasShare, CanvasVersion, CaseGuest, DiscoveredNode, Discovery, HeaderEdit, LabelBatchItem,
+    LabelSource, LabelVersion, Member, Membership, Opened, PublicLink, RpcHeader, RpcNode,
+    SharedRpcNode, SourceInput, User, VisibleCanvas, VisibleLabel,
 };
 use application::registry::SharedTeam;
 use domain::{
@@ -379,6 +379,7 @@ pub struct CanvasResponse {
     case_id: Option<String>,
     owner: OwnerResponse,
     access: &'static str,
+    frozen: bool,
     created_by: String,
     updated_by: String,
     created_at: String,
@@ -397,6 +398,7 @@ impl From<&VisibleCanvas> for CanvasResponse {
             case_id: summary.case.map(|case| case.to_string()),
             owner: OwnerResponse::new(summary.owner, canvas.team_name.clone()),
             access: canvas.access.as_str(),
+            frozen: canvas.frozen,
             created_by: summary.created_by.to_string(),
             updated_by: summary.updated_by.to_string(),
             created_at: stamp(summary.created_at),
@@ -447,6 +449,11 @@ impl PublicCanvasResponse {
 }
 
 #[derive(Deserialize, ToSchema)]
+pub struct TransferRequest {
+    pub team_id: String,
+}
+
+#[derive(Deserialize, ToSchema)]
 pub struct ShareRequest {
     pub email: String,
     pub access: ShareDto,
@@ -457,6 +464,16 @@ pub struct ShareResponse {
     user: UserResponse,
     access: ShareDto,
     created_at: String,
+}
+
+impl From<&CaseGuest> for ShareResponse {
+    fn from(guest: &CaseGuest) -> Self {
+        Self {
+            user: (&guest.user).into(),
+            access: guest.access.into(),
+            created_at: stamp(guest.created_at),
+        }
+    }
 }
 
 impl From<&CanvasShare> for ShareResponse {
@@ -576,6 +593,7 @@ impl LabelScopeResponse {
             Scope::Owned(Owner::User(user)) => Some(user.to_string()),
             Scope::Owned(Owner::Team(team)) => Some(team.to_string()),
             Scope::Canvas(canvas) => Some(canvas.to_string()),
+            Scope::Case(case) => Some(case.to_string()),
         };
         Self {
             kind: scope.as_str(),

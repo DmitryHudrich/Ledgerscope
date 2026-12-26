@@ -3,10 +3,11 @@ use utoipa::ToSchema;
 
 use application::eth::{
     TaintGraph, TraceDirection,
-    taint::{Asset, Holding, Origin, TaintTrace, TaintedMove},
+    taint::{Asset, Holding, Origin, TaintMethod, TaintTrace, TaintedMove},
 };
 use domain::eth::{BlockRange, EthAddress};
 
+use crate::dto::risk::{TraceRiskResponse, UsedRules};
 use crate::dto::{ExtraLabels, GraphRequest, GraphResponse, TagSourceResponse};
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -25,6 +26,34 @@ pub struct TaintRequest {
 
     #[serde(default)]
     pub max_origins: Option<usize>,
+
+    #[serde(default)]
+    pub method: MethodRequest,
+
+    #[serde(default)]
+    pub compare: bool,
+
+    #[serde(default)]
+    pub rule_set: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MethodRequest {
+    #[default]
+    Haircut,
+    Fifo,
+    Poison,
+}
+
+impl From<MethodRequest> for TaintMethod {
+    fn from(method: MethodRequest) -> Self {
+        match method {
+            MethodRequest::Haircut => TaintMethod::Haircut,
+            MethodRequest::Fifo => TaintMethod::Fifo,
+            MethodRequest::Poison => TaintMethod::Poison,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, ToSchema)]
@@ -175,6 +204,7 @@ pub struct TaintResponse {
     origins: Vec<TaintOriginResponse>,
     received: Vec<TaintReceivedResponse>,
     origins_considered: usize,
+    risk: TraceRiskResponse,
 }
 
 fn transit_of(trace: &TaintTrace, into: &mut Vec<String>) {
@@ -205,6 +235,8 @@ impl TaintGraphResponse {
         span: BlockRange,
         extra: &ExtraLabels,
         min_share_bps: u64,
+        method: TaintMethod,
+        rules: &UsedRules,
     ) -> Self {
         let mut transit = Vec::new();
         let mut flows = Vec::new();
@@ -248,7 +280,7 @@ impl TaintGraphResponse {
         Self {
             graph: GraphResponse::new(traced.graph(), span, extra),
             taint: TaintResponse {
-                policy: "haircut".to_owned(),
+                policy: method.as_str().to_owned(),
                 direction: traced.direction().as_str(),
                 min_share_bps,
                 seeds: traced.seeds().iter().map(ToString::to_string).collect(),
@@ -259,6 +291,7 @@ impl TaintGraphResponse {
                 origins,
                 received,
                 origins_considered,
+                risk: TraceRiskResponse::new(traced, method, rules),
             },
         }
     }

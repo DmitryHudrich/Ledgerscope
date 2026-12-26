@@ -1,15 +1,22 @@
-use std::str::FromStr;
+use std::{
+    collections::{BTreeMap, HashSet},
+    str::FromStr,
+};
 
 use alloy_primitives::{TxHash, U256};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use application::eth::AddressGraph;
 use application::registry::{
     Dismissal, EntityLink, GraphEntity, GraphMember, InterplayReport, LinkBasis, Overlay, Path,
     Suggestion,
-    interplay::{Finding, PairFlow, Transfer},
+    interplay::{Finding, NATIVE_ASSET, PairFlow, Transfer},
 };
-use domain::{eth::EthAddress, registry::AddressRole};
+use domain::{
+    eth::{EthAddress, InteractionKind},
+    registry::AddressRole,
+};
 
 use crate::{
     dto::{
@@ -20,6 +27,7 @@ use crate::{
         },
     },
     routes::ApiError,
+    state::ChainMeta,
 };
 
 fn path_name(path: Path) -> &'static str {
@@ -267,6 +275,7 @@ impl TransferRequest {
             to: address(&self.to)?,
             asset,
             amount,
+            resource: false,
         })
     }
 }
@@ -349,6 +358,71 @@ pub struct InterplayResponse {
     pairs: Vec<PairFlowResponse>,
     findings: Vec<FindingResponse>,
     truncated: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct InterplayAssetResponse {
+    #[schema(example = "eth")]
+    key: String,
+    symbol: String,
+    decimals: Option<u8>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct InterplayScanResponse {
+    #[serde(flatten)]
+    report: InterplayResponse,
+    transfers: usize,
+    graph_truncated: bool,
+    assets: Vec<InterplayAssetResponse>,
+}
+
+impl InterplayScanResponse {
+    pub fn new(
+        meta: &ChainMeta,
+        report: &InterplayReport,
+        graph: &AddressGraph,
+        transfers: usize,
+    ) -> Self {
+        let mut assets = BTreeMap::from([(
+            NATIVE_ASSET.to_owned(),
+            (meta.native_symbol.clone(), Some(meta.native_decimals)),
+        )]);
+        for edge in graph.edges() {
+            if let InteractionKind::AssetTransfer(moved) = edge.interaction().kind() {
+                let asset = moved.asset();
+                assets.insert(
+                    format!("asset:{}", asset.id()),
+                    (asset.symbol().to_owned(), Some(asset.decimals())),
+                );
+            }
+        }
+        for actor in graph.actors() {
+            if let Some((symbol, decimals)) = actor.erc20() {
+                assets.insert(actor.address().to_string(), (symbol.to_owned(), decimals));
+            }
+        }
+        let used: HashSet<&str> = report
+            .interplay
+            .pairs
+            .iter()
+            .map(|pair| pair.asset.as_str())
+            .collect();
+        Self {
+            report: InterplayResponse::new(meta.chain_id, report),
+            transfers,
+            graph_truncated: graph.truncated(),
+            assets: assets
+                .into_iter()
+                .filter(|(key, _)| used.contains(key.as_str()))
+                .map(|(key, (symbol, decimals))| InterplayAssetResponse {
+                    key,
+                    symbol,
+                    decimals,
+                })
+                .collect(),
+        }
+    }
 }
 
 impl InterplayResponse {

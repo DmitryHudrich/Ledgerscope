@@ -6,6 +6,7 @@ import {
   type GraphEntity,
   type Interplay,
   type InterplayFinding,
+  type InterplayScan,
   type InterplaySignal,
   type InterplayTransfer,
   type LinkDismissal,
@@ -13,6 +14,7 @@ import {
   type Provenance,
   type RelationKind,
 } from '../api/registry';
+import { RpcConfirmationRequired } from '../api/client';
 import type { GraphEdge } from '../api/types';
 import { groupStats } from '../lib/groups';
 import { IconArrow, IconEye, IconEyeOff, IconHighlight, IconOutline, IconSameValue } from './Icons';
@@ -33,6 +35,11 @@ const SIGNAL_TITLE: Record<InterplaySignal, string> = {
   recurring: 'Recurring payments',
   layered: 'Layering',
   shared_funder: 'Shared funder',
+  shared_deposit: 'Shared deposit address',
+  shared_gas: 'Shared energy lender',
+  peel_chain: 'Peel chain',
+  split_gather: 'Split and gathered',
+  synchronized: 'Moves in step',
 };
 
 const RISK_TONE: Record<string, string> = {
@@ -501,18 +508,23 @@ export function interplayTransfers(edges: GraphEdge[]): { transfers: InterplayTr
 interface InterplayProps {
   chainId: number | null;
   edges: GraphEdge[];
+  onScan: (members: string[]) => Promise<{ scan: InterplayScan; left: number }>;
   signedIn: boolean;
   entityMembers: Map<string, string[]>;
   onHighlight: (ids: string[]) => void;
 }
 
-export function InterplayPanel({ chainId, edges, signedIn, entityMembers, onHighlight }: InterplayProps) {
+const PROPOSE_FROM = 0.5;
+
+export function InterplayPanel({ chainId, edges, onScan, signedIn, entityMembers, onHighlight }: InterplayProps) {
   const [report, setReport] = useState<Interplay | null>(null);
   const [assets, setAssets] = useState<Map<string, AssetInfo>>(() => new Map());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [clipped, setClipped] = useState(false);
-  const [signal, setSignal] = useStored<InterplaySignal | 'all'>('entities.interplay-signal', 'all', oneOf<InterplaySignal | 'all'>(['all', 'forwarder', 'round_trip', 'recurring', 'layered', 'shared_funder']));
+  const [scanned, setScanned] = useState<{ transfers: number; left: number } | null>(null);
+  const [proposed, setProposed] = useState<Set<string>>(() => new Set());
+  const [signal, setSignal] = useStored<InterplaySignal | 'all'>('entities.interplay-signal', 'all', oneOf<InterplaySignal | 'all'>(['all', ...Object.keys(SIGNAL_TITLE) as InterplaySignal[]]));
 
   const names = useMemo(() => new Map((report?.entities ?? []).map((entity) => [entity.id, entity.name] as const)), [report]);
   const findings = useMemo(
@@ -539,6 +551,50 @@ export function InterplayPanel({ chainId, edges, signedIn, entityMembers, onHigh
       setReport(next);
       setAssets(built.assets);
       setClipped(built.truncated);
+      setScanned(null);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const members = [...new Set([...entityMembers.values()].flat())];
+  const scan = async () => {
+    if (chainId === null || busy || members.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { scan: next, left } = await onScan(members);
+      setReport(next);
+      setAssets(new Map(next.assets.map((asset) => [asset.key, { symbol: asset.symbol, decimals: asset.decimals }])));
+      setClipped(next.graph_truncated);
+      setScanned({ transfers: next.transfers, left });
+    } catch (cause) {
+      setError(cause instanceof RpcConfirmationRequired
+        ? 'Part of the block range is not indexed yet. Fetch the block range first, then search again.'
+        : errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const findingKey = (finding: InterplayFinding) => `${finding.signal}:${finding.from}:${finding.to}:${finding.via.join(',')}`;
+  const propose = async (finding: InterplayFinding) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await registryApi.proposeRelation({ kind: 'user' }, {
+        from_entity: finding.from,
+        to_entity: finding.to,
+        kind: 'associated_with',
+        provenance: {
+          method: 'heuristic',
+          source_name: `${finding.source.name} v${finding.source.version}`,
+          confidence: finding.confidence,
+          evidence: `${finding.detail}; transactions: ${finding.txs.join(', ')}`,
+        },
+      });
+      setProposed((current) => new Set(current).add(findingKey(finding)));
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -569,11 +625,18 @@ export function InterplayPanel({ chainId, edges, signedIn, entityMembers, onHigh
         <Button variant="primary" disabled={busy || chainId === null || edges.length === 0} onClick={() => void analyze()}>
           {busy ? 'Analysing…' : report ? 'Analyse again' : 'Analyse the canvas'}
         </Button>
+        <Button disabled={busy || chainId === null || members.length === 0} title="Reads every indexed transfer of these entities in the block range, not only what is drawn" onClick={() => void scan()}>Search the whole range</Button>
         <span className="text-[11px] text-text-muted">
           {report ? `${formatCount(report.findings.length)} findings · ${formatCount(report.pairs.length)} flows` : 'Uses the transfers drawn on the canvas'}
         </span>
       </div>
       {error && <p className="m-0 px-3 py-2 text-xs text-critical">{error}</p>}
+      {scanned && (
+        <p className="m-0 px-3 py-1.5 text-[11px] text-text-muted">
+          <span>{`${formatCount(scanned.transfers)} transfers read from the index`}</span>
+          {scanned.left > 0 && <span className="text-series-focus"> <span>{`${formatCount(scanned.left)} addresses did not fit in one search`}</span></span>}
+        </p>
+      )}
       {(clipped || report?.truncated) && (
         <p className="m-0 px-3 py-1.5 text-[11px] text-series-focus">The canvas is larger than one analysis takes; some transfers or findings are left out.</p>
       )}
@@ -599,6 +662,15 @@ export function InterplayPanel({ chainId, edges, signedIn, entityMembers, onHigh
                       <span className="text-text-muted">{Math.round(finding.confidence * 100)}%</span>
                       <span className="flex-1" />
                       <Button onClick={() => onHighlight(involved(finding))}>Highlight</Button>
+                      {finding.confidence >= PROPOSE_FROM && (
+                        <Button
+                          disabled={busy || proposed.has(findingKey(finding))}
+                          title="Puts the link into the review queue; nothing is linked until it is accepted"
+                          onClick={() => void propose(finding)}
+                        >
+                          {proposed.has(findingKey(finding)) ? 'In the review queue' : 'Propose a link'}
+                        </Button>
+                      )}
                     </div>
                     <span>
                       {name(finding.from)} <span className="text-text-muted">{finding.directed ? '→' : '↔'}</span> {name(finding.to)}

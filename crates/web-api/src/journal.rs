@@ -91,11 +91,29 @@ fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("DELETE", "/cases/{case_id}/comments/{comment_id}") => {
             Rule::on("comment.delete", K::Comment, "comment_id")
         }
+        ("POST", "/cases/{case_id}/watches") => {
+            Rule::on("case.watch_add", K::Case, "case_id").keep(&["added", "addresses"])
+        }
+        ("DELETE", "/cases/{case_id}/watches/{watch_id}") => {
+            Rule::on("case.watch_remove", K::Case, "case_id")
+        }
+        ("POST", "/teams/{team_id}/risk-rules") => {
+            Rule::on("team.risk_rules", K::Team, "team_id").keep(&["name", "version"])
+        }
         ("POST", "/canvases") => Rule::made("canvas.create", K::Canvas, "/id"),
         ("PATCH", "/canvases/{canvas_id}") => Rule::on("canvas.save", K::Canvas, "canvas_id"),
         ("DELETE", "/canvases/{canvas_id}") => Rule::on("canvas.delete", K::Canvas, "canvas_id"),
         ("DELETE", "/canvases/{canvas_id}/versions/{version_id}") => {
             Rule::on("canvas.version_delete", K::Canvas, "canvas_id")
+        }
+        ("PUT", "/cases/{case_id}/guests") => Rule::made("case.guest_add", K::User, "/user/id")
+            .within(K::Case, "case_id")
+            .keep(&["access"]),
+        ("DELETE", "/cases/{case_id}/guests/{user_id}") => {
+            Rule::on("case.guest_remove", K::User, "user_id").within(K::Case, "case_id")
+        }
+        ("POST", "/canvases/{canvas_id}/transfer") => {
+            Rule::on("canvas.transfer", K::Canvas, "canvas_id")
         }
         ("PUT", "/canvases/{canvas_id}/shares") => Rule::made("access.share", K::User, "/user/id")
             .within(K::Canvas, "canvas_id")
@@ -234,7 +252,16 @@ async fn settled(
     seen: &Seen,
     mut place: Place,
 ) -> Result<Place, std::io::Error> {
-    if place.case.is_some() {
+    if let Some(case) = place.case {
+        if place.owner.is_none()
+            && let Some(found) = accounts
+                .journal
+                .snapshot(SubjectKind::Case, &case.to_string())
+                .await?
+        {
+            place.owner = found.place.owner;
+            place.canvas = place.canvas.or(seen.canvas);
+        }
         return Ok(place);
     }
     if let Some(canvas) = place.canvas {

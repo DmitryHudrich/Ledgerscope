@@ -34,10 +34,10 @@ struct ListedProvenance {
     evidence: String,
 }
 
-struct Bridge {
-    name: String,
-    confidence: f32,
-    evidence: String,
+pub struct Bridge {
+    pub name: String,
+    pub confidence: f32,
+    pub evidence: String,
     arrivals_only: bool,
 }
 
@@ -75,11 +75,19 @@ impl KnownBridges {
         }
         Self { listed }
     }
+
+    pub fn listed(&self, address: &EthAddress) -> Option<&Bridge> {
+        self.listed.get(address)
+    }
+
+    pub fn origin(&self) -> TagSource {
+        TagSource::new(SourceKind::Agent, "tron-bridges", 1)
+    }
 }
 
 impl Heuristic for KnownBridges {
     fn source(&self) -> TagSource {
-        TagSource::new(SourceKind::Agent, "tron-bridges", 1)
+        self.origin()
     }
 
     fn tag(&self, flows: &Flows<'_>) -> Vec<Tag> {

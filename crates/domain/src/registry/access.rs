@@ -1,5 +1,5 @@
 use crate::{
-    account::{CanvasAccess, CanvasId, LabelAccess, Owner, TeamRole, UserId, label_access},
+    account::{CanvasAccess, CanvasId, CaseId, LabelAccess, Owner, TeamRole, UserId, label_access},
     registry::Risk,
 };
 
@@ -8,6 +8,7 @@ pub enum Scope {
     Global,
     Owned(Owner),
     Canvas(CanvasId),
+    Case(CaseId),
 }
 
 impl Scope {
@@ -17,6 +18,10 @@ impl Scope {
 
     pub fn is_canvas(self) -> bool {
         matches!(self, Self::Canvas(_))
+    }
+
+    pub fn is_case(self) -> bool {
+        matches!(self, Self::Case(_))
     }
 
     pub fn can_reference(self, other: Scope) -> bool {
@@ -29,6 +34,7 @@ impl Scope {
             Self::Owned(Owner::User(_)) => "user",
             Self::Owned(Owner::Team(_)) => "team",
             Self::Canvas(_) => "canvas",
+            Self::Case(_) => "case",
         }
     }
 }
@@ -37,7 +43,16 @@ impl Scope {
 pub struct ScopeRights {
     pub team_role: Option<TeamRole>,
     pub canvas: Option<CanvasAccess>,
+    pub case: Option<CanvasAccess>,
     pub curator: bool,
+}
+
+fn layer(access: CanvasAccess) -> LabelAccess {
+    if access.can_edit() {
+        LabelAccess::Write
+    } else {
+        LabelAccess::Read
+    }
 }
 
 pub fn registry_access(viewer: UserId, scope: Scope, rights: ScopeRights) -> Option<LabelAccess> {
@@ -45,13 +60,8 @@ pub fn registry_access(viewer: UserId, scope: Scope, rights: ScopeRights) -> Opt
         Scope::Global if rights.curator => Some(LabelAccess::Write),
         Scope::Global => Some(LabelAccess::Read),
         Scope::Owned(owner) => label_access(viewer, owner, rights.team_role),
-        Scope::Canvas(_) => rights.canvas.map(|access| {
-            if access.can_edit() {
-                LabelAccess::Write
-            } else {
-                LabelAccess::Read
-            }
-        }),
+        Scope::Canvas(_) => rights.canvas.map(layer),
+        Scope::Case(_) => rights.case.map(layer),
     }
 }
 
@@ -72,6 +82,7 @@ mod tests {
         ScopeRights {
             team_role,
             canvas,
+            case: None,
             curator,
         }
     }
@@ -120,6 +131,29 @@ mod tests {
             Some(LabelAccess::Write)
         );
         assert_eq!(registry_access(me, canvas, rights(None, None, true)), None);
+    }
+
+    #[test]
+    fn a_case_layer_follows_the_case_access_and_not_the_canvas_one() {
+        let me = UserId::new();
+        let case = Scope::Case(CaseId::new());
+        let open = |access| ScopeRights {
+            case: Some(access),
+            ..ScopeRights::default()
+        };
+
+        assert_eq!(
+            registry_access(me, case, open(CanvasAccess::View)),
+            Some(LabelAccess::Read)
+        );
+        assert_eq!(
+            registry_access(me, case, open(CanvasAccess::Edit)),
+            Some(LabelAccess::Write)
+        );
+        assert_eq!(
+            registry_access(me, case, rights(None, Some(CanvasAccess::Manage), true)),
+            None
+        );
     }
 
     #[test]

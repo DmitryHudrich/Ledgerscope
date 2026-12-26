@@ -43,9 +43,9 @@ export interface LabelFetchAction {
   onFetch: () => void;
 }
 
-export type WorkspacePanel = 'case' | 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline' | 'entities' | 'interplay' | 'registry' | 'claims' | 'rpc' | 'labelsrc' | 'smartimport';
+export type WorkspacePanel = 'case' | 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline' | 'entities' | 'interplay' | 'risk' | 'registry' | 'claims' | 'rpc' | 'labelsrc' | 'smartimport';
 
-export const WORKSPACE_PANELS: WorkspacePanel[] = ['case', 'addresses', 'smartimport', 'advanced', 'timeline', 'filters', 'groups', 'entities', 'interplay', 'registry', 'claims', 'labelsrc', 'rpc', 'focus', 'legend', 'stats', 'tls', 'draw'];
+export const WORKSPACE_PANELS: WorkspacePanel[] = ['case', 'addresses', 'smartimport', 'advanced', 'timeline', 'filters', 'groups', 'entities', 'interplay', 'risk', 'registry', 'claims', 'labelsrc', 'rpc', 'focus', 'legend', 'stats', 'tls', 'draw'];
 
 export const WORKSPACE_TITLES: Record<WorkspacePanel, string> = {
   case: 'Case',
@@ -61,6 +61,7 @@ export const WORKSPACE_TITLES: Record<WorkspacePanel, string> = {
   timeline: 'Show blocks',
   entities: 'Entities',
   interplay: 'Interplay',
+  risk: 'Risk and exposure',
   registry: 'Entity registry',
   claims: 'Review queue',
   rpc: 'RPC nodes',
@@ -97,6 +98,7 @@ interface Props {
   drawPanel?: ReactNode;
   entitiesPanel?: ReactNode;
   interplayPanel?: ReactNode;
+  riskPanel?: ReactNode;
   registryPanel?: ReactNode;
   claimsPanel?: ReactNode;
   rpcPanel?: ReactNode;
@@ -144,6 +146,7 @@ export function WorkspacePanelBody({
   drawPanel,
   entitiesPanel,
   interplayPanel,
+  riskPanel,
   registryPanel,
   claimsPanel,
   rpcPanel,
@@ -227,6 +230,8 @@ export function WorkspacePanelBody({
       return <>{entitiesPanel}</>;
     case 'interplay':
       return <>{interplayPanel}</>;
+    case 'risk':
+      return <>{riskPanel}</>;
     case 'registry':
       return <>{registryPanel}</>;
     case 'claims':

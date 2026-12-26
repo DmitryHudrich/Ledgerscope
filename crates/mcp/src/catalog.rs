@@ -9,12 +9,14 @@ const MAX_NAME_LEN: usize = 64;
 
 const EXCLUDED_PREFIXES: [&str; 4] = ["/auth", "/api-keys", "/public/", "/scalar"];
 const EXCLUDED_PATHS: [&str; 4] = ["/", "/openapi.json", "/monitor/stream", "/tls/observations"];
-const READING_POSTS: [&str; 7] = [
+const READING_POSTS: [&str; 9] = [
     "/graph",
     "/graph/low-level",
     "/graph/taint",
     "/graph/entities",
     "/graph/entities/interplay",
+    "/graph/entities/interplay/scan",
+    "/risk/lookup",
     "/addresses/lookup",
     "/label-sources/labels",
 ];

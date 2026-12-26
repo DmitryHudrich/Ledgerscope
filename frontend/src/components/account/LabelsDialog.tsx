@@ -38,7 +38,7 @@ interface Props {
   onClose: () => void;
 }
 
-type OwnerFilter = 'all' | 'user' | 'team' | 'global' | 'canvas' | 'shared';
+type OwnerFilter = 'all' | 'user' | 'team' | 'global' | 'canvas' | 'case' | 'shared';
 
 const OWNER_FILTERS: Array<{ id: OwnerFilter; label: string }> = [
   { id: 'all', label: 'Every owner' },
@@ -46,6 +46,7 @@ const OWNER_FILTERS: Array<{ id: OwnerFilter; label: string }> = [
   { id: 'team', label: 'Teams' },
   { id: 'global', label: 'Global' },
   { id: 'canvas', label: 'This canvas' },
+  { id: 'case', label: 'This case' },
   { id: 'shared', label: 'Shared with me' },
 ];
 
@@ -58,7 +59,7 @@ function ownedBy(label: UserLabel, filter: OwnerFilter): boolean {
 export function LabelsDialog({ me, chains, chainId, onFocusAddress, onChanged, onClose }: Props) {
   const [labels, setLabels] = useState<UserLabel[] | null>(null);
   const [chainFilter, setChainFilter] = useState<string>(chainId !== null ? String(chainId) : 'all');
-  const [ownerFilter, setOwnerFilter] = useStored<OwnerFilter>('labels.owner', 'all', oneOf<OwnerFilter>(['all', 'user', 'team', 'global', 'canvas', 'shared']));
+  const [ownerFilter, setOwnerFilter] = useStored<OwnerFilter>('labels.owner', 'all', oneOf<OwnerFilter>(['all', 'user', 'team', 'global', 'canvas', 'case', 'shared']));
   const [kindFilter, setKindFilter] = useStored<LabelSourceKind | 'all'>('labels.kind', 'all', oneOf<LabelSourceKind | 'all'>(['all', 'user', 'provider', 'agent', 'heuristic']));
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<string | null>(null);

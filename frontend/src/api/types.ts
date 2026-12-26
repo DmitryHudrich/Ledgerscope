@@ -244,6 +244,102 @@ export interface TaintInfo {
   origins?: TaintOrigin[];
   received?: TaintReceived[];
   origins_considered?: number;
+  risk?: TraceRisk;
+}
+
+export type RiskLevel = 'none' | 'low' | 'medium' | 'high' | 'severe';
+export type TaintMethod = 'haircut' | 'fifo' | 'poison';
+
+export interface RiskMark {
+  category: string;
+  name: string;
+  risk: RiskLevel;
+  confidence: number;
+  source: { kind: TagSourceKind; name: string; version: number };
+  note: string;
+  since: number | null;
+  until: number | null;
+}
+
+export interface AddressMarks {
+  address: string;
+  marks: RiskMark[];
+}
+
+export interface ExposureRow {
+  address: string;
+  standing: 'arrived' | 'held' | 'source' | 'opening';
+  amount: string;
+  share_bps: number;
+  hops: number | null;
+  first: number | null;
+  last: number | null;
+}
+
+export interface CategoryShare {
+  category: string;
+  risk: RiskLevel;
+  amount: string;
+  share_bps: number;
+  direct: string;
+  nearest: number | null;
+  addresses: number;
+}
+
+export interface Exposure {
+  direction: TraceDirectionFlow;
+  method: TaintMethod;
+  asset: TaintAsset;
+  total: string;
+  unattributed: string;
+  categories: CategoryShare[];
+  rows: ExposureRow[];
+  rows_total: number;
+}
+
+export interface RiskRule {
+  id: string;
+  title: string;
+  categories: string[];
+  min_risk: RiskLevel | null;
+  direction: 'any' | 'forward' | 'backward';
+  max_hops: number | null;
+  min_share_bps: number;
+  verdict: RiskLevel;
+}
+
+export interface RuleSet {
+  id: string | null;
+  name: string;
+  version: number;
+  rules: RiskRule[];
+  owner: { kind: 'user' | 'team'; id: string; team_name: string | null } | null;
+  created_at: string | null;
+}
+
+export interface RiskVerdict {
+  rule: string;
+  title: string;
+  risk: RiskLevel;
+  direction: TraceDirectionFlow;
+  asset: TaintAsset;
+  amount: string;
+  share_bps: number;
+  nearest: number | null;
+  addresses: string[];
+  grounds: RiskMark[];
+}
+
+export interface TraceRisk {
+  method: TaintMethod;
+  seeds: string[];
+  exposures: Exposure[];
+  compared: Exposure[];
+  marks: AddressMarks[];
+  verdicts: RiskVerdict[];
+  rule_set: RuleSet;
+  unopened: Array<{ address: string; asset: TaintAsset }>;
+  gapped: boolean;
 }
 
 export interface TraceSettings {
@@ -252,6 +348,9 @@ export interface TraceSettings {
   minSharePercent: number;
   maxOrigins: number;
   stops: string[];
+  method: TaintMethod;
+  compare: boolean;
+  ruleSet: string | null;
 }
 
 export interface TraceQuery extends TraceSettings {

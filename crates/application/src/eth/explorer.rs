@@ -20,7 +20,7 @@ use crate::eth::{
     build::{BuildObserver, BuildRun, BuildStage, NoBuilds},
     classificator::EthTxClassificator,
     lowlevel::{LowLevelGraph, LowLevelNode},
-    ports::{ActorResolver, EthTxIndex, EthTxSource},
+    ports::{ActorResolver, EthRpcSource, EthTxIndex, EthTxSource},
     scan::{self, CANCELLED, NoScans, ScanObserver, ScanRun},
     tags::TagEngine,
 };
@@ -400,6 +400,7 @@ pub struct EthExplorer {
     builds: Arc<dyn BuildObserver>,
     tagger: Arc<TagEngine>,
     fill: FillPlan,
+    balances: Option<Arc<dyn EthRpcSource>>,
 }
 
 impl EthExplorer {
@@ -423,6 +424,14 @@ impl EthExplorer {
             builds: Arc::new(NoBuilds),
             fill: FillPlan::default(),
             tagger: Arc::new(TagEngine::standard()),
+            balances: None,
+        }
+    }
+
+    pub fn with_balances(self, balances: Arc<dyn EthRpcSource>) -> Self {
+        Self {
+            balances: Some(balances),
+            ..self
         }
     }
 

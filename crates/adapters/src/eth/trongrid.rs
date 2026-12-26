@@ -39,6 +39,7 @@ pub fn base_url(chain_id: u64) -> Option<Url> {
     Url::parse(raw).ok()
 }
 
+#[derive(Clone)]
 pub struct TronGridScreener {
     client: reqwest::Client,
     base: Url,
@@ -58,6 +59,36 @@ impl TronGridScreener {
         self.base
             .join(path)
             .map_err(|error| ScreenerError::Upstream(format!("bad path {path}: {error}")))
+    }
+
+    pub async fn contract_events(
+        &self,
+        contract: &str,
+        event: Option<&str>,
+        since_ms: u64,
+        until_ms: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<Value>, ScreenerError> {
+        let url = self.url(&format!("v1/contracts/{contract}/events"))?;
+        let mut query = vec![
+            ("limit", limit.min(PAGE_SIZE).to_string()),
+            ("only_confirmed", "true".to_owned()),
+            ("order_by", "block_timestamp,asc".to_owned()),
+            ("min_block_timestamp", since_ms.to_string()),
+        ];
+        if let Some(event) = event {
+            query.push(("event_name", event.to_owned()));
+        }
+        if let Some(until) = until_ms {
+            query.push(("max_block_timestamp", until.to_string()));
+        }
+        let body = self
+            .send(|| self.client.get(url.clone()).query(&query))
+            .await?;
+        body["data"]
+            .as_array()
+            .cloned()
+            .ok_or_else(|| ScreenerError::Upstream("answered without events".to_owned()))
     }
 
     async fn send(

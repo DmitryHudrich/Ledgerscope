@@ -118,7 +118,7 @@ function FieldRow({ me, file, current, scope, source, choice, onChange }: {
             }}
           >
             <option value="use">Map to my field</option>
-            <option value="create" disabled={scope === 'canvas'}>Create a field</option>
+            <option value="create" disabled={scope === 'canvas' || scope === 'case'}>Create a field</option>
             <option value="loose">Keep as an unknown field</option>
             <option value="skip">Skip</option>
           </Select>

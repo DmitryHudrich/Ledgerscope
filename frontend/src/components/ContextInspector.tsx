@@ -15,9 +15,10 @@ import { Fiat, FiatTotal } from './Fiat';
 import { addressName } from '../lib/labelDisplay';
 import type { LinkBridge } from '../lib/bridges';
 
-export function EdgeInspector({ link, bridge, onShowTransactions, groups, onGroup, onHide, onPickTag, onRaw, caseSlot }: {
+export function EdgeInspector({ link, bridge, crossingSlot, onShowTransactions, groups, onGroup, onHide, onPickTag, onRaw, caseSlot }: {
   link: GraphLink;
   bridge?: LinkBridge;
+  crossingSlot?: ReactNode;
   onPickTag?: (key: string) => void;
   onShowTransactions: () => void;
   groups: GraphGroup[];
@@ -39,6 +40,7 @@ export function EdgeInspector({ link, bridge, onShowTransactions, groups, onGrou
             <span>{bridge.flow === 'out' ? 'Left the chain through a bridge' : 'Arrived through a bridge'}</span>{bridge.name && <span data-no-i18n> · {bridge.name}</span>}
           </p>
         )}
+        {bridge && crossingSlot}
         <MetaList>
           <div><dt>From</dt><dd className="font-mono-ui">{addressName(link.source.id, 9, 6)} <CopyAddress address={link.source.id} /></dd></div>
           <div><dt>To</dt><dd className="font-mono-ui">{addressName(link.target.id, 9, 6)} <CopyAddress address={link.target.id} /></dd></div>

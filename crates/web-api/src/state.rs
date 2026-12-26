@@ -11,6 +11,7 @@ use std::{
 use anyhow::Context;
 
 use adapters::account::{Argon2Hasher, PgAccounts, RandomTokens, SecretBox};
+use adapters::eth::crossings::{EvmCrossings, TronCrossings};
 use adapters::eth::{
     Chainlist, ClickhouseTxRepository, Dialect, EtherscanScreener, FleetChain, FleetControl,
     NodeHeader, NodeSurvey, PersonalNodes, PersonalProbe, RawArchive, RawSource, RedisTxCache,
@@ -21,6 +22,7 @@ use adapters::eth::{OnlineLabels, cryptolabel::CryptoLabelFetcher, tronscan::Tro
 use adapters::observe::PgObservations;
 use adapters::quotes::{CbrRates, CoinGeckoPrices, EcbRates, LlamaPrices};
 use adapters::registry::PgRegistry;
+use adapters::risk::PgRisk;
 use application::account::{
     AuthService, CanvasService, CaseService, JournalStore, LabelService, RpcNodeService,
     SharedRpcNode, SharedRpcService, SharedRpcStore, TeamService, User,
@@ -30,6 +32,7 @@ use application::eth::{
     FetchingTxIndex, FillPlan, FxStore, JsonLabelProvider, MemoryQuotes, PriceSource, PriceStore,
     ScanBoard, StoringEthTxSource, ValuationService,
     classificator::FulliestEthTxClassificator,
+    crossings::CrossingFinder,
     native_moves::NativeMoves,
     ports::{
         ActorRepository, AddressScreener, EthRpcSource, EthTxCache, EthTxIndex, EthTxRepository,
@@ -43,6 +46,7 @@ use application::registry::{
     ApiKeyService, AttributionService, CategoryService, ClaimService, ClusterService,
     EntityService, Gate, GraphEntityService, IdentityService,
 };
+use application::risk::{ListingStore, RuleSetService, WatchService, WatchStore};
 use domain::eth::SourceKind;
 use reqwest::{NoProxy, Proxy, Url};
 use time::OffsetDateTime;
@@ -129,6 +133,7 @@ pub struct ChainState {
     meta: ChainMeta,
     explorer: Arc<EthExplorer>,
     rpc: Arc<dyn EthRpcSource>,
+    crossings: Option<Arc<dyn CrossingFinder>>,
     index_repo: Option<Arc<dyn EthTxRepository>>,
     pool: Arc<RpcPool>,
     screener: Option<Arc<dyn AddressScreener>>,
@@ -140,6 +145,14 @@ pub struct ChainState {
 impl ChainState {
     pub fn survey(&self) -> Option<&Arc<NodeSurvey>> {
         self.survey.as_ref()
+    }
+
+    pub fn rpc_source(&self) -> &Arc<dyn EthRpcSource> {
+        &self.rpc
+    }
+
+    pub fn crossings(&self) -> Option<&dyn CrossingFinder> {
+        self.crossings.as_deref()
     }
 
     pub fn rpc(&self) -> &dyn EthRpcSource {
@@ -223,6 +236,14 @@ pub struct Accounts {
     pub correlation: TlsCorrelationConfig,
     pub cookie_secure: bool,
     pub throttle: LoginThrottle,
+    pub risk: Risk,
+}
+
+pub struct Risk {
+    pub listings: Arc<dyn ListingStore>,
+    pub rules: RuleSetService,
+    pub watches: WatchService,
+    pub watch_store: Arc<dyn WatchStore>,
 }
 
 pub struct Registry {
@@ -438,6 +459,7 @@ impl AppState {
             .with_tagger(Arc::new(TagEngine::of_chain(chain_id)))
             .with_scans(scans.for_chain(chain_id))
             .with_builds(builds.for_chain(chain_id))
+            .with_balances(rpc_source.clone())
             .with_fill(FillPlan {
                 window_blocks: config.indexer.window_blocks.max(1),
                 parallel_windows: config.indexer.parallel_windows,
@@ -453,6 +475,7 @@ impl AppState {
                 ChainState {
                     meta,
                     explorer,
+                    crossings: crossings(config, chain_id, &http_client, &rpc_source),
                     rpc: rpc_source,
                     index_repo,
                     pool,
@@ -469,7 +492,7 @@ impl AppState {
             chains.len()
         );
 
-        Ok(Self {
+        let state = Self {
             chains: Arc::new(chains),
             default_chain,
             accounts: {
@@ -489,7 +512,14 @@ impl AppState {
             started_at: OffsetDateTime::now_utc(),
             screener_max_events: config.screener.max_events,
             valuations: valuations(config, &http_client, shared.repository.as_ref()),
-        })
+        };
+        crate::risk::start(
+            &state,
+            &config.risk,
+            tron_grid(config, tron::TRON_MAINNET, &http_client),
+            &http_client,
+        );
+        Ok(state)
     }
 
     pub fn valuations(&self) -> Option<&ValuationService> {
@@ -649,13 +679,38 @@ fn screener(
         )
         .map(|screener| Arc::new(screener) as Arc<dyn AddressScreener>);
     }
-    let base = trongrid::base_url(meta.chain_id)?;
+    tron_grid(config, meta.chain_id, http_client)
+        .map(|screener| Arc::new(screener) as Arc<dyn AddressScreener>)
+}
+
+fn tron_grid(
+    config: &Config,
+    chain_id: u64,
+    http_client: &reqwest::Client,
+) -> Option<TronGridScreener> {
+    let base = trongrid::base_url(chain_id)?;
     let key = config.screener.trongrid_api_key.trim();
-    Some(Arc::new(TronGridScreener::new(
+    Some(TronGridScreener::new(
         http_client.clone(),
         base,
         (!key.is_empty()).then(|| key.to_owned()),
-    )))
+    ))
+}
+
+fn crossings(
+    config: &Config,
+    chain_id: u64,
+    http_client: &reqwest::Client,
+    rpc: &Arc<dyn EthRpcSource>,
+) -> Option<Arc<dyn CrossingFinder>> {
+    if tron::is_tron(chain_id) {
+        if chain_id != tron::TRON_MAINNET || !config.screener.enabled {
+            return None;
+        }
+        return tron_grid(config, chain_id, http_client)
+            .map(|grid| Arc::new(TronCrossings::new(grid)) as Arc<dyn CrossingFinder>);
+    }
+    Some(Arc::new(EvmCrossings::new(rpc.clone())))
 }
 
 fn sources(
@@ -1007,7 +1062,14 @@ async fn accounts(
     let registry_store = Arc::new(PgRegistry::new(store.pool().clone()));
     let registry = Registry::new(registry_store.clone(), store.clone(), &config.registry);
     let gate = registry.gate.clone();
+    let risk_store = Arc::new(PgRisk::new(store.pool().clone()));
     let accounts = Arc::new(Accounts {
+        risk: Risk {
+            listings: risk_store.clone(),
+            rules: RuleSetService::new(risk_store.clone(), gate.clone()),
+            watches: WatchService::new(risk_store.clone()),
+            watch_store: risk_store,
+        },
         registry,
         api_keys: ApiKeyService::new(registry_store, tokens.clone(), config.registry.max_api_keys),
         auth: AuthService::new(
@@ -1019,7 +1081,13 @@ async fn accounts(
             config.registration,
         ),
         teams: TeamService::new(store.clone(), store.clone()),
-        cases: CaseService::new(store.clone(), store.clone(), store.clone(), store.clone()),
+        cases: CaseService::new(
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            store.clone(),
+        ),
         journal: store.clone(),
         canvases: CanvasService::new(
             store.clone(),

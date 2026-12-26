@@ -4,6 +4,7 @@ mod dto;
 mod journal;
 mod local_agent;
 mod openapi;
+mod risk;
 mod routes;
 mod state;
 

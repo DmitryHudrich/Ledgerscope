@@ -12,14 +12,14 @@ use alloy::{
     rpc::{
         client::{BatchRequest, ClientBuilder},
         json_rpc::{RpcRecv, RpcSend},
-        types::{TransactionInput, TransactionRequest},
+        types::{Filter, TransactionInput, TransactionRequest},
     },
     serde::WithOtherFields,
 };
-use alloy_primitives::{Bytes, TxHash, U256};
+use alloy_primitives::{Address, Bytes, TxHash, U256};
 use application::{
     BoxStream,
-    eth::ports::{EthRpcSource, EthTxSource},
+    eth::ports::{EthRpcSource, EthTxSource, FoundLog, LogQuery},
 };
 use domain::eth::{BlockRef, EthAddress, EthReceipt, MinedTx, NativeMove};
 use futures::{StreamExt, TryStreamExt};
@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 
 pub const DEFAULT_RATE_LIMIT_RPS: u32 = 15;
 
+const BALANCE_OF: [u8; 4] = [0x70, 0xa0, 0x82, 0x31];
 pub const DEFAULT_BATCH_BLOCKS: usize = 10;
 const CHUNKS_PER_NODE: usize = 2;
 const MIN_CHUNKS_IN_FLIGHT: usize = 4;
@@ -344,6 +345,77 @@ impl EthRpcSource for RpcTxSource {
             .block_id(block_id(block))
             .await
             .map_err(|error| io::Error::other(format!("eth_getCode failed: {error}")))
+    }
+
+    async fn balance_at(
+        &self,
+        owner: &EthAddress,
+        token: Option<&EthAddress>,
+        block: u64,
+    ) -> Result<Option<U256>, io::Error> {
+        let Some(token) = token else {
+            return self
+                .provider
+                .get_balance(owner.address())
+                .number(block)
+                .await
+                .map(Some)
+                .map_err(|error| io::Error::other(format!("eth_getBalance failed: {error}")));
+        };
+        let mut data = Vec::with_capacity(36);
+        data.extend_from_slice(&BALANCE_OF);
+        data.extend_from_slice(&[0; 12]);
+        data.extend_from_slice(owner.address().as_slice());
+        let answer = self.call(token, &data, BlockRef::Number(block)).await?;
+        Ok((answer.len() == 32).then(|| U256::from_be_slice(&answer)))
+    }
+
+    async fn logs(&self, query: &LogQuery) -> Result<Option<Vec<FoundLog>>, io::Error> {
+        let mut filter = Filter::new()
+            .from_block(query.from_block)
+            .to_block(query.to_block);
+        if !query.addresses.is_empty() {
+            filter = filter.address(
+                query
+                    .addresses
+                    .iter()
+                    .map(|address| Address::from(**address.address()))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        if !query.events.is_empty() {
+            filter = filter.event_signature(query.events.clone());
+        }
+        if let Some(topic) = query.topic {
+            filter = filter.topic1(topic);
+        }
+        let found = self
+            .provider
+            .get_logs(&filter)
+            .await
+            .map_err(|error| io::Error::other(format!("eth_getLogs failed: {error}")))?;
+        Ok(Some(
+            found
+                .iter()
+                .filter(|log| !log.removed)
+                .filter_map(|log| {
+                    Some(FoundLog {
+                        log: parse::log(log),
+                        block: log.block_number?,
+                        tx_hash: log.transaction_hash?,
+                    })
+                })
+                .collect(),
+        ))
+    }
+
+    async fn block_time(&self, block: u64) -> Result<Option<u64>, io::Error> {
+        let found = self
+            .provider
+            .get_block_by_number(BlockNumberOrTag::Number(block))
+            .await
+            .map_err(|error| io::Error::other(format!("eth_getBlockByNumber failed: {error}")))?;
+        Ok(found.map(|block| block.header.timestamp))
     }
 
     async fn receipt(&self, tx_hash: &TxHash) -> Result<Option<EthReceipt>, io::Error> {

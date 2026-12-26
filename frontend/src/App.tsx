@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { ApiError, RpcConfirmationRequired, canvasContext, fetchChains, fetchCoverage, fetchGraph, fetchHead, fetchHistogram, fetchTaint, setCanvasContext } from './api/client';
-import { accountApi, canvasApi, isUserLabelSource, labelApi, type SourcedLabel, type CanvasInfo, type CanvasVersion, type Me, type OwnerRequest, type UserLabel } from './api/account';
+import { ApiError, RpcConfirmationRequired, canvasContext, currentCanvasContext, fetchChains, fetchCoverage, fetchGraph, fetchHead, fetchHistogram, fetchInterplayScan, fetchTaint, setCanvasContext } from './api/client';
+import { accountApi, canEditCanvas, canvasApi, isUserLabelSource, labelApi, type SourcedLabel, type CanvasInfo, type CanvasVersion, type Me, type OwnerRequest, type UserLabel } from './api/account';
 import type {
   AddressLabel,
   ChainInfo,
@@ -14,6 +14,8 @@ import type {
   RpcConfirmation,
   TraceSettings,
 } from './api/types';
+import { BridgeCrossing } from './components/BridgeCrossing';
+import { RiskPanel } from './components/RiskPanel';
 import { TraceDialog } from './components/TraceDialog';
 import { SmartImportPanel } from './components/SmartImportPanel';
 import { EntitiesPanel, InterplayPanel } from './components/EntityPanels';
@@ -67,6 +69,7 @@ import { LabelSourcesPanel } from './components/account/LabelSourcesPanel';
 import { LabelTable } from './components/labels/LabelTable';
 import { TasksPanel } from './components/tasks/TasksPanel';
 import { CasePanel } from './components/cases/CasePanel';
+import { CaseScreen } from './components/cases/CaseScreen';
 import { TargetComments } from './components/cases/Comments';
 import { useCase } from './lib/useCase';
 import { RawPanel, type RawFocus } from './components/raw/RawPanel';
@@ -145,6 +148,7 @@ import { flag, useStored, useStoredSet, type Parse } from './lib/stored';
 import { clearLayout, readLayout, useLayoutWriter } from './lib/layoutStore';
 
 const INITIAL_SELECTION: BlockBounds = { from: 21_000_000, to: 21_000_010 };
+const SCAN_DEPTH = 2;
 const FALLBACK_LIMITS = { maxDepth: 5, maxRoots: 64, maxBlocks: Number.POSITIVE_INFINITY };
 const HEAD_WINDOW = 100;
 const NO_EDGES: GraphEdge[] = [];
@@ -166,6 +170,7 @@ const WORKSPACE_ICONS: Record<WorkspacePanel, React.ReactNode> = {
   draw: <IconSettings />,
   entities: <IconBuilding />,
   interplay: <IconUsers />,
+  risk: <IconPulse />,
   registry: <IconBuilding />,
   claims: <IconInbox />,
   case: <IconFolder />,
@@ -364,7 +369,7 @@ function setUrlParam(name: string, value: string | null) {
   window.history.replaceState(null, '', url);
 }
 
-const LABEL_ORDER: Record<UserLabel['owner']['kind'], number> = { canvas: 0, user: 1, team: 2, global: 3 };
+const LABEL_ORDER: Record<UserLabel['owner']['kind'], number> = { canvas: 0, case: 1, user: 2, team: 3, global: 4 };
 
 function labelSource(label: UserLabel): string {
   if (label.owner.kind === 'team') return `team:${label.owner.team_name ?? ''}`;
@@ -665,12 +670,29 @@ export default function App() {
   const [publicView, setPublicView] = useState(false);
   const openCase = useCase(publicView ? null : account.me, canvas);
   const contextCanvas = publicView ? null : canvas?.id ?? null;
-  const contextWritable = canvas !== null && canvas.access !== 'view';
+  const contextWritable = canvas !== null && canEditCanvas(canvas);
+  const contextCase = publicView ? null : canvas?.case_id ?? null;
+  const [caseRight, setCaseRight] = useState<{ id: string; writable: boolean } | null>(null);
+  const contextCaseWritable = contextCase !== null && caseRight?.id === contextCase && caseRight.writable;
+  const shownContext = useRef<string | null>(null);
   useEffect(() => {
-    const moved = canvasContext() !== contextCanvas;
-    setCanvasContext(contextCanvas, contextWritable);
+    const key = `${contextCanvas}|${contextCase}`;
+    const moved = canvasContext() !== contextCanvas || shownContext.current !== key;
+    shownContext.current = key;
+    setCanvasContext(contextCanvas, contextWritable, contextCase, contextCaseWritable);
     if (moved) registryChanged();
-  }, [contextCanvas, contextWritable]);
+  }, [contextCanvas, contextCase, contextCaseWritable, contextWritable]);
+  useEffect(() => {
+    const data = openCase.data;
+    if (!data) return;
+    const { info } = data;
+    if (info.id === contextCase) setCaseRight({ id: info.id, writable: info.access !== 'view' && info.status !== 'closed' });
+    setCanvas((current) => {
+      const listed = data.canvases.find((item) => item.id === current?.id);
+      return current && listed && listed.frozen !== current.frozen ? { ...current, frozen: listed.frozen } : current;
+    });
+  }, [contextCase, openCase.data]);
+  const [caseScreen, setCaseScreen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -842,6 +864,10 @@ export default function App() {
   const visibleEdges = useMemo(
     () => (!visibleResponse ? NO_EDGES : folding && plainResponse ? [...visibleResponse.edges, ...plainResponse.edges] : visibleResponse.edges),
     [folding, plainResponse, visibleResponse],
+  );
+  const chainEdges = useMemo(
+    () => (plainResponse ? withoutTxs(plainResponse, hidden.txs).edges : NO_EDGES),
+    [hidden.txs, plainResponse],
   );
   useFiatRequest(chainId, visibleEdges);
   const judge = useFiatFloor(chainId, visibleEdges, filters.minFiat);
@@ -1608,6 +1634,7 @@ export default function App() {
       setResponse((current) => (current ? withoutTaint(current) : current));
       setTaintLayer((current) => mergeTraces(current, layer));
       setShowTaint(true);
+      if (layer.taint?.risk) openPanel('risk');
       setIncrementalLayoutVersion((version) => version + 1);
       const flows = layer.taint?.flows.length ?? 0;
       const origins = layer.taint?.origins?.length ?? 0;
@@ -1622,7 +1649,23 @@ export default function App() {
     } finally {
       setTracing(false);
     }
-  }, [chainId, limits.maxDepth, ranges, selection, tracing]);
+  }, [chainId, limits.maxDepth, openPanel, ranges, selection, tracing]);
+
+  const scanInterplay = useCallback((members: string[]) => {
+    const wanted = members.slice(0, limits.maxRoots);
+    return fetchInterplayScan({
+      chain: chainId ?? undefined,
+      roots: wanted.map((address) => ({ address, depth: Math.min(SCAN_DEPTH, limits.maxDepth) })),
+      from_block: Math.min(selection.from, selection.to),
+      to_block: Math.max(selection.from, selection.to),
+      ranges: ranges.map((range) => ({
+        from_block: Math.min(range.from, range.to),
+        to_block: Math.max(range.from, range.to),
+        source: range.source ?? 'auto',
+        exact: range.exact ?? false,
+      })),
+    }).then((scan) => ({ scan, left: members.length - wanted.length }));
+  }, [chainId, limits.maxDepth, limits.maxRoots, ranges, selection]);
 
   const clearTaint = useCallback(() => {
     setTaintLayer(null);
@@ -2195,10 +2238,10 @@ export default function App() {
   }, []);
 
   const openCanvas = useCallback(async (id: string, at?: string): Promise<boolean> => {
-    const before = canvasContext();
+    const before = currentCanvasContext();
     try {
       const opened = await canvasApi.open(id, at);
-      setCanvasContext(opened.canvas.id, opened.canvas.access !== 'view');
+      setCanvasContext(opened.canvas.id, canEditCanvas(opened.canvas), opened.canvas.case_id);
       const document = parseDocument(opened.document);
       viewedVersion.current = at ? { canvas: opened.canvas.id, at } : null;
       adoptLayout(at ? `${opened.canvas.id}@${at}` : opened.canvas.id, document, Date.parse(opened.opened?.created_at ?? opened.canvas.updated_at));
@@ -2219,7 +2262,7 @@ export default function App() {
       if (account.me) writeLastCanvas(account.me.user.id, opened.canvas.id);
       return true;
     } catch (cause) {
-      setCanvasContext(before);
+      setCanvasContext(before?.id ?? null, before?.writable, before?.caseId, before?.caseWritable);
       setNotice(`Could not open the canvas: ${errorText(cause)}`);
       return false;
     }
@@ -2231,7 +2274,7 @@ export default function App() {
       setDialog('auth');
       return;
     }
-    if (!canvas || canvas.access === 'view') {
+    if (!canvas || !canEditCanvas(canvas)) {
       setSaveError(null);
       setDialog('save');
       return;
@@ -2389,7 +2432,7 @@ export default function App() {
   }, [canvas, canvasState, publicView, response, roots.length]);
 
   const autosave = useCallback(async () => {
-    if (!canvas || canvas.access === 'view' || publicView || saving) return;
+    if (!canvas || !canEditCanvas(canvas) || publicView || saving) return;
     const print = currentPrint;
     if (print === savedPrint || print === autosavedPrint.current) return;
     try {
@@ -2421,12 +2464,16 @@ export default function App() {
     if (unsaved()) await autosaveRef.current();
     return !unsaved() || window.confirm('Your canvas has changes that are not saved or autosaved yet. Open another one anyway?');
   };
-  const openCaseCanvas = async (id: string, focus: string | null) => {
+  const openCaseCanvas = async (id: string, focus: string | null): Promise<boolean> => {
     if (id !== canvas?.id) {
-      if (!(await leaveCanvas()) || !(await openCanvas(id))) return;
+      if (!(await leaveCanvas()) || !(await openCanvas(id))) return false;
     }
     if (focus) setCaseFocus({ canvas: id, target: focus.toLowerCase() });
+    return true;
   };
+  const handedOver = useCallback((changed: CanvasInfo) => {
+    setCanvas((current) => (current?.id === changed.id ? { ...current, owner: changed.owner, access: changed.access, version: changed.version } : current));
+  }, []);
   const placeCanvas = useCallback((id: string, caseId: string | null) => {
     setCanvas((current) => (current?.id === id ? { ...current, case_id: caseId } : current));
   }, []);
@@ -2447,6 +2494,7 @@ export default function App() {
   }, [canvas?.id, caseFocus, model, select, selectLink]);
 
   const signedOut = useCallback(() => {
+    setCaseScreen(false);
     account.setMe(null);
     setDialog(null);
     detachCanvas();
@@ -2548,6 +2596,7 @@ export default function App() {
       list.push(
         { id: 'canvases', group: 'Account', title: 'Browse canvases', run: () => accountAction('canvases') },
         { id: 'case', group: 'Account', title: 'Case', run: () => accountAction('case') },
+        { id: 'case-screen', group: 'Account', title: 'All cases and the case map', run: () => setCaseScreen(true) },
         { id: 'save', group: 'Account', title: 'Save canvas', run: () => setDialog('save') },
         { id: 'teams', group: 'Account', title: 'Teams', run: () => accountAction('teams') },
         { id: 'labels', group: 'Account', title: 'Labels', run: () => accountAction('labels') },
@@ -2567,7 +2616,7 @@ export default function App() {
     }
     const paletteHotkeys: Record<string, HotkeyId> = {
       undo: 'undo', redo: 'redo', theme: 'theme', monitor: 'monitor', 'zoom-in': 'zoom-in', 'zoom-out': 'zoom-out', flow: 'flow', unpin: 'unpin',
-      'export-png': 'export-png', 'export-json': 'export-json', canvases: 'canvases', case: 'case', save: 'save', teams: 'teams',
+      'export-png': 'export-png', 'export-json': 'export-json', canvases: 'canvases', case: 'case', 'case-screen': 'case-screen', save: 'save', teams: 'teams',
       labels: 'labels-mine', entities: 'entities', claims: 'claims', registry: 'registry', rpc: 'rpc', tls: 'tls-deanon',
     };
     return list.map((command) => {
@@ -2796,7 +2845,7 @@ export default function App() {
     ['pencil', 'Pencil', <IconPencil key="pencil" />, 'P'],
   ];
   const labelCycle: Record<LabelMode, LabelMode> = { auto: 'all', all: 'none', none: 'auto' };
-  const editable = !canvas || canvas.access !== 'view';
+  const editable = !canvas || canEditCanvas(canvas);
   const canvasStatus = autosaveFailed
     ? 'autosave failed'
     : saveState === 'saving'
@@ -2823,11 +2872,11 @@ export default function App() {
       id: 'investigate',
       label: 'Investigate',
       icon: <IconSearch />,
-      active: openPanels.includes('case') || openPanels.includes('addresses') || openPanels.includes('advanced') || openPanels.includes('timeline') || openPanels.includes('filters') || openPanels.includes('groups') || openPanels.includes('entities') || openPanels.includes('registry') || openPanels.includes('claims') || openPanels.includes('labelsrc') || openPanels.includes('interplay') || openPanels.includes('smartimport'),
+      active: openPanels.includes('case') || openPanels.includes('addresses') || openPanels.includes('advanced') || openPanels.includes('timeline') || openPanels.includes('filters') || openPanels.includes('groups') || openPanels.includes('entities') || openPanels.includes('registry') || openPanels.includes('claims') || openPanels.includes('labelsrc') || openPanels.includes('interplay') || openPanels.includes('risk') || openPanels.includes('smartimport'),
       badge: filterActivity.activeFilterCount + groups.length + (removedNodeIds.size > 0 || hiddenTxs.size > 0 ? 1 : 0),
       items: [
         ...(accountOn && account.me && !publicView
-          ? [panelItem('case', 'Case', <IconFolder />, { keys: hotkeyLabel('case'), badge: openCase.data?.info.open_checks ?? 0 }), 'separator'] as RailEntry[]
+          ? [panelItem('case', 'Case', <IconFolder />, { keys: hotkeyLabel('case'), badge: openCase.data?.info.open_checks ?? 0 }), { id: 'case-screen', label: 'All cases', icon: <IconFolder />, keys: hotkeyLabel('case-screen'), active: caseScreen, onClick: () => setCaseScreen(true) }, 'separator'] as RailEntry[]
           : []),
         panelItem('addresses', 'Addresses', <IconSearch />),
         ...(screenerChain
@@ -2847,6 +2896,7 @@ export default function App() {
               panelItem('interplay', 'Interplay', <IconUsers />),
             ] as RailEntry[]
           : []),
+        panelItem('risk', 'Risk and exposure', <IconPulse />, { badge: (taintLayer ?? response)?.taint?.risk?.verdicts.length ?? 0 }),
         'separator',
         { id: 'find', label: 'Find wallet', icon: <IconSearch />, keys: hotkeyLabel('find'), disabled: !hasGraph, onClick: () => setCanvasSearchOpen(true) },
         {
@@ -2935,7 +2985,7 @@ export default function App() {
           header: publicView
             ? 'Read-only shared canvas'
             : canvas
-              ? `${canvas.title} · v${canvas.version}${canvasStatus ? ` · ${canvasStatus}` : ''}${canvas.access === 'view' ? ' · view only' : ''}`
+              ? `${canvas.title} · v${canvas.version}${canvasStatus ? ` · ${canvasStatus}` : ''}${canvas.frozen ? ' · case closed, read only' : canvas.access === 'view' ? ' · view only' : ''}`
               : 'Unsaved canvas',
           items: publicView
             ? [{ id: 'new', label: 'New empty canvas', icon: <IconNewCanvas />, onClick: newEmptyCanvas } as RailEntry]
@@ -3081,7 +3131,8 @@ export default function App() {
       interplayPanel={panel === 'interplay' && (
         <InterplayPanel
           chainId={chainId}
-          edges={visibleResponse?.edges ?? []}
+          edges={chainEdges}
+          onScan={scanInterplay}
           signedIn={!!account.me && !publicView}
           entityMembers={entityMembers}
           onHighlight={highlightAddresses}
@@ -3099,7 +3150,17 @@ export default function App() {
         />
       )}
       casePanel={panel === 'case' && account.me && !publicView && (
-        <CasePanel me={account.me} current={openCase} canvas={canvas} chains={chains} onOpenCanvas={(id, focus) => void openCaseCanvas(id, focus)} onPlaced={placeCanvas} />
+        <CasePanel me={account.me} current={openCase} canvas={canvas} chains={chains} onOpenCanvas={(id, focus) => void openCaseCanvas(id, focus)} onPlaced={placeCanvas} onHandedOver={handedOver} onScreen={() => setCaseScreen(true)} chainId={chainId} selected={selectedAddressIds} />
+      )}
+      riskPanel={panel === 'risk' && (
+        <RiskPanel
+          taint={(taintLayer ?? response)?.taint ?? null}
+          edges={(taintLayer ?? response)?.edges ?? []}
+          me={publicView ? null : account.me}
+          chainId={chainId}
+          selected={selectedAddressIds}
+          onHighlight={highlightAddresses}
+        />
       )}
       claimsPanel={panel === 'claims' && account.me && <ClaimsPanel me={account.me} onOpenEntity={openEntity} />}
       labelSourcesPanel={panel === 'labelsrc' && account.me && <LabelSourcesPanel chains={chains} chainId={chainId} canvasAddresses={canvasAddresses} selectedAddresses={selectedAddressIds} labelFetch={labelFetch} />}
@@ -3357,6 +3418,7 @@ export default function App() {
         <EdgeInspector
           link={selectedLink}
           bridge={shownBridgeLinks.get(selectedLink.id)}
+          crossingSlot={chainId !== null && !publicView && <BridgeCrossing key={selectedLink.id} chainId={chainId} chains={chains} txs={selectedLink.txs} />}
           groups={groups}
           onGroup={(target) => groupItems(target, [], selectedLink.txs.map((tx) => tx.tx_hash))}
           onHide={() => hideTxs(selectedLink.txs.map((tx) => tx.tx_hash))}
@@ -3771,7 +3833,7 @@ export default function App() {
   const togglePanelHotkey = (id: WorkspacePanel) => () => toggleWindow(id, openPanels.includes(id), () => openPanel(id), () => closePanel(id));
   const cycleLabels = () => setLabelMode(labelCycle[labelMode]);
   const accountHotkey = (action: AccountAction, enabled = true) => (accountOn && account.me && enabled ? () => accountAction(action) : undefined);
-  const canTravel = !dialog && !reportMode && !shareTarget;
+  const canTravel = !caseScreen && !dialog && !reportMode && !shareTarget;
   const candidates: Array<[HotkeyId, (() => void) | undefined]> = [
     ['undo', canTravel ? undo : undefined],
     ['redo', canTravel ? redo : undefined],
@@ -3810,6 +3872,7 @@ export default function App() {
     ['entities', accountHotkey('entities')],
     ['claims', accountHotkey('claims')],
     ['registry', accountHotkey('registry')],
+    ['case-screen', accountOn && account.me && !publicView ? () => setCaseScreen((open) => !open) : undefined],
     ['labels-mine', accountHotkey('labels')],
     ['teams', accountHotkey('teams')],
     ['rpc', accountHotkey('rpc', !!account.config?.personal_rpc)],
@@ -3854,6 +3917,7 @@ export default function App() {
             owner={publicView ? new Map() : graphEntities.owner}
             groups={groups}
             links={publicView ? [] : graphEntities.data?.links ?? []}
+            risk={(taintLayer ?? response)?.taint?.risk ?? null}
             author={account.me?.user.name ?? ''}
             snapshot={(addresses, entities) => graph.current?.snapshot((id) => addresses.has(id) || (isSwapNode(id) && [...(model.neighbors.get(id) ?? [])].some((near) => addresses.has(near) || entities.has(entityIdOf(near) ?? ''))) || (isEntityNode(id) && entities.has(entityIdOf(id) ?? ''))) ?? null}
             onClose={() => setReportMode(null)}
@@ -3958,6 +4022,19 @@ export default function App() {
         )}
       </DockArea>
 
+      {caseScreen && account.me && !publicView && (
+        <CaseScreen
+          me={account.me}
+          current={openCase}
+          canvas={canvas}
+          chains={chains}
+          onOpenCanvas={(id, focus) => void openCaseCanvas(id, focus).then((opened) => opened && setCaseScreen(false))}
+          onPlaced={placeCanvas}
+          onHandedOver={handedOver}
+          notice={notice}
+          onClose={() => setCaseScreen(false)}
+        />
+      )}
       {dialog === 'auth' && account.config && (
         <AuthDialog registrationOpen={account.config.registration_open} onSignedIn={signedIn} onClose={() => setDialog(null)} />
       )}
@@ -4044,6 +4121,7 @@ export default function App() {
           initial={traceSettings}
           maxDepth={limits.maxDepth}
           busy={tracing}
+          signedIn={!!account.me && !publicView}
           onTrace={(settings) => void runTrace(traceSeeds, settings)}
           onClose={() => setTraceSeeds(null)}
         />

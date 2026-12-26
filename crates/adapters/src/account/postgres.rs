@@ -30,22 +30,45 @@ use crate::registry::{
     scope_columns, scope_of, seen_shared, share_ids, shared_teams, viewer_teams, viewer_user,
 };
 
-const CANVAS_PURGE: [&str; 9] = [
-    "delete from identity_claims where canvas_id = $1",
-    "delete from identity_facts where canvas_id = $1 \
-     or entity_id in (select id from registry_entities where canvas_id = $1) \
-     or field_id in (select id from identity_fields where canvas_id = $1)",
-    "delete from identity_relations where canvas_id = $1",
-    "delete from registry_attributions where canvas_id = $1 \
-     or entity_id in (select id from registry_entities where canvas_id = $1) \
-     or cluster_id in (select id from registry_clusters where canvas_id = $1)",
-    "delete from registry_cluster_members where scope = $1 \
-     or cluster_id in (select id from registry_clusters where canvas_id = $1)",
-    "delete from registry_clusters where canvas_id = $1",
-    "delete from registry_entities where canvas_id = $1",
-    "delete from registry_operations where canvas_id = $1",
-    "delete from identity_fields where canvas_id = $1",
-];
+fn purge_statements(layer: &str) -> [String; 9] {
+    let entities = format!("select id from registry_entities where {layer} = $1");
+    let clusters = format!("select id from registry_clusters where {layer} = $1");
+    let fields = format!("select id from identity_fields where {layer} = $1");
+    [
+        format!("delete from identity_claims where {layer} = $1"),
+        format!(
+            "delete from identity_facts where {layer} = $1 or entity_id in ({entities}) \
+             or field_id in ({fields})"
+        ),
+        format!("delete from identity_relations where {layer} = $1"),
+        format!(
+            "delete from registry_attributions where {layer} = $1 or entity_id in ({entities}) \
+             or cluster_id in ({clusters})"
+        ),
+        format!(
+            "delete from registry_cluster_members where scope = $1 or cluster_id in ({clusters})"
+        ),
+        format!("delete from registry_clusters where {layer} = $1"),
+        format!("delete from registry_entities where {layer} = $1"),
+        format!("delete from registry_operations where {layer} = $1"),
+        format!("delete from identity_fields where {layer} = $1"),
+    ]
+}
+
+pub(crate) async fn purge_layer(
+    tx: &mut Transaction<'static, Postgres>,
+    layer: &'static str,
+    id: Uuid,
+) -> Result<(), io::Error> {
+    for statement in purge_statements(layer) {
+        sqlx::query(AssertSqlSafe(statement))
+            .bind(id)
+            .execute(&mut **tx)
+            .await
+            .map_err(failed)?;
+    }
+    Ok(())
+}
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
@@ -55,7 +78,7 @@ const CANVAS_COLUMNS: &str = "c.id, c.owner_user_id, c.owner_team_id, c.title, c
 const VERSION_COLUMNS: &str = "v.id, v.canvas_id, v.kind, v.label, v.chain_id, v.canvas_version, \
      v.created_by, u.name as author, v.created_at";
 
-const LABEL_SELECT: &str = "select l.id, l.owner_user_id, l.owner_team_id, l.canvas_id, l.chain_id, \
+const LABEL_SELECT: &str = "select l.id, l.owner_user_id, l.owner_team_id, l.canvas_id, l.case_id, l.chain_id, \
      l.address, l.value, l.note, l.source_kind, l.source_name, l.source_ref, l.confidence, l.evidence, l.created_by, l.created_at, l.updated_at, t.name as team_name, \
      coalesce((select json_agg(json_build_object('id', s.id, 'name', s.name) order by lower(s.name)) \
      from teams s where s.id = any(l.shared_team_ids)), '[]'::json) as shared_teams \
@@ -166,7 +189,7 @@ pub(crate) fn role_of(raw: Option<String>) -> Result<Option<TeamRole>, io::Error
         .transpose()
 }
 
-fn share_of(raw: Option<String>) -> Result<Option<ShareAccess>, io::Error> {
+pub(crate) fn share_of(raw: Option<String>) -> Result<Option<ShareAccess>, io::Error> {
     raw.map(|raw| ShareAccess::from_str(&raw).map_err(corrupt))
         .transpose()
 }
@@ -241,6 +264,8 @@ pub(crate) fn record_of(row: &PgRow) -> Result<CanvasRecord, io::Error> {
         team_name: row.try_get("team_name").map_err(failed)?,
         team_role: role_of(row.try_get("team_role").map_err(failed)?)?,
         share: share_of(row.try_get("share").map_err(failed)?)?,
+        case_guest: share_of(row.try_get("case_guest").map_err(failed)?)?,
+        frozen: row.try_get("frozen").map_err(failed)?,
     })
 }
 
@@ -626,13 +651,24 @@ impl TeamStore for PgAccounts {
         user: UserId,
         role: TeamRole,
     ) -> Result<(), StoreError> {
+        let mut tx = self.begin().await?;
         sqlx::query("insert into team_members (team_id, user_id, role) values ($1, $2, $3)")
             .bind(team.uuid())
             .bind(user.uuid())
             .bind(role.as_str())
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
             .map_err(|error| stored(error, "this user is already in the team"))?;
+        sqlx::query(
+            "delete from case_guests g using cases k \
+             where k.id = g.case_id and k.owner_team_id = $1 and g.user_id = $2",
+        )
+        .bind(team.uuid())
+        .bind(user.uuid())
+        .execute(&mut *tx)
+        .await
+        .map_err(failed)?;
+        tx.commit().await.map_err(failed)?;
         Ok(())
     }
 
@@ -700,11 +736,14 @@ impl TeamStore for PgAccounts {
 
 pub(crate) fn canvas_select(filter: &str) -> String {
     format!(
-        "select {CANVAS_COLUMNS}, t.name as team_name, m.role as team_role, s.access as share \
+        "select {CANVAS_COLUMNS}, t.name as team_name, m.role as team_role, s.access as share, \
+         g.access as case_guest, coalesce(k.status = 'closed', false) as frozen \
          from canvases c \
          left join teams t on t.id = c.owner_team_id \
          left join team_members m on m.team_id = c.owner_team_id and m.user_id = $1 \
          left join canvas_shares s on s.canvas_id = c.id and s.user_id = $1 \
+         left join cases k on k.id = c.case_id \
+         left join case_guests g on g.case_id = c.case_id and g.user_id = $1 \
          where {filter}"
     )
 }
@@ -769,7 +808,10 @@ impl CanvasStore for PgAccounts {
     async fn list(&self, viewer: UserId) -> Result<Vec<CanvasRecord>, io::Error> {
         sqlx::query(AssertSqlSafe(format!(
             "{} order by c.updated_at desc",
-            canvas_select("c.owner_user_id = $1 or m.user_id is not null or s.user_id is not null")
+            canvas_select(
+                "c.owner_user_id = $1 or m.user_id is not null or s.user_id is not null \
+                 or g.user_id is not null"
+            )
         )))
         .bind(viewer.uuid())
         .fetch_all(&self.pool)
@@ -826,13 +868,7 @@ impl CanvasStore for PgAccounts {
 
     async fn delete(&self, id: CanvasId) -> Result<(), io::Error> {
         let mut tx = self.pool.begin().await.map_err(failed)?;
-        for statement in CANVAS_PURGE {
-            sqlx::query(statement)
-                .bind(id.uuid())
-                .execute(&mut *tx)
-                .await
-                .map_err(failed)?;
-        }
+        purge_layer(&mut tx, "canvas_id", id.uuid()).await?;
         sqlx::query("delete from canvases where id = $1")
             .bind(id.uuid())
             .execute(&mut *tx)
@@ -840,6 +876,21 @@ impl CanvasStore for PgAccounts {
             .map_err(failed)?;
         tx.commit().await.map_err(failed)?;
         Ok(())
+    }
+
+    async fn hand_over(&self, id: CanvasId, from: UserId, to: TeamId) -> Result<bool, io::Error> {
+        Ok(sqlx::query(
+            "update canvases set owner_user_id = null, owner_team_id = $3, updated_at = now() \
+             where id = $1 and owner_user_id = $2 and case_id is null",
+        )
+        .bind(id.uuid())
+        .bind(from.uuid())
+        .bind(to.uuid())
+        .execute(&self.pool)
+        .await
+        .map_err(failed)?
+        .rows_affected()
+            > 0)
     }
 
     async fn shares(&self, id: CanvasId) -> Result<Vec<CanvasShare>, io::Error> {
@@ -1404,18 +1455,18 @@ impl LabelStore for PgAccounts {
     }
 
     async fn insert(&self, label: &UserLabel) -> Result<(), StoreError> {
-        let (owner_user, owner_team, owner_canvas) = scope_columns(label.scope);
+        let columns = scope_columns(label.scope);
         let mut tx = self.begin().await?;
         sqlx::query(
             "insert into labels (id, owner_user_id, owner_team_id, canvas_id, chain_id, address, \
              value, note, source_kind, source_name, source_ref, created_by, created_at, updated_at, \
-             shared_team_ids, confidence, evidence) \
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+             shared_team_ids, confidence, evidence, case_id) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
         )
         .bind(label.id.uuid())
-        .bind(owner_user)
-        .bind(owner_team)
-        .bind(owner_canvas)
+        .bind(columns.user)
+        .bind(columns.team)
+        .bind(columns.canvas)
         .bind(chain_param(label.chain_id)?)
         .bind(address_bytes(&label.address))
         .bind(label.value.as_str())
@@ -1429,6 +1480,7 @@ impl LabelStore for PgAccounts {
         .bind(share_ids(&label.shared_with))
         .bind(i16::from(label.source.confidence))
         .bind(&label.source.evidence)
+        .bind(columns.case)
         .execute(&mut *tx)
         .await
         .map_err(|error| stored(error, "this address already carries that label"))?;
@@ -1482,17 +1534,18 @@ impl LabelStore for PgAccounts {
         scope: Scope,
         at: OffsetDateTime,
     ) -> Result<(), StoreError> {
-        let (owner_user, owner_team, owner_canvas) = scope_columns(scope);
+        let columns = scope_columns(scope);
         sqlx::query(
             "update labels set owner_user_id = $2, owner_team_id = $3, canvas_id = $4, \
-             shared_team_ids = $5, updated_at = $6 where id = $1",
+             shared_team_ids = $5, updated_at = $6, case_id = $7 where id = $1",
         )
         .bind(id.uuid())
-        .bind(owner_user)
-        .bind(owner_team)
-        .bind(owner_canvas)
+        .bind(columns.user)
+        .bind(columns.team)
+        .bind(columns.canvas)
         .bind(share_ids(&[]))
         .bind(at)
+        .bind(columns.case)
         .execute(&self.pool)
         .await
         .map_err(|error| stored(error, "this address already carries that label there"))?;

@@ -18,7 +18,7 @@ use application::registry::{
     scope_label,
 };
 use domain::{
-    account::{CanvasId, LabelAccess, Owner, TeamId},
+    account::{CanvasId, CaseId, LabelAccess, Owner, TeamId},
     eth::{EthAddress, SourceKind},
     registry::{
         AddressRole, ClaimStatus, EntityKind, FieldKind, Heuristic, KeyScope, Method, Names,
@@ -117,6 +117,7 @@ pub enum ScopeDto {
     User,
     Team { team_id: String },
     Canvas { canvas_id: String },
+    Case { case_id: String },
 }
 
 impl ScopeDto {
@@ -129,6 +130,9 @@ impl ScopeDto {
             },
             Self::Canvas { canvas_id } => ScopeInput::Canvas {
                 canvas_id: parse_id::<CanvasId>(canvas_id, "canvas")?,
+            },
+            Self::Case { case_id } => ScopeInput::Case {
+                case_id: parse_id::<CaseId>(case_id, "case")?,
             },
         })
     }
@@ -148,6 +152,7 @@ impl From<Scope> for ScopeResponse {
             Scope::Owned(Owner::User(user)) => Some(user.to_string()),
             Scope::Owned(Owner::Team(team)) => Some(team.to_string()),
             Scope::Canvas(canvas) => Some(canvas.to_string()),
+            Scope::Case(case) => Some(case.to_string()),
         };
         Self {
             kind: scope_label(scope),

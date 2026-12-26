@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use alloy_primitives::{B256, TxHash, U256, U512, b256};
 
@@ -321,14 +321,46 @@ pub fn wrapped_native(chain_id: u64) -> Option<EthAddress> {
     raw.parse().ok()
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum TaintMethod {
+    #[default]
+    Haircut,
+    Fifo,
+    Poison,
+}
+
+impl TaintMethod {
+    pub const ALL: [TaintMethod; 3] =
+        [TaintMethod::Haircut, TaintMethod::Fifo, TaintMethod::Poison];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaintMethod::Haircut => "haircut",
+            TaintMethod::Fifo => "fifo",
+            TaintMethod::Poison => "poison",
+        }
+    }
+
+    fn carry(self, amount: U256, part: U256, whole: U256) -> U256 {
+        match self {
+            TaintMethod::Poison if !part.is_zero() && !whole.is_zero() => amount,
+            _ => share(amount, part, whole),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct TaintPolicy {
     pub min_share_bps: u64,
+    pub method: TaintMethod,
 }
 
 impl Default for TaintPolicy {
     fn default() -> Self {
-        Self { min_share_bps: 100 }
+        Self {
+            min_share_bps: 100,
+            method: TaintMethod::default(),
+        }
     }
 }
 
@@ -354,6 +386,7 @@ pub struct TaintScope {
     pub tracked: HashSet<EthAddress>,
     pub sinks: HashSet<EthAddress>,
     pub owners: HashSet<EthAddress>,
+    pub openings: Openings,
     pub loose: bool,
 }
 
@@ -370,12 +403,39 @@ impl TaintScope {
     fn receipt_tainted(&self, to: &EthAddress) -> bool {
         self.seeds.contains(to) && !self.owners.contains(to)
     }
+
+    fn opening(&self, key: &Key, method: TaintMethod) -> Holding {
+        let mut holding = Holding::default();
+        if let Some(amount) = self.openings.get(key).filter(|amount| !amount.is_zero()) {
+            let tainted = if self.seeds.contains(&key.0) {
+                *amount
+            } else {
+                U256::ZERO
+            };
+            holding.credit(*amount, tainted, method);
+        }
+        holding
+    }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Lot {
+    amount: U256,
+    tainted: U256,
+}
+
+impl Lot {
+    fn joins(&self, next: &Lot) -> bool {
+        (self.tainted.is_zero() && next.tainted.is_zero())
+            || (self.tainted == self.amount && next.tainted == next.amount)
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Holding {
     total: U256,
     tainted: U256,
+    lots: VecDeque<Lot>,
 }
 
 impl Holding {
@@ -387,22 +447,75 @@ impl Holding {
         self.tainted
     }
 
-    fn credit(&mut self, amount: U256, tainted: U256) {
+    fn credit(&mut self, amount: U256, tainted: U256, method: TaintMethod) {
+        let tainted = tainted.min(amount);
         self.total = self.total.saturating_add(amount);
-        self.tainted = self.tainted.saturating_add(tainted.min(amount));
-    }
-
-    fn debit(&mut self, amount: U256, unseen_tainted: bool) -> U256 {
-        if amount > self.total {
-            let unseen = amount - self.total;
-            self.total = amount;
-            if unseen_tainted {
-                self.tainted = self.tainted.saturating_add(unseen);
+        self.tainted = self.tainted.saturating_add(tainted);
+        match method {
+            TaintMethod::Haircut => {}
+            TaintMethod::Poison => {
+                if !self.tainted.is_zero() {
+                    self.tainted = self.total;
+                }
+            }
+            TaintMethod::Fifo => {
+                let lot = Lot { amount, tainted };
+                if amount.is_zero() {
+                    return;
+                }
+                match self.lots.back_mut() {
+                    Some(last) if last.joins(&lot) => {
+                        last.amount = last.amount.saturating_add(amount);
+                        last.tainted = last.tainted.saturating_add(tainted);
+                    }
+                    _ => self.lots.push_back(lot),
+                }
             }
         }
-        let tainted = share(amount, self.tainted, self.total);
-        self.tainted = self.tainted.saturating_sub(tainted);
+    }
+
+    fn debit(&mut self, amount: U256, unseen_tainted: bool, method: TaintMethod) -> U256 {
+        if amount > self.total {
+            let unseen = amount - self.total;
+            let dirty = if unseen_tainted { unseen } else { U256::ZERO };
+            self.total = amount;
+            self.tainted = self.tainted.saturating_add(dirty);
+            if method == TaintMethod::Fifo {
+                self.lots.push_front(Lot {
+                    amount: unseen,
+                    tainted: dirty,
+                });
+            }
+        }
+        let tainted = match method {
+            TaintMethod::Fifo => self.oldest(amount),
+            _ => method.carry(amount, self.tainted, self.total),
+        };
         self.total = self.total.saturating_sub(amount);
+        self.tainted = match method {
+            TaintMethod::Poison if !self.tainted.is_zero() => self.total,
+            _ => self.tainted.saturating_sub(tainted),
+        };
+        tainted
+    }
+
+    fn oldest(&mut self, amount: U256) -> U256 {
+        let mut left = amount;
+        let mut tainted = U256::ZERO;
+        while !left.is_zero() {
+            let Some(lot) = self.lots.front_mut() else {
+                break;
+            };
+            let taken = left.min(lot.amount);
+            let dirty = share(taken, lot.tainted, lot.amount);
+            lot.amount = lot.amount.saturating_sub(taken);
+            lot.tainted = lot.tainted.saturating_sub(dirty);
+            tainted = tainted.saturating_add(dirty);
+            left = left.saturating_sub(taken);
+            if lot.amount.is_zero() {
+                self.lots.pop_front();
+            }
+        }
         tainted
     }
 }
@@ -499,6 +612,16 @@ pub struct TaintTrace {
     held: Vec<(EthAddress, Asset, Holding)>,
     transit: HashSet<EthAddress>,
     stranded: Vec<EthAddress>,
+    landed: Vec<Landing>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Landing {
+    pub address: EthAddress,
+    pub asset: Asset,
+    pub tainted: U256,
+    pub first: u64,
+    pub last: u64,
 }
 
 impl TaintTrace {
@@ -512,6 +635,10 @@ impl TaintTrace {
 
     pub fn held(&self) -> &[(EthAddress, Asset, Holding)] {
         &self.held
+    }
+
+    pub fn landed(&self) -> &[Landing] {
+        &self.landed
     }
 
     pub fn transit(&self) -> &HashSet<EthAddress> {
@@ -530,6 +657,18 @@ impl TaintTrace {
 }
 
 type Key = (EthAddress, Asset);
+
+pub type Openings = HashMap<(EthAddress, Asset), U256>;
+
+pub fn spending(flows: &[TxFlow], tracked: &HashSet<EthAddress>) -> HashMap<Key, usize> {
+    let mut found: HashMap<Key, usize> = HashMap::new();
+    for moved in flows.iter().flat_map(|flow| &flow.moves) {
+        if tracked.contains(&moved.from) {
+            *found.entry((moved.from, moved.asset.clone())).or_default() += 1;
+        }
+    }
+    found
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct Inflow {
@@ -614,13 +753,27 @@ pub fn trace(flows: &[TxFlow], scope: &TaintScope, policy: TaintPolicy) -> Taint
     let mut moves = Vec::new();
     let mut swaps = Vec::new();
     let mut stranded: HashSet<EthAddress> = HashSet::new();
+    let mut landed: HashMap<Key, Landing> = HashMap::new();
 
     for flow in flows {
-        let settled = settle(flow, scope, &transit, &held);
+        let settled = settle(flow, scope, &transit, &held, policy.method);
         for (key, holding) in settled.held {
             held.insert(key, holding);
         }
         for (key, left) in &settled.left {
+            if !left.tainted.is_zero() {
+                let at = flow.meta.timestamp();
+                let landing = landed.entry(key.clone()).or_insert_with(|| Landing {
+                    address: key.0,
+                    asset: key.1.clone(),
+                    tainted: U256::ZERO,
+                    first: at,
+                    last: at,
+                });
+                landing.tainted = landing.tainted.saturating_add(left.tainted);
+                landing.first = landing.first.min(at);
+                landing.last = landing.last.max(at);
+            }
             let received = settled.received.get(key).copied().unwrap_or_default();
             if significant(received, left.tainted, policy) {
                 stranded.insert(key.0);
@@ -666,8 +819,11 @@ pub fn trace(flows: &[TxFlow], scope: &TaintScope, policy: TaintPolicy) -> Taint
     held.sort_by_key(|(address, _, _)| address.hex());
     let mut stranded: Vec<EthAddress> = stranded.into_iter().collect();
     stranded.sort_by_key(EthAddress::hex);
+    let mut landed: Vec<Landing> = landed.into_values().collect();
+    landed.sort_by_key(|landing| (landing.address.hex(), asset_order(&landing.asset)));
 
     TaintTrace {
+        landed,
         moves,
         swaps,
         held,
@@ -808,7 +964,7 @@ pub fn upstream(
     found
 }
 
-fn asset_order(asset: &Asset) -> String {
+pub(crate) fn asset_order(asset: &Asset) -> String {
     match asset {
         Asset::Native => String::new(),
         Asset::Token(token) => token.hex(),
@@ -821,6 +977,7 @@ pub fn trace_back(
     targets: &HashSet<EthAddress>,
     tracked: &HashSet<EthAddress>,
     sinks: &HashSet<EthAddress>,
+    openings: &Openings,
     policy: TaintPolicy,
     max_origins: usize,
 ) -> Backtrace {
@@ -862,9 +1019,17 @@ pub fn trace_back(
             } else {
                 HashSet::new()
             },
+            openings: openings.clone(),
             loose: true,
         };
-        let traced = trace(flows, &scope, TaintPolicy { min_share_bps: 0 });
+        let traced = trace(
+            flows,
+            &scope,
+            TaintPolicy {
+                min_share_bps: 0,
+                ..policy
+            },
+        );
         let mut got: HashMap<Asset, U256> = HashMap::new();
         for moved in traced.moves() {
             if targets.contains(&moved.to) && !targets.contains(&moved.from) {
@@ -896,6 +1061,7 @@ pub fn trace_back(
         sinks: sinks.difference(&seeds).copied().collect(),
         seeds,
         tracked: within.clone(),
+        openings: openings.clone(),
         loose: true,
     };
     let mut traced = trace(flows, &scope, policy);
@@ -931,16 +1097,17 @@ fn settle(
     scope: &TaintScope,
     transit: &HashSet<EthAddress>,
     held: &HashMap<Key, Holding>,
+    method: TaintMethod,
 ) -> Settled {
     let mut inflow: HashMap<Key, Inflow> = HashMap::new();
-    let mut settled = pass(flow, scope, transit, held, &inflow);
+    let mut settled = pass(flow, scope, transit, held, &inflow, method);
 
     for _ in 0..SETTLE_PASSES {
         if settled.inflow == inflow {
             break;
         }
         inflow = std::mem::take(&mut settled.inflow);
-        settled = pass(flow, scope, transit, held, &inflow);
+        settled = pass(flow, scope, transit, held, &inflow, method);
     }
 
     settled
@@ -952,6 +1119,7 @@ fn pass(
     transit: &HashSet<EthAddress>,
     held: &HashMap<Key, Holding>,
     fed: &HashMap<Key, Inflow>,
+    method: TaintMethod,
 ) -> Settled {
     let mut lasting: HashMap<Key, Holding> = HashMap::new();
     let mut fleeting: HashMap<Key, Holding> = HashMap::new();
@@ -962,22 +1130,26 @@ fn pass(
     for moved in &flow.moves {
         let from_key = (moved.from, moved.asset.clone());
         let taken = if transit.contains(&moved.from) {
-            share(
+            method.carry(
                 moved.amount,
-                passed_through(flow, fed, &moved.from, &moved.asset, Part::Tainted),
-                passed_through(flow, fed, &moved.from, &moved.asset, Part::Total),
+                passed_through(flow, fed, &moved.from, &moved.asset, Part::Tainted, method),
+                passed_through(flow, fed, &moved.from, &moved.asset, Part::Total, method),
             )
         } else if scope.holds(&moved.from) {
             let unseen_tainted = scope.unseen_tainted(&moved.from, &flow.sender);
             lasting
                 .entry(from_key)
-                .or_insert_with_key(|key| held.get(key).copied().unwrap_or_default())
-                .debit(moved.amount, unseen_tainted)
+                .or_insert_with_key(|key| {
+                    held.get(key)
+                        .cloned()
+                        .unwrap_or_else(|| scope.opening(key, method))
+                })
+                .debit(moved.amount, unseen_tainted, method)
         } else {
             fleeting
                 .entry(from_key)
                 .or_default()
-                .debit(moved.amount, false)
+                .debit(moved.amount, false, method)
         };
 
         let to_key = (moved.to, moved.asset.clone());
@@ -993,15 +1165,19 @@ fn pass(
         } else if scope.holds(&moved.to) {
             lasting
                 .entry(to_key)
-                .or_insert_with_key(|key| held.get(key).copied().unwrap_or_default())
-                .credit(moved.amount, given);
+                .or_insert_with_key(|key| {
+                    held.get(key)
+                        .cloned()
+                        .unwrap_or_else(|| scope.opening(key, method))
+                })
+                .credit(moved.amount, given, method);
         } else {
             let got = received.entry(to_key.clone()).or_default();
             *got = got.saturating_add(given);
             fleeting
                 .entry(to_key)
                 .or_default()
-                .credit(moved.amount, given);
+                .credit(moved.amount, given, method);
         }
 
         tainted.push(taken);
@@ -1028,6 +1204,7 @@ fn passed_through(
     pool: &EthAddress,
     asset: &Asset,
     part: Part,
+    method: TaintMethod,
 ) -> U256 {
     let pick = |inflow: &Inflow| match part {
         Part::Total => inflow.total,
@@ -1055,7 +1232,7 @@ fn passed_through(
             };
             match part {
                 Part::Total => conversion.amount_out,
-                Part::Tainted => share(conversion.amount_out, inflow.tainted, inflow.total),
+                Part::Tainted => method.carry(conversion.amount_out, inflow.tainted, inflow.total),
             }
         })
         .fold(U256::ZERO, U256::saturating_add)
@@ -1182,6 +1359,7 @@ mod tests {
             &set(&[TARGET]),
             &set(&[0x0c]),
             &HashSet::new(),
+            &Openings::new(),
             everything(),
             16,
         );
@@ -1211,6 +1389,7 @@ mod tests {
             &set(&[TARGET]),
             &set(&[0x0c]),
             &HashSet::new(),
+            &Openings::new(),
             everything(),
             16,
         );
@@ -1232,6 +1411,7 @@ mod tests {
             &set(&[TARGET]),
             &HashSet::new(),
             &set(&[0x0e]),
+            &Openings::new(),
             everything(),
             16,
         );
@@ -1253,6 +1433,7 @@ mod tests {
             &set(&[TARGET]),
             &HashSet::new(),
             &HashSet::new(),
+            &Openings::new(),
             everything(),
             1,
         );
@@ -1263,7 +1444,10 @@ mod tests {
     }
 
     fn everything() -> TaintPolicy {
-        TaintPolicy { min_share_bps: 0 }
+        TaintPolicy {
+            min_share_bps: 0,
+            ..TaintPolicy::default()
+        }
     }
 
     fn tainted_to(trace: &TaintTrace, to: u8) -> U256 {
@@ -1471,7 +1655,10 @@ mod tests {
         let trace = trace(
             &flows,
             &scope(&[SEED, 0x0a]),
-            TaintPolicy { min_share_bps: 500 },
+            TaintPolicy {
+                min_share_bps: 500,
+                ..TaintPolicy::default()
+            },
         );
 
         assert_eq!(tainted_to(&trace, 0x0b), U256::ZERO);
@@ -1659,5 +1846,96 @@ mod tests {
         assert_eq!(flow.moves.len(), 1);
         assert_eq!(flow.moves[0].slot, 0);
         assert_eq!(flow.moves[0].kind, MoveKind::Value);
+    }
+
+    fn mixed() -> Vec<TxFlow> {
+        vec![
+            flow(1, 1, 0x0c, vec![moved(usdc(), 0x0c, 0x0a, 100)]),
+            flow(2, 2, SEED, vec![moved(usdc(), SEED, 0x0a, 100)]),
+            flow(3, 3, 0x0a, vec![moved(usdc(), 0x0a, 0x0b, 100)]),
+        ]
+    }
+
+    fn by(method: TaintMethod) -> U256 {
+        let policy = TaintPolicy {
+            min_share_bps: 0,
+            method,
+        };
+        tainted_to(&trace(&mixed(), &scope(&[0x0a]), policy), 0x0b)
+    }
+
+    #[test]
+    fn the_methods_disagree_on_a_mixed_balance() {
+        assert_eq!(by(TaintMethod::Haircut), U256::from(50));
+        assert_eq!(by(TaintMethod::Fifo), U256::ZERO);
+        assert_eq!(by(TaintMethod::Poison), U256::from(100));
+    }
+
+    #[test]
+    fn fifo_spends_the_oldest_lots_first() {
+        let mut held = Holding::default();
+        let fifo = TaintMethod::Fifo;
+        held.credit(U256::from(30), U256::from(30), fifo);
+        held.credit(U256::from(70), U256::ZERO, fifo);
+
+        assert_eq!(held.debit(U256::from(20), false, fifo), U256::from(20));
+        assert_eq!(held.debit(U256::from(40), false, fifo), U256::from(10));
+        assert_eq!(held.debit(U256::from(40), false, fifo), U256::ZERO);
+        assert_eq!(held.total(), U256::ZERO);
+    }
+
+    #[test]
+    fn an_opening_balance_dilutes_the_taint() {
+        let flows = vec![
+            flow(1, 1, SEED, vec![moved(usdc(), SEED, 0x0a, 100)]),
+            flow(2, 2, 0x0a, vec![moved(usdc(), 0x0a, 0x0b, 100)]),
+        ];
+        let blind = trace(&flows, &scope(&[0x0a]), everything());
+        assert_eq!(tainted_to(&blind, 0x0b), U256::from(100));
+
+        let mut known = scope(&[0x0a]);
+        known
+            .openings
+            .insert((address(0x0a), usdc()), U256::from(900));
+        let seen = trace(&flows, &known, everything());
+        assert_eq!(tainted_to(&seen, 0x0b), U256::from(10));
+        assert_eq!(seen.held()[0].2.tainted(), U256::from(90));
+    }
+
+    #[test]
+    fn an_opening_balance_is_a_source_of_its_own() {
+        let flows = vec![
+            flow(1, 1, 0x0a, vec![moved(usdc(), 0x0a, 0x0c, 100)]),
+            flow(2, 2, 0x0c, vec![moved(usdc(), 0x0c, TARGET, 100)]),
+        ];
+        let openings = Openings::from([((address(0x0c), usdc()), U256::from(300))]);
+        let back = trace_back(
+            &flows,
+            &set(&[TARGET]),
+            &set(&[0x0c]),
+            &HashSet::new(),
+            &openings,
+            everything(),
+            16,
+        );
+
+        assert_eq!(origin_of(&back, 0x0a), U256::from(25));
+        assert_eq!(origin_of(&back, 0x0c), U256::from(75));
+    }
+
+    #[test]
+    fn landed_taint_adds_up_to_what_left_the_seed() {
+        let flows = vec![
+            flow(1, 1, SEED, vec![moved(usdc(), SEED, 0x0a, 100)]),
+            flow(2, 2, 0x0a, vec![moved(usdc(), 0x0a, 0x0b, 60)]),
+        ];
+        let traced = trace(&flows, &scope(&[0x0a]), everything());
+        let landed: U256 = traced
+            .landed()
+            .iter()
+            .map(|landing| landing.tainted)
+            .fold(U256::ZERO, U256::saturating_add);
+        assert_eq!(landed, U256::from(60));
+        assert_eq!(traced.held()[0].2.tainted(), U256::from(40));
     }
 }

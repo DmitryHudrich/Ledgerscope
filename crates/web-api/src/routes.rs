@@ -14,6 +14,7 @@ pub(crate) mod labels;
 pub(crate) mod monitor;
 pub(crate) mod raw;
 pub(crate) mod registry;
+pub(crate) mod risk;
 pub(crate) mod rpc_nodes;
 pub(crate) mod rpc_pool;
 pub(crate) mod screener;
@@ -38,10 +39,11 @@ use application::eth::{
     Exploration, ExploreError, ExploreRequest, GraphRoot, MAX_ORIGINS, SpanChoice, TraceRequest,
     taint::{self, TaintPolicy, wrapped_native},
 };
+use application::registry::Actor;
 use domain::eth::BlockRange;
 
 use crate::{
-    auth::MaybeUser,
+    auth::{MaybeActor, MaybeUser},
     dto::{
         ChainsResponse, CoverageResponse, DatasetResponse, GraphRequest, GraphResponse,
         HistogramResponse, LowLevelGraphResponse, RpcConfirmationResponse, ScopeRequest,
@@ -71,6 +73,7 @@ pub fn router(state: AppState) -> Router {
         .merge(label_marks::router())
         .merge(label_table::router())
         .merge(registry::router())
+        .merge(risk::router())
         .merge(entities::router())
         .merge(graph_entities::router())
         .merge(identity::router())
@@ -311,7 +314,10 @@ async fn explore_graph(
     }
 }
 
-async fn ensure_mined(chain: &ChainState, request: &GraphRequest) -> Result<(), ApiError> {
+pub(crate) async fn ensure_mined(
+    chain: &ChainState,
+    request: &GraphRequest,
+) -> Result<(), ApiError> {
     let highest = highest_wanted(request);
     match chain.head_block().await {
         Some(head) if highest > head => Err(ApiError::bad_request(format!(
@@ -322,7 +328,7 @@ async fn ensure_mined(chain: &ChainState, request: &GraphRequest) -> Result<(), 
     }
 }
 
-fn explore_request(request: &GraphRequest) -> Result<ExploreRequest, ApiError> {
+pub(crate) fn explore_request(request: &GraphRequest) -> Result<ExploreRequest, ApiError> {
     let spans = request_spans(request)?;
     let choices: Vec<SpanChoice> = request
         .ranges
@@ -384,7 +390,7 @@ fn highest_wanted(request: &GraphRequest) -> u64 {
     tag = "graph",
     request_body = TaintRequest,
     responses(
-        (status = OK, description = "Haircut taint around the roots: forward follows their funds out, backward finds where the funds they received came from, both does the two in one graph", body = TaintGraphResponse),
+        (status = OK, description = "Taint around the roots by haircut, fifo or poison, with the exposure per asset and category and the verdicts of a versioned rule set: forward follows their funds out, backward finds where the funds they received came from, both does the two in one graph", body = TaintGraphResponse),
         (status = CONFLICT, description = "Part of the span is not indexed, resend with confirm_rpc", body = RpcConfirmationResponse),
         (status = BAD_REQUEST, description = "The request is malformed or over the limits", body = ErrorResponse),
         (status = NOT_FOUND, description = "The chain is not served here", body = ErrorResponse),
@@ -393,18 +399,20 @@ fn highest_wanted(request: &GraphRequest) -> u64 {
 )]
 pub(crate) async fn taint_graph(
     State(state): State<AppState>,
-    MaybeUser(user): MaybeUser,
+    MaybeActor(actor): MaybeActor,
     Json(request): Json<TaintRequest>,
 ) -> Result<Response, ApiError> {
-    let personal = state.personal_rpc(user.as_ref()).await;
+    let personal = state
+        .personal_rpc(actor.as_ref().map(|actor| &actor.user))
+        .await;
     personal
-        .scope(trace_taint(&state, user.as_ref(), request))
+        .scope(trace_taint(&state, actor.as_ref(), request))
         .await
 }
 
 async fn trace_taint(
     state: &AppState,
-    user: Option<&User>,
+    actor: Option<&Actor>,
     request: TaintRequest,
 ) -> Result<Response, ApiError> {
     let chain = chain(
@@ -435,7 +443,11 @@ async fn trace_taint(
     }
     let defaults = TraceRequest::default();
     let taint = TraceRequest {
-        policy: TaintPolicy { min_share_bps },
+        policy: TaintPolicy {
+            min_share_bps,
+            method: request.method.into(),
+        },
+        compare: request.compare,
         stops,
         wrapped_native: wrapped_native(chain.meta().chain_id),
         direction: request.direction.into(),
@@ -445,7 +457,11 @@ async fn trace_taint(
             .clamp(1, MAX_ORIGINS),
     };
 
-    match chain.explorer().trace(asked, taint).await? {
+    let chain_id = chain.meta().chain_id;
+    let rules = crate::risk::rule_set(state, actor, request.rule_set.as_deref()).await?;
+    let marker = crate::risk::markers(state, chain_id, actor).await?;
+
+    match chain.explorer().trace(asked, taint, &marker).await? {
         Exploration::Graph(traced) => {
             let addresses = traced
                 .graph()
@@ -453,8 +469,18 @@ async fn trace_taint(
                 .iter()
                 .map(|node| *node.address())
                 .collect();
-            let mine = labels::graph_labels(state, user, chain.meta().chain_id, addresses).await;
-            Ok(Json(TaintGraphResponse::new(&traced, span, &mine, min_share_bps)).into_response())
+            let mine =
+                labels::graph_labels(state, actor.map(|actor| &actor.user), chain_id, addresses)
+                    .await;
+            Ok(Json(TaintGraphResponse::new(
+                &traced,
+                span,
+                &mine,
+                min_share_bps,
+                request.method.into(),
+                &rules,
+            ))
+            .into_response())
         }
         Exploration::RpcNeeded(plan) => Ok((
             StatusCode::CONFLICT,

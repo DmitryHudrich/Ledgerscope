@@ -49,7 +49,9 @@ export function ScopeTag({ scope, me }: { scope: ScopeInfo; me: Me }) {
       ? 'Only me'
       : scope.kind === 'canvas'
         ? 'This canvas'
-        : me.teams.find((team) => team.id === scope.id)?.name ?? 'Team';
+        : scope.kind === 'case'
+          ? 'This case'
+          : me.teams.find((team) => team.id === scope.id)?.name ?? 'Team';
   return <span className="text-[10px] uppercase tracking-[0.06em] text-text-muted">{text}</span>;
 }
 
@@ -69,6 +71,7 @@ export function scopeOptions(me: Me, canvas: CanvasContext | null = null): Scope
     canvas
       ? { value: 'canvas', title: 'This canvas only', disabled: canvas.writable ? undefined : 'you only view this canvas' }
       : { value: 'canvas', title: 'This canvas only', disabled: 'save the canvas first' },
+    ...(canvas?.caseId ? [{ value: 'case', title: 'All canvases of the case', disabled: canvas.caseWritable ? undefined : 'you cannot change this case' }] : []),
     { value: 'user', title: 'Only me' },
     ...(teams.length > 0
       ? teams.map((team) => ({ value: team.id, title: `Team · ${team.name}` }))
@@ -95,7 +98,7 @@ export function ScopePicker({ me, value, onChange, label = 'Who sees it', noCanv
 }) {
   const canvas = useCanvasContext();
   const options = useMemo(
-    () => scopeOptions(me, canvas).filter((option) => !noCanvas || option.value !== 'canvas'),
+    () => scopeOptions(me, canvas).filter((option) => !noCanvas || (option.value !== 'canvas' && option.value !== 'case')),
     [me, canvas, noCanvas],
   );
   useEffect(() => {
@@ -138,7 +141,7 @@ export function useTeamDirectory(): { teams: SharedTeam[] | null; error: string 
 }
 
 export function shareable(scope: string): boolean {
-  return scope !== 'canvas' && scope !== 'global';
+  return scope !== 'canvas' && scope !== 'case' && scope !== 'global';
 }
 
 export function ShareTeams({ scope, value, onChange, label = 'Also visible to teams' }: {

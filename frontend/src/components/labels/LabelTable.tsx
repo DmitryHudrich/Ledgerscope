@@ -34,6 +34,7 @@ const ORIGINS: Array<{ id: LabelOrigin; label: string }> = [
   { id: 'team', label: 'Teams' },
   { id: 'global', label: 'Global' },
   { id: 'canvas', label: 'This canvas' },
+  { id: 'case', label: 'This case' },
   { id: 'shared', label: 'Shared with me' },
   { id: 'provider', label: 'Providers' },
 ];

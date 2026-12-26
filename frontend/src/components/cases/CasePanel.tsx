@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
-import { canEditTeam, canvasApi, ownerName, type CanvasInfo, type Me, type OwnerRequest } from '../../api/account';
+import { canEditCanvas, canEditTeam, canHandOver, canvasApi, ownerName, type CanvasInfo, type Me, type OwnerRequest } from '../../api/account';
 import { caseApi, type CaseChange, type CaseComment, type CaseInfo, type CasePriority, type CaseStatus } from '../../api/cases';
 import type { ChainInfo } from '../../api/types';
 import { PRIORITY_TITLE, STATUS_TITLE } from '../../lib/caseLog';
@@ -10,12 +10,16 @@ import type { CaseData, OpenCase } from '../../lib/useCase';
 import { FormError, errorText } from '../Modal';
 import { Select } from '../registry/common';
 import { Badge, Button, Input, cx, focusRing } from '../ui';
+import { StatusMark } from './CaseGallery';
+import { CaseSketch } from './CaseSketch';
 import { CommentForm, CommentItem } from './Comments';
+import { Watches } from '../Watches';
+import { Guests } from './Guests';
 import { LogList } from './LogList';
 
 const STATUSES: CaseStatus[] = ['new', 'active', 'paused', 'closed'];
 const PRIORITIES: CasePriority[] = ['low', 'normal', 'high'];
-const TABS = [['canvases', 'Canvases'], ['comments', 'Comments'], ['shared', 'Common addresses'], ['details', 'Details'], ['log', 'Activity log']] as const;
+const TABS = [['canvases', 'Canvases'], ['comments', 'Comments'], ['shared', 'Common addresses'], ['watch', 'Watching'], ['details', 'Details'], ['guests', 'Guests'], ['log', 'Activity log']] as const;
 type Tab = (typeof TABS)[number][0];
 const SHOWN_SHARED = 100;
 
@@ -26,20 +30,27 @@ interface Props {
   chains: ChainInfo[];
   onOpenCanvas: (canvas: string, focus: string | null) => void;
   onPlaced: (canvas: string, caseId: string | null) => void;
+  onHandedOver: (canvas: CanvasInfo) => void;
+  onScreen?: () => void;
+  chainId?: number | null;
+  selected?: string[];
 }
 
 const textArea = cx('min-h-[56px] w-full resize-y rounded-ui-sm border border-hairline bg-plane px-2 py-1.5 text-xs text-text-primary', focusRing);
 
-function overdue(info: CaseInfo): boolean {
+export function overdue(info: CaseInfo): boolean {
   return info.status !== 'closed' && info.due_on !== null && info.due_on < new Date().toLocaleDateString('sv-SE');
 }
 
 export function CasePanel(props: Props) {
   const { current } = props;
-  if (!current.id) return <CaseList me={props.me} onPick={current.pick} />;
+  if (!current.id) return <CaseList me={props.me} onPick={current.pick} onScreen={props.onScreen} />;
   return (
     <div className="grid gap-3 p-3">
-      <Button variant="ghost" className="h-7 justify-self-start px-1.5 text-xs" onClick={() => current.pick(null)}>← All cases</Button>
+      <div className="flex justify-between gap-2">
+        <Button variant="ghost" className="h-7 px-1.5 text-xs" onClick={() => current.pick(null)}>← All cases</Button>
+        {props.onScreen && <Button className="h-7 px-2 text-xs" onClick={props.onScreen}>Case map</Button>}
+      </div>
       <FormError message={current.error} />
       {!current.data && !current.error && <p className="m-0 text-xs text-text-muted">Loading…</p>}
       {current.data && <CaseView key={current.data.info.id} {...props} data={current.data} />}
@@ -47,7 +58,7 @@ export function CasePanel(props: Props) {
   );
 }
 
-function CaseList({ me, onPick }: { me: Me; onPick: (id: string) => void }) {
+function CaseList({ me, onPick, onScreen }: { me: Me; onPick: (id: string) => void; onScreen?: () => void }) {
   const [cases, setCases] = useState<CaseInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState('');
@@ -83,6 +94,7 @@ function CaseList({ me, onPick }: { me: Me; onPick: (id: string) => void }) {
 
   return (
     <div className="grid gap-3 p-3">
+      {onScreen && <Button className="h-7 justify-self-end px-2 text-xs" onClick={onScreen}>All cases on one screen</Button>}
       <form className="grid gap-1.5" onSubmit={(event) => void create(event)}>
         <Input placeholder="Name of a new case" maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} />
         <div className="flex gap-1.5">
@@ -101,17 +113,20 @@ function CaseList({ me, onPick }: { me: Me; onPick: (id: string) => void }) {
           <button
             key={item.id}
             type="button"
-            className={cx('grid cursor-pointer gap-1 rounded-ui-sm border border-hairline bg-transparent px-2.5 py-2 text-left hover:border-hairline-strong', focusRing)}
+            className={cx('grid cursor-pointer grid-cols-[92px_minmax(0,1fr)] overflow-hidden rounded-ui-lg border border-hairline bg-surface-1 p-0 text-left hover:border-accent', focusRing)}
             onClick={() => onPick(item.id)}
           >
-            <span className="break-words text-[13px] font-medium" data-no-i18n>#{item.number} {item.title}</span>
+            <CaseSketch userId={me.user.id} caseId={item.id} className={cx('h-full min-h-[68px] border-r border-hairline', item.status === 'closed' && 'opacity-60 grayscale')} />
+            <span className="grid content-center gap-1 px-2.5 py-2">
+            <span className="line-clamp-2 break-words text-[13px] font-medium" data-no-i18n>#{item.number} {item.title}</span>
             <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-text-muted">
-              <Badge>{STATUS_TITLE[item.status]}</Badge>
+              <StatusMark status={item.status} />
               {item.priority !== 'normal' && <Badge>{PRIORITY_TITLE[item.priority]}</Badge>}
-              <span>{ownerName(item.owner)}</span>
+              <span>{item.guest ? 'Shared with me' : ownerName(item.owner)}</span>
               {item.assignee_name && <span data-no-i18n>· {item.assignee_name}</span>}
               {item.due_on && <span className={overdue(item) ? 'text-critical' : undefined} data-no-i18n>· {item.due_on}</span>}
               {item.open_checks > 0 && <span className="text-series-token"><span>To check</span> <span data-no-i18n>{item.open_checks}</span></span>}
+            </span>
             </span>
           </button>
         ))}
@@ -123,13 +138,15 @@ function CaseList({ me, onPick }: { me: Me; onPick: (id: string) => void }) {
   );
 }
 
-function CaseView({ me, current, canvas, chains, data, onOpenCanvas, onPlaced }: Props & { data: CaseData }) {
+export function CaseView({ me, current, canvas, chains, data, onOpenCanvas, onPlaced, onHandedOver, chainId = null, selected = [] }: Props & { data: CaseData }) {
   const { info } = data;
   const [tab, setTab] = useStored<Tab>('case.tab', 'canvases', oneOf<Tab>(TABS.map(([id]) => id)));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState<string | null>(null);
-  const editable = info.access !== 'view';
+  const editable = info.access !== 'view' && !info.guest;
+  const tabs = TABS.filter(([id]) => (id !== 'log' || !info.guest) && (id !== 'guests' || info.access === 'manage'));
+  const shownTab = tabs.some(([id]) => id === tab) ? tab : 'canvases';
   const manage = info.access === 'manage';
   const load = useCallback((before?: number) => caseApi.log(info.id, before), [info.id]);
 
@@ -171,7 +188,7 @@ function CaseView({ me, current, canvas, chains, data, onOpenCanvas, onPlaced }:
           >
             {STATUSES.map((status) => <option key={status} value={status} disabled={status === 'closed' && !manage}>{STATUS_TITLE[status]}</option>)}
           </Select>
-          <span className="text-xs text-text-muted">{ownerName(info.owner)}</span>
+          <span className="text-xs text-text-muted">{info.guest ? 'You are a guest of this case' : ownerName(info.owner)}</span>
         </div>
       </header>
       {closing !== null && (
@@ -195,13 +212,13 @@ function CaseView({ me, current, canvas, chains, data, onOpenCanvas, onPlaced }:
       {info.status === 'closed' && <p className="m-0 whitespace-pre-wrap break-words border-l-2 border-accent pl-2 text-xs" data-no-i18n>{info.resolution}</p>}
       <FormError message={error} />
       <div className="flex flex-wrap gap-x-1 border-b border-hairline" role="tablist">
-        {TABS.map(([id, title]) => (
+        {tabs.map(([id, title]) => (
           <button
             key={id}
             type="button"
             role="tab"
-            aria-selected={tab === id}
-            className={cx('-mb-px flex cursor-pointer gap-1 border-0 border-b-2 border-solid bg-transparent px-1.5 py-1 text-xs', focusRing, tab === id ? 'border-accent text-text-primary' : 'border-transparent text-text-secondary hover:text-text-primary')}
+            aria-selected={shownTab === id}
+            className={cx('-mb-px flex cursor-pointer gap-1 border-0 border-b-2 border-solid bg-transparent px-1.5 py-1 text-xs', focusRing, shownTab === id ? 'border-accent text-text-primary' : 'border-transparent text-text-secondary hover:text-text-primary')}
             onClick={() => setTab(id)}
           >
             <span>{title}</span>
@@ -209,35 +226,42 @@ function CaseView({ me, current, canvas, chains, data, onOpenCanvas, onPlaced }:
           </button>
         ))}
       </div>
-      {tab === 'canvases' && (
+      {shownTab === 'canvases' && (
         <Canvases
+          me={me}
           data={data}
           canvas={canvas}
           chains={chains}
           busy={busy}
           onOpen={(id) => onOpenCanvas(id, null)}
-          onAttach={(id) => void attempt(async () => {
-            await caseApi.attach(info.id, id);
-            onPlaced(id, info.id);
-          })}
+          onAttach={(item) => {
+            const team = info.owner.kind === 'team' && item.owner.kind === 'user' ? info.owner : null;
+            if (team && !window.confirm(`Hand “${item.title}” to ${ownerName(team)}? Every member will see it, and it cannot become personal again.`)) return;
+            void attempt(async () => {
+              if (team) onHandedOver(await canvasApi.transfer(item.id, team.id));
+              await caseApi.attach(info.id, item.id);
+              onPlaced(item.id, info.id);
+            });
+          }}
           onDetach={(id) => void attempt(async () => {
             await caseApi.detach(info.id, id);
             onPlaced(id, null);
           })}
         />
       )}
-      {tab === 'comments' && (
+      {shownTab === 'comments' && (
         <Comments data={data} me={me} canvas={canvas} onChanged={current.reload} onGo={go} />
       )}
-      {tab === 'shared' && <Shared data={data} canvasId={canvas?.id ?? null} onOpen={onOpenCanvas} />}
-      {tab === 'details' && (
+      {shownTab === 'shared' && <Shared data={data} canvasId={canvas?.id ?? null} onOpen={onOpenCanvas} />}
+      {shownTab === 'watch' && <Watches caseId={info.id} chainId={chainId} selected={selected} editable={info.access !== 'view'} />}
+      {shownTab === 'details' && (
         <Details
           key={info.version}
           data={data}
           busy={busy}
           onChange={change}
           onDelete={() => {
-            if (!window.confirm(`Delete case “${info.title}” with its comments? The canvases stay.`)) return;
+            if (!window.confirm(`Delete case “${info.title}” with its comments and case labels? The canvases stay.`)) return;
             const placed = data.canvases.map((item) => item.id);
             setBusy(true);
             caseApi.delete(info.id)
@@ -252,22 +276,24 @@ function CaseView({ me, current, canvas, chains, data, onOpenCanvas, onPlaced }:
           }}
         />
       )}
-      {tab === 'log' && <LogList load={load} revision={current.revision} />}
+      {shownTab === 'guests' && <Guests key={info.id} caseId={info.id} personal={info.owner.kind === 'user'} closed={info.status === 'closed'} />}
+      {shownTab === 'log' && <LogList load={load} revision={current.revision} />}
     </>
   );
 }
 
-function Canvases({ data, canvas, chains, busy, onOpen, onAttach, onDetach }: {
+function Canvases({ me, data, canvas, chains, busy, onOpen, onAttach, onDetach }: {
+  me: Me;
   data: CaseData;
   canvas: CanvasInfo | null;
   chains: ChainInfo[];
   busy: boolean;
   onOpen: (id: string) => void;
-  onAttach: (id: string) => void;
+  onAttach: (item: CanvasInfo) => void;
   onDetach: (id: string) => void;
 }) {
   const { info } = data;
-  const editable = info.access !== 'view' && info.status !== 'closed';
+  const editable = info.access !== 'view' && !info.guest && info.status !== 'closed';
   const [free, setFree] = useState<CanvasInfo[]>([]);
   const [picked, setPicked] = useState('');
 
@@ -275,14 +301,15 @@ function Canvases({ data, canvas, chains, busy, onOpen, onAttach, onDetach }: {
     if (!editable) return;
     let alive = true;
     canvasApi.list()
-      .then((all) => alive && setFree(all.filter((item) => !item.case_id && item.access !== 'view' && item.owner.kind === info.owner.kind && item.owner.id === info.owner.id)))
+      .then((all) => alive && setFree(all.filter((item) => !item.case_id && canEditCanvas(item) && ((item.owner.kind === info.owner.kind && item.owner.id === info.owner.id) || canHandOver(item, me)))))
       .catch(() => alive && setFree([]));
     return () => {
       alive = false;
     };
-  }, [data, editable, info.owner.id, info.owner.kind]);
+  }, [data, editable, info.owner.id, info.owner.kind, me]);
 
-  const chosen = free.some((item) => item.id === picked) ? picked : free.find((item) => item.id === canvas?.id)?.id ?? free[0]?.id ?? '';
+  const chosen = free.find((item) => item.id === picked) ?? free.find((item) => item.id === canvas?.id) ?? free[0] ?? null;
+  const alien = (item: CanvasInfo) => info.owner.kind === 'team' && item.owner.kind === 'user';
 
   return (
     <div className="grid gap-2">
@@ -296,7 +323,7 @@ function Canvases({ data, canvas, chains, busy, onOpen, onAttach, onDetach }: {
                 <span className="block truncate text-xs font-medium" data-no-i18n>{item.title}</span>
                 <span className="block text-[11px] text-text-muted" data-no-i18n>{chains.find((chain) => chain.chain_id === item.chain_id)?.name ?? item.chain_id}</span>
               </button>
-              {editable && item.access !== 'view' && (
+              {editable && canEditCanvas(item) && (
                 <Button variant="ghost" className="h-7 px-2 text-[11px]" disabled={busy} title="The canvas itself stays" onClick={() => onDetach(item.id)}>Take out</Button>
               )}
             </li>
@@ -305,13 +332,14 @@ function Canvases({ data, canvas, chains, busy, onOpen, onAttach, onDetach }: {
       </ul>
       {editable && free.length > 0 && (
         <div className="flex gap-1.5">
-          <Select className="min-w-0 flex-1" aria-label="Canvas to add" value={chosen} onChange={(event) => setPicked(event.target.value)}>
+          <Select className="min-w-0 flex-1" aria-label="Canvas to add" value={chosen?.id ?? ''} onChange={(event) => setPicked(event.target.value)}>
             {free.map((item) => <option key={item.id} value={item.id} data-no-i18n>{item.title}</option>)}
           </Select>
-          <Button className="h-[30px] text-xs" disabled={busy || !chosen} onClick={() => onAttach(chosen)}>Add canvas</Button>
+          <Button className="h-[30px] text-xs" disabled={busy || !chosen} onClick={() => chosen && onAttach(chosen)}>Add canvas</Button>
         </div>
       )}
-      {editable && free.length === 0 && <p className="m-0 text-[11px] text-text-muted">To add a canvas, save it for the same owner as this case.</p>}
+      {editable && chosen && alien(chosen) && <p className="m-0 text-[11px] text-text-muted">This is your personal canvas: adding it hands it to the team for good.</p>}
+      {editable && free.length === 0 && <p className="m-0 text-[11px] text-text-muted">To add a canvas, save one first: yours or one of the same owner as this case.</p>}
     </div>
   );
 }
@@ -376,7 +404,7 @@ function Details({ data, busy, onChange, onDelete }: {
   const [priority, setPriority] = useState(info.priority);
   const [assignee, setAssignee] = useState(info.assignee_id ?? '');
   const [due, setDue] = useState(info.due_on ?? '');
-  const locked = info.access === 'view' || info.status === 'closed';
+  const locked = info.access === 'view' || info.guest || info.status === 'closed';
   const changed: CaseChange = {
     ...(title !== info.title && { title }),
     ...(description !== info.description && { description }),

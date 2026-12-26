@@ -8,14 +8,14 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 
 use application::account::{CanvasPatch, NewCanvas, OpenAt};
-use domain::account::{CanvasId, CanvasVersionId, LinkId, UserId};
+use domain::account::{CanvasId, CanvasVersionId, LinkId, TeamId, UserId};
 
 use crate::{
     auth::{CurrentUser, accounts},
     dto::account::{
         AutosaveRequest, CanvasDocumentResponse, CanvasResponse, CreateCanvasRequest, LinkResponse,
-        NewLinkResponse, PublicCanvasResponse, ShareRequest, ShareResponse, UpdateCanvasRequest,
-        VersionResponse, parse_id,
+        NewLinkResponse, PublicCanvasResponse, ShareRequest, ShareResponse, TransferRequest,
+        UpdateCanvasRequest, VersionResponse, parse_id,
     },
     routes::{ApiError, ErrorResponse},
     state::AppState,
@@ -36,6 +36,7 @@ pub fn router(max_document_bytes: usize) -> Router<AppState> {
             delete(delete_version),
         )
         .route("/canvases/{canvas_id}/autosaves", post(autosave))
+        .route("/canvases/{canvas_id}/transfer", post(transfer))
         .route("/canvases/{canvas_id}/shares", get(shares).put(share))
         .route("/canvases/{canvas_id}/shares/{user_id}", delete(unshare))
         .route("/canvases/{canvas_id}/links", get(links).post(create_link))
@@ -275,6 +276,35 @@ pub(crate) async fn delete_canvas(
         .delete(&current.user, canvas_id(&raw)?)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/canvases/{canvas_id}/transfer",
+    tag = "canvases",
+    params(("canvas_id" = String, Path, description = "Canvas id")),
+    request_body = TransferRequest,
+    responses(
+        (status = OK, description = "Your personal canvas belongs to the team now, for good. Its shares and public links keep working", body = CanvasResponse),
+        (status = FORBIDDEN, description = "It is not your personal canvas or you only view the team", body = ErrorResponse),
+        (status = CONFLICT, description = "The canvas is still in a personal case", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn transfer(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(raw): Path<String>,
+    Json(request): Json<TransferRequest>,
+) -> Result<Json<CanvasResponse>, ApiError> {
+    let canvas = accounts(&state)?
+        .canvases
+        .transfer(
+            &current.user,
+            canvas_id(&raw)?,
+            parse_id::<TeamId>(&request.team_id, "team")?,
+        )
+        .await?;
+    Ok(Json((&canvas).into()))
 }
 
 #[utoipa::path(

@@ -12,6 +12,7 @@ use domain::{
 
 use crate::{
     account::AccountError,
+    eth::marks::{Mark, Marker},
     registry::{
         attributions::{AttributionService, MAX_LOOKUP},
         entities::redact,
@@ -319,6 +320,7 @@ impl GraphEntityService {
         actor: &Actor,
         chain_id: u64,
         transfers: &[Transfer],
+        marker: &dyn Marker,
     ) -> Result<InterplayReport, AccountError> {
         if transfers.len() > MAX_TRANSFERS {
             return Err(AccountError::invalid(format!(
@@ -348,7 +350,14 @@ impl GraphEntityService {
             entities.entry(entity.id).or_insert(entity);
         }
 
-        let interplay = interplay::analyze(transfers, &owner);
+        let services: HashSet<EthAddress> = marker
+            .marks(&addresses)
+            .await?
+            .into_iter()
+            .filter(|(_, marks)| marks.iter().any(Mark::pooled))
+            .map(|(address, _)| address)
+            .collect();
+        let interplay = interplay::analyze(transfers, &owner, &services);
         let mut entities: Vec<Entity> = entities.into_values().collect();
         entities.sort_by(|left, right| left.name.cmp(&right.name));
         Ok(InterplayReport {

@@ -154,6 +154,32 @@ impl FromRequestParts<AppState> for CurrentUser {
     }
 }
 
+pub struct MaybeActor(pub Option<Actor>);
+
+impl FromRequestParts<AppState> for MaybeActor {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let Some(accounts) = state.accounts() else {
+            return Ok(Self(None));
+        };
+        if let Some(token) = api_key(&parts.headers) {
+            let canvas = canvas_context(&parts.headers)?;
+            return key_actor(accounts, &token)
+                .await
+                .map(|actor| Self(Some(actor.on_canvas(canvas))));
+        }
+        let MaybeUser(Some(user)) = MaybeUser::from_request_parts(parts, state).await? else {
+            return Ok(Self(None));
+        };
+        let canvas = canvas_context(&parts.headers)?;
+        Ok(Self(Some(Actor::session(user).on_canvas(canvas))))
+    }
+}
+
 pub struct MaybeUser(pub Option<User>);
 
 impl FromRequestParts<AppState> for MaybeUser {

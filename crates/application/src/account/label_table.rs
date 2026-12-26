@@ -16,6 +16,7 @@ pub enum LabelOrigin {
     Team,
     Global,
     Canvas,
+    Case,
     Shared,
     Provider,
 }
@@ -115,6 +116,7 @@ impl LabelRow {
         match visible.label.scope {
             Scope::Global => LabelOrigin::Global,
             Scope::Canvas(_) => LabelOrigin::Canvas,
+            Scope::Case(_) => LabelOrigin::Case,
             Scope::Owned(Owner::User(_)) => LabelOrigin::User,
             Scope::Owned(Owner::Team(_)) => LabelOrigin::Team,
         }

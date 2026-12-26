@@ -2,7 +2,7 @@ import type { LabelSourceInput, LabelSourceKind, UserLabel } from './account';
 import { call, failure } from './client';
 import type { ScopeRequest } from './registry';
 
-export type LabelOrigin = 'user' | 'team' | 'global' | 'canvas' | 'shared' | 'provider';
+export type LabelOrigin = 'user' | 'team' | 'global' | 'canvas' | 'case' | 'shared' | 'provider';
 
 export interface LabelTableQuery {
   chain_id?: number[];

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { registryApi, type EntityLink, type Field, type GraphEntity } from '../api/registry';
-import type { ChainInfo } from '../api/types';
+import type { ChainInfo, TraceRisk } from '../api/types';
 import type { GraphModel } from '../graph/model';
 import type { GraphGroup } from '../lib/groups';
 import { caseApi, type LogEntry } from '../api/cases';
@@ -46,6 +46,7 @@ interface Props {
   owner: Map<string, { id: string; name: string }>;
   groups: GraphGroup[];
   links: EntityLink[];
+  risk: TraceRisk | null;
   author: string;
   snapshot: (addresses: Set<string>, entities: Set<string>) => string | null;
   onClose: () => void;
@@ -128,9 +129,10 @@ export function ReportDialog(props: Props) {
     case: caseData && { info: caseData.info, comments: caseData.comments, log: [], logCut: false },
     groups: props.groups,
     links: props.links,
+    risk: props.risk,
     fiat: null,
     snapshot: null,
-  }), [caseData, fields, model, props.canvasTitle, props.chain, props.entities, props.groups, props.links, props.owner, props.selected, props.span]);
+  }), [caseData, fields, model, props.canvasTitle, props.chain, props.entities, props.groups, props.links, props.owner, props.risk, props.selected, props.span]);
 
   const preview = useMemo(() => {
     try {
@@ -177,7 +179,7 @@ export function ReportDialog(props: Props) {
     const [info, comments] = await Promise.all([caseApi.open(id), caseApi.comments(id)]);
     const log: LogEntry[] = [];
     let logCut = false;
-    if (options.caseLog) {
+    if (options.caseLog && !caseData.info.guest) {
       for (;;) {
         const page = await caseApi.log(id, log[log.length - 1]?.id, REPORT_LOG_PAGE);
         log.push(...page);
@@ -351,7 +353,7 @@ export function ReportDialog(props: Props) {
                     <Checkbox checked={options.snapshot} disabled={options.format === 'markdown'} onChange={(event) => set('snapshot', event.target.checked)}>Picture of the graph</Checkbox>
                     <Checkbox checked={options.methodology} onChange={(event) => set('methodology', event.target.checked)}>Method and sources</Checkbox>
                     {caseData && <Checkbox checked={options.caseInfo} onChange={(event) => set('caseInfo', event.target.checked)}>Case and unresolved questions</Checkbox>}
-                    {caseData && <Checkbox checked={options.caseLog} onChange={(event) => set('caseLog', event.target.checked)}>Case activity log</Checkbox>}
+                    {caseData && !caseData.info.guest && <Checkbox checked={options.caseLog} onChange={(event) => set('caseLog', event.target.checked)}>Case activity log</Checkbox>}
                   </Grid>
                   {options.format === 'pdf' && (
                     <>

@@ -1,3 +1,4 @@
+import type { InterplayScan } from './registry';
 import type {
   ActivityResponse,
   ChainsResponse,
@@ -36,14 +37,17 @@ export const CANVAS_HEADER = 'x-canvas-id';
 export interface CanvasContext {
   id: string;
   writable: boolean;
+  caseId: string | null;
+  caseWritable: boolean;
 }
 
 let openCanvas: CanvasContext | null = null;
 const canvasListeners = new Set<(context: CanvasContext | null) => void>();
 
-export function setCanvasContext(id: string | null, writable = true): void {
-  const next = id ? { id, writable } : null;
-  if (openCanvas?.id === next?.id && openCanvas?.writable === next?.writable) return;
+export function setCanvasContext(id: string | null, writable = true, caseId: string | null = null, caseWritable = false): void {
+  const next = id ? { id, writable, caseId, caseWritable } : null;
+  if (openCanvas?.id === next?.id && openCanvas?.writable === next?.writable
+    && openCanvas?.caseId === next?.caseId && openCanvas?.caseWritable === next?.caseWritable) return;
   openCanvas = next;
   for (const listener of canvasListeners) listener(next);
 }
@@ -91,15 +95,17 @@ export async function failure(response: Response): Promise<ApiError> {
   );
 }
 
-async function graphPayload(response: Response): Promise<GraphResponse> {
+async function settled<T>(response: Response): Promise<T> {
   if (response.status === 409) {
     const confirmation = (await response.json()) as RpcConfirmation;
     throw new RpcConfirmationRequired(confirmation);
   }
-
   if (!response.ok) throw await failure(response);
+  return (await response.json()) as T;
+}
 
-  const payload = (await response.json()) as GraphResponse;
+async function graphPayload(response: Response): Promise<GraphResponse> {
+  const payload = await settled<GraphResponse>(response);
   if (!payload || !Array.isArray(payload.nodes) || !Array.isArray(payload.edges)) {
     throw new ApiError('Malformed response: expected { nodes, edges }.');
   }
@@ -152,6 +158,9 @@ export async function fetchTaint(
         min_share_bps: Math.round(Math.min(Math.max(query.minSharePercent, 0), 100) * 100),
         max_origins: query.maxOrigins,
         stops: query.stops,
+        method: query.method,
+        compare: query.compare,
+        rule_set: query.ruleSet ?? undefined,
       }),
     },
     signal,
@@ -219,4 +228,28 @@ export async function fetchActivity(
     throw new ApiError('Malformed response: expected { events }.');
   }
   return payload;
+}
+
+export async function fetchInterplayScan(
+  query: Omit<GraphQuery, 'scope'>,
+  signal?: AbortSignal,
+): Promise<InterplayScan> {
+  const response = await call(
+    '/graph/entities/interplay/scan',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        chain: query.chain,
+        scope: 'roots',
+        roots: query.roots,
+        from_block: query.from_block,
+        to_block: query.to_block,
+        ranges: query.ranges ?? [],
+        confirm_rpc: query.confirm_rpc ?? false,
+      }),
+    },
+    signal,
+  );
+  return settled<InterplayScan>(response);
 }

@@ -24,6 +24,7 @@ pub const PERSONAL_SOURCE: &str = "you";
 pub const TEAM_SOURCE_PREFIX: &str = "team:";
 pub const GLOBAL_SOURCE: &str = "global";
 pub const CANVAS_SOURCE: &str = "canvas";
+pub const CASE_SOURCE: &str = "case";
 pub const MAX_LABEL_BATCH: usize = 5_000;
 pub const MAX_SOURCE_REFERENCE: usize = 500;
 pub const FULL_CONFIDENCE: u8 = 100;
@@ -180,9 +181,10 @@ pub struct LabelService {
 fn order(scope: Scope) -> u8 {
     match scope {
         Scope::Canvas(_) => 0,
-        Scope::Owned(Owner::User(_)) => 1,
-        Scope::Owned(Owner::Team(_)) => 2,
-        Scope::Global => 3,
+        Scope::Case(_) => 1,
+        Scope::Owned(Owner::User(_)) => 2,
+        Scope::Owned(Owner::Team(_)) => 3,
+        Scope::Global => 4,
     }
 }
 
@@ -190,6 +192,7 @@ pub fn label_source(label: &UserLabel) -> String {
     match label.scope {
         Scope::Global => GLOBAL_SOURCE.to_owned(),
         Scope::Canvas(_) => CANVAS_SOURCE.to_owned(),
+        Scope::Case(_) => CASE_SOURCE.to_owned(),
         Scope::Owned(Owner::User(_)) => PERSONAL_SOURCE.to_owned(),
         Scope::Owned(Owner::Team(_)) => format!(
             "{TEAM_SOURCE_PREFIX}{}",

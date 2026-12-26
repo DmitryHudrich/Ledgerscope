@@ -164,6 +164,22 @@ const RU: Record<string, string> = {
   Contents: 'Содержание',
   Summary: 'Краткое изложение',
   Page: 'Стр.',
+  'Risk and exposure': 'Риск и связи с сервисами',
+  'Risk findings': 'Найденные риски',
+  'The balances before the block range are not known for some addresses, so the shares are an upper limit.': 'У части адресов неизвестен баланс до начала диапазона, поэтому доли — верхняя граница.',
+  'The block range has gaps, so the shares may be off.': 'В диапазоне блоков есть пропуски, доли могут быть неточными.',
+  'Risk rules': 'Правила риска',
+  'Traced addresses': 'Отслеживаемые адреса',
+  'Counting method': 'Способ расчёта',
+  'No rule fired. This covers only the traced part and does not mean the funds are clean.': 'Ни одно правило не сработало. Это относится только к прослеженной части и не значит, что средства чистые.',
+  'Finding': 'Что найдено',
+  'Direction': 'Направление',
+  'Share': 'Доля',
+  'Nearest, hops': 'Ближайший, шагов',
+  'Sources': 'Источники',
+  'Exposure by category': 'Доли по категориям',
+  'Category': 'Категория',
+  'Of it directly': 'Из них напрямую',
 };
 
 const RU_VALUES: Record<string, string> = {
@@ -235,6 +251,37 @@ const RU_VALUES: Record<string, string> = {
   sink: 'сток',
   transit: 'транзит',
   touched: 'затронут',
+  'Direct dealings with an illicit address': 'Прямые операции с незаконным адресом',
+  'At least 5% linked to illicit addresses': 'Не меньше 5% связано с незаконными адресами',
+  'At least 5% through a mixer within three hops': 'Не меньше 5% через миксер в пределах трёх шагов',
+  'A mixer on the trace': 'Миксер на пути средств',
+  'At least 25% through gambling or P2P exchange': 'Не меньше 25% через азартные игры или P2P-обменники',
+  'Direct dealings with a sanctioned address': 'Прямые операции с адресом под санкциями',
+  'Sanctioned address further along the trace': 'Адрес под санкциями дальше по цепочке',
+  'Address frozen by the token issuer': 'Адрес, замороженный эмитентом токена',
+  'No risk': 'Риска нет',
+  'Low risk': 'Низкий риск',
+  'Medium risk': 'Средний риск',
+  'High risk': 'Высокий риск',
+  'Severe risk': 'Критический риск',
+  'Where the funds went': 'Куда ушли средства',
+  'Where the funds came from': 'Откуда пришли средства',
+  'No label': 'Без метки',
+  'Sanctioned': 'Под санкциями',
+  'Frozen by the issuer': 'Заморожен эмитентом',
+  'P2P exchange': 'P2P-обменник',
+  'Payment service': 'Платёжный сервис',
+  'Illicit': 'Незаконная деятельность',
+  'Scam': 'Мошенничество',
+  'Stolen funds': 'Похищенные средства',
+  'Ransomware': 'Вымогатели',
+  'Darknet market': 'Даркнет-рынок',
+  'Gambling': 'Азартные игры',
+  'Mixer': 'Миксер',
+  'Not traced': 'Не прослежено',
+  'Pro rata': 'Пропорционально',
+  'Exchange': 'Биржа',
+  'Bridge': 'Мост',
 };
 
 const RU_VALUE_TITLES: Record<string, string> = {
@@ -305,7 +352,7 @@ function translateValue(text: string, language: ReportLanguage): string {
   return text;
 }
 
-const VALUE_COLUMNS = new Set(['Estimate note', 'Facts it rests on', 'Matching data', 'Kind', 'Root', 'Status', 'Type', 'Relation', 'Risk', 'Role', 'Path', 'Method', 'Taint', 'Basis', 'Shared value']);
+const VALUE_COLUMNS = new Set(['Estimate note', 'Facts it rests on', 'Matching data', 'Kind', 'Root', 'Status', 'Type', 'Relation', 'Risk', 'Role', 'Path', 'Method', 'Taint', 'Basis', 'Shared value', 'Finding', 'Direction', 'Category']);
 
 function localizeTable(table: Table, language: ReportLanguage): Table {
   const translatable = table.columns.map((column) => VALUE_COLUMNS.has(column));

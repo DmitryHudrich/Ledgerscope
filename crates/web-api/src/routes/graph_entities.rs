@@ -2,22 +2,30 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
+    response::{IntoResponse, Response},
     routing::{delete, post},
 };
 
-use application::registry::Suggestion;
+use application::{
+    eth::Exploration,
+    registry::{Suggestion, interplay::Transfer},
+};
 use domain::registry::{DismissalId, EntityId};
 
 use crate::{
     auth::{CurrentUser, accounts},
     dto::{
+        GraphRequest, RpcConfirmationResponse, ScopeRequest,
         account::parse_id,
         graph_entities::{
             DismissRequest, DismissalResponse, GraphEntitiesRequest, GraphEntitiesResponse,
-            InterplayRequest, InterplayResponse,
+            InterplayRequest, InterplayResponse, InterplayScanResponse,
         },
     },
-    routes::{ApiError, ErrorResponse, registry::parse_addresses},
+    risk,
+    routes::{
+        ApiError, ErrorResponse, chain, ensure_mined, explore_request, registry::parse_addresses,
+    },
     state::AppState,
 };
 
@@ -25,6 +33,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/graph/entities", post(graph_entities))
         .route("/graph/entities/interplay", post(interplay))
+        .route("/graph/entities/interplay/scan", post(scan))
         .route("/graph/entities/dismissals", post(dismiss))
         .route("/graph/entities/dismissals/{dismissal_id}", delete(restore))
 }
@@ -80,9 +89,89 @@ pub(crate) async fn interplay(
     let report = accounts(&state)?
         .registry
         .graph
-        .interplay(&current.actor, chain_id, &transfers)
+        .interplay(
+            &current.actor,
+            chain_id,
+            &transfers,
+            &risk::markers(&state, chain_id, Some(&current.actor)).await?,
+        )
         .await?;
     Ok(Json(InterplayResponse::new(chain_id, &report)))
+}
+
+#[utoipa::path(
+    post,
+    path = "/graph/entities/interplay/scan",
+    tag = "registry",
+    request_body = GraphRequest,
+    responses(
+        (status = OK, description = "The same analysis over every transfer the index holds around the roots in the span, not only over what a canvas shows. Give the addresses of the entities as roots", body = InterplayScanResponse),
+        (status = CONFLICT, description = "Part of the span is not indexed, resend with confirm_rpc", body = RpcConfirmationResponse),
+        (status = BAD_REQUEST, description = "The request is malformed or over the limits", body = ErrorResponse),
+        (status = UNAUTHORIZED, description = "Not signed in", body = ErrorResponse),
+        (status = NOT_FOUND, description = "The chain is not served here", body = ErrorResponse),
+        (status = BAD_GATEWAY, description = "Clickhouse or the node did not answer", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn scan(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Json(request): Json<GraphRequest>,
+) -> Result<Response, ApiError> {
+    let personal = state.personal_rpc(Some(&current.user)).await;
+    personal.scope(scan_graph(&state, &current, request)).await
+}
+
+async fn scan_graph(
+    state: &AppState,
+    current: &CurrentUser,
+    request: GraphRequest,
+) -> Result<Response, ApiError> {
+    if let ScopeRequest::Blocks = request.scope {
+        return Err(ApiError::bad_request(
+            "the scan starts from entity addresses, not from a block sweep",
+        ));
+    }
+    let chain = chain(
+        state,
+        request
+            .chain
+            .as_ref()
+            .map(|chain| chain.selector())
+            .as_deref(),
+    )?;
+    let asked = explore_request(&request)?;
+    ensure_mined(chain, &request).await?;
+    let span = asked.span();
+    let graph = match chain.explorer().explore(asked).await? {
+        Exploration::Graph(graph) => graph,
+        Exploration::RpcNeeded(plan) => {
+            return Ok((
+                StatusCode::CONFLICT,
+                Json(RpcConfirmationResponse::new(&plan, span)),
+            )
+                .into_response());
+        }
+    };
+    let transfers: Vec<Transfer> = graph.edges().iter().filter_map(Transfer::of_edge).collect();
+    let chain_id = chain.meta().chain_id;
+    let report = accounts(state)?
+        .registry
+        .graph
+        .interplay(
+            &current.actor,
+            chain_id,
+            &transfers,
+            &risk::markers(state, chain_id, Some(&current.actor)).await?,
+        )
+        .await?;
+    Ok(Json(InterplayScanResponse::new(
+        chain.meta(),
+        &report,
+        &graph,
+        transfers.len(),
+    ))
+    .into_response())
 }
 
 #[utoipa::path(

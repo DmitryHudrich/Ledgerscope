@@ -14,7 +14,7 @@ use application::{
     },
 };
 use domain::{
-    account::{CanvasId, Owner, TeamId, UserId},
+    account::{CanvasId, CaseId, Owner, TeamId, UserId},
     eth::{EthAddress, SourceKind},
     registry::{
         ApiKeyId, AttributionId, CategoryId, CategoryName, CategorySlug, ClaimId, ClaimStatus,
@@ -45,9 +45,9 @@ impl PgRegistry {
 pub(crate) fn seen(alias: &str, user: usize, groups: usize) -> String {
     format!(
         "(({alias}.owner_user_id is null and {alias}.owner_team_id is null \
-         and {alias}.canvas_id is null) \
+         and {alias}.canvas_id is null and {alias}.case_id is null) \
          or {alias}.owner_user_id = ${user} or {alias}.owner_team_id = any(${groups}) \
-         or {alias}.canvas_id = any(${groups}))"
+         or {alias}.canvas_id = any(${groups}) or {alias}.case_id = any(${groups}))"
     )
 }
 
@@ -68,16 +68,28 @@ pub(crate) fn viewer_teams(visible: &Visibility) -> Vec<Uuid> {
         .iter()
         .map(TeamId::uuid)
         .chain(visible.canvas.map(|canvas| canvas.uuid()))
+        .chain(visible.case.map(|case| case.uuid()))
         .collect()
 }
 
-pub(crate) fn scope_columns(scope: Scope) -> (Option<Uuid>, Option<Uuid>, Option<Uuid>) {
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ScopeColumns {
+    pub user: Option<Uuid>,
+    pub team: Option<Uuid>,
+    pub canvas: Option<Uuid>,
+    pub case: Option<Uuid>,
+}
+
+pub(crate) fn scope_columns(scope: Scope) -> ScopeColumns {
+    let mut columns = ScopeColumns::default();
     match scope {
-        Scope::Global => (None, None, None),
-        Scope::Owned(Owner::User(user)) => (Some(user.uuid()), None, None),
-        Scope::Owned(Owner::Team(team)) => (None, Some(team.uuid()), None),
-        Scope::Canvas(canvas) => (None, None, Some(canvas.uuid())),
+        Scope::Global => {}
+        Scope::Owned(Owner::User(user)) => columns.user = Some(user.uuid()),
+        Scope::Owned(Owner::Team(team)) => columns.team = Some(team.uuid()),
+        Scope::Canvas(canvas) => columns.canvas = Some(canvas.uuid()),
+        Scope::Case(case) => columns.case = Some(case.uuid()),
     }
+    columns
 }
 
 fn scope_key(scope: Scope) -> Uuid {
@@ -86,18 +98,23 @@ fn scope_key(scope: Scope) -> Uuid {
         Scope::Owned(Owner::User(user)) => user.uuid(),
         Scope::Owned(Owner::Team(team)) => team.uuid(),
         Scope::Canvas(canvas) => canvas.uuid(),
+        Scope::Case(case) => case.uuid(),
     }
 }
 
 pub(crate) fn scope_of(row: &PgRow) -> Result<Scope, io::Error> {
-    let user: Option<Uuid> = row.try_get("owner_user_id").map_err(failed)?;
-    let team: Option<Uuid> = row.try_get("owner_team_id").map_err(failed)?;
-    let canvas: Option<Uuid> = row.try_get("canvas_id").map_err(failed)?;
-    match (user, team, canvas) {
-        (None, None, None) => Ok(Scope::Global),
-        (Some(user), None, None) => Ok(Scope::Owned(Owner::User(UserId::from_uuid(user)))),
-        (None, Some(team), None) => Ok(Scope::Owned(Owner::Team(TeamId::from_uuid(team)))),
-        (None, None, Some(canvas)) => Ok(Scope::Canvas(CanvasId::from_uuid(canvas))),
+    let id = |column: &str| row.try_get::<Option<Uuid>, _>(column).map_err(failed);
+    match (
+        id("owner_user_id")?,
+        id("owner_team_id")?,
+        id("canvas_id")?,
+        id("case_id")?,
+    ) {
+        (None, None, None, None) => Ok(Scope::Global),
+        (Some(user), None, None, None) => Ok(Scope::Owned(Owner::User(UserId::from_uuid(user)))),
+        (None, Some(team), None, None) => Ok(Scope::Owned(Owner::Team(TeamId::from_uuid(team)))),
+        (None, None, Some(canvas), None) => Ok(Scope::Canvas(CanvasId::from_uuid(canvas))),
+        (None, None, None, Some(case)) => Ok(Scope::Case(CaseId::from_uuid(case))),
         _ => Err(corrupt("registry scope")),
     }
 }
@@ -197,7 +214,7 @@ fn category_of(row: &PgRow) -> Result<Category, io::Error> {
 const CATEGORY_SELECT: &str = "select id, slug, name, parent_id, default_risk, created_at, updated_at \
      from registry_categories";
 
-const ENTITY_SELECT: &str = "select e.id, e.owner_user_id, e.owner_team_id, e.canvas_id, e.kind, e.name, e.aliases, \
+const ENTITY_SELECT: &str = "select e.id, e.owner_user_id, e.owner_team_id, e.canvas_id, e.case_id, e.kind, e.name, e.aliases, \
      e.parent_id, p.name as parent_name, p.kind as parent_kind, e.jurisdiction, e.website, \
      e.description, e.risk_override, e.created_by, e.created_at, e.updated_at, \
      coalesce((select json_agg(json_build_object('id', c.id, 'slug', c.slug, 'name', c.name, \
@@ -282,7 +299,7 @@ fn entity_of(row: &PgRow) -> Result<Entity, io::Error> {
     })
 }
 
-const CLUSTER_SELECT: &str = "select c.id, c.owner_user_id, c.owner_team_id, c.canvas_id, c.chain_id, c.size, \
+const CLUSTER_SELECT: &str = "select c.id, c.owner_user_id, c.owner_team_id, c.canvas_id, c.case_id, c.chain_id, c.size, \
      c.created_by, c.created_at, c.updated_at, c.retired_at, c.merged_into from registry_clusters c";
 
 fn cluster_of(row: &PgRow) -> Result<Cluster, io::Error> {
@@ -317,7 +334,7 @@ fn member_of(row: &PgRow) -> Result<Member, io::Error> {
     })
 }
 
-const ATTRIBUTION_COLUMNS: &str = "a.id, a.owner_user_id, a.owner_team_id, a.canvas_id, a.target, a.chain_id, \
+const ATTRIBUTION_COLUMNS: &str = "a.id, a.owner_user_id, a.owner_team_id, a.canvas_id, a.case_id, a.target, a.chain_id, \
      a.address, a.cluster_id, a.entity_id, a.role, a.method, a.source_kind, a.source_name, \
      a.confidence, a.evidence, a.valid_from, a.valid_to, a.created_by, a.created_at, \
      a.added_by_op, a.restored_from";
@@ -349,7 +366,7 @@ fn attribution_of(row: &PgRow) -> Result<Attribution, io::Error> {
     })
 }
 
-const OPERATION_SELECT: &str = "select o.id, o.owner_user_id, o.owner_team_id, o.canvas_id, o.kind, o.reason, \
+const OPERATION_SELECT: &str = "select o.id, o.owner_user_id, o.owner_team_id, o.canvas_id, o.case_id, o.kind, o.reason, \
      o.cluster_ids, o.payload, o.actor_id, u.name as actor_name, o.source_kind, o.source_name, \
      o.reverts, o.reverted_by, o.created_at \
      from registry_operations o join users u on u.id = o.actor_id";
@@ -383,15 +400,15 @@ async fn insert_operation(
     tx: &mut Transaction<'static, Postgres>,
     op: &Operation,
 ) -> Result<(), StoreError> {
-    let (owner_user, owner_team, owner_canvas) = scope_columns(op.scope);
+    let scope = scope_columns(op.scope);
     sqlx::query(
         "insert into registry_operations (id, owner_user_id, owner_team_id, canvas_id, kind, reason, \
-         cluster_ids, payload, actor_id, source_kind, source_name, reverts, created_at) \
-         values ($1, $2, $3, $13, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+         cluster_ids, payload, actor_id, source_kind, source_name, reverts, created_at, case_id) \
+         values ($1, $2, $3, $13, $4, $5, $6, $7, $8, $9, $10, $11, $12, $14)",
     )
     .bind(op.id.uuid())
-    .bind(owner_user)
-    .bind(owner_team)
+    .bind(scope.user)
+    .bind(scope.team)
     .bind(op.kind.as_str())
     .bind(&op.reason)
     .bind(uuids(&op.clusters, ClusterId::uuid))
@@ -401,7 +418,8 @@ async fn insert_operation(
     .bind(&op.source_name)
     .bind(op.reverts.map(|id| id.uuid()))
     .bind(op.created_at)
-    .bind(owner_canvas)
+    .bind(scope.canvas)
+    .bind(scope.case)
     .execute(&mut **tx)
     .await
     .map_err(|error| StoreError::Io(failed(error)))?;
@@ -496,10 +514,10 @@ async fn moved_attributions(
     sqlx::query(AssertSqlSafe(format!(
         "with moved as (update registry_attributions set retired_at = $2, retired_by_op = $1 \
          where retired_at is null and {filter} returning *) \
-         insert into registry_attributions (id, owner_user_id, owner_team_id, canvas_id, target, \
+         insert into registry_attributions (id, owner_user_id, owner_team_id, canvas_id, case_id, target, \
          chain_id, address, cluster_id, entity_id, role, method, source_kind, source_name, confidence, \
          evidence, valid_from, valid_to, created_by, created_at, added_by_op, restored_from) \
-         select gen_random_uuid(), owner_user_id, owner_team_id, canvas_id, target, chain_id, \
+         select gen_random_uuid(), owner_user_id, owner_team_id, canvas_id, case_id, target, chain_id, \
          address, \
          coalesce($4, cluster_id), entity_id, role, method, source_kind, source_name, confidence, \
          evidence, valid_from, valid_to, created_by, created_at, $1, id from moved"
@@ -732,16 +750,16 @@ impl EntityStore for PgRegistry {
 
     async fn insert_entity(&self, entity: &Entity) -> Result<(), StoreError> {
         let mut tx = self.begin().await?;
-        let (owner_user, owner_team, owner_canvas) = scope_columns(entity.scope);
+        let scope = scope_columns(entity.scope);
         sqlx::query(
             "insert into registry_entities (id, owner_user_id, owner_team_id, canvas_id, kind, name, aliases, \
              parent_id, jurisdiction, website, description, risk_override, created_by, \
-             created_at, updated_at, shared_team_ids) values ($1, $2, $3, $15, $4, $5, $6, $7, $8, $9, $10, $11, $12, \
-             $13, $14, $16)",
+             created_at, updated_at, shared_team_ids, case_id) values ($1, $2, $3, $15, $4, $5, $6, $7, $8, $9, $10, $11, $12, \
+             $13, $14, $16, $17)",
         )
         .bind(entity.id.uuid())
-        .bind(owner_user)
-        .bind(owner_team)
+        .bind(scope.user)
+        .bind(scope.team)
         .bind(entity.kind.as_str())
         .bind(&entity.name)
         .bind(&entity.aliases)
@@ -753,8 +771,9 @@ impl EntityStore for PgRegistry {
         .bind(entity.created_by.uuid())
         .bind(entity.created_at)
         .bind(entity.updated_at)
-        .bind(owner_canvas)
+        .bind(scope.canvas)
         .bind(share_ids(&entity.shared_with))
+        .bind(scope.case)
         .execute(&mut *tx)
         .await
         .map_err(|error| StoreError::Io(failed(error)))?;
@@ -922,21 +941,22 @@ impl ClusterStore for PgRegistry {
     ) -> Result<(), StoreError> {
         let mut tx = self.begin().await?;
         insert_operation(&mut tx, op).await?;
-        let (owner_user, owner_team, owner_canvas) = scope_columns(cluster.scope);
+        let scope = scope_columns(cluster.scope);
         sqlx::query(
             "insert into registry_clusters (id, owner_user_id, owner_team_id, canvas_id, chain_id, size, \
-             created_by, created_at, updated_at, added_by_op) \
-             values ($1, $2, $3, $9, $4, 0, $5, $6, $7, $8)",
+             created_by, created_at, updated_at, added_by_op, case_id) \
+             values ($1, $2, $3, $9, $4, 0, $5, $6, $7, $8, $10)",
         )
         .bind(cluster.id.uuid())
-        .bind(owner_user)
-        .bind(owner_team)
+        .bind(scope.user)
+        .bind(scope.team)
         .bind(chain_param(cluster.chain_id)?)
         .bind(cluster.created_by.uuid())
         .bind(cluster.created_at)
         .bind(cluster.updated_at)
         .bind(op.id.uuid())
-        .bind(owner_canvas)
+        .bind(scope.canvas)
+        .bind(scope.case)
         .execute(&mut *tx)
         .await
         .map_err(|error| StoreError::Io(failed(error)))?;
@@ -1025,21 +1045,22 @@ impl ClusterStore for PgRegistry {
         let mut tx = self.begin().await?;
         lock_live(&mut tx, &[source.uuid()]).await?;
         insert_operation(&mut tx, op).await?;
-        let (owner_user, owner_team, owner_canvas) = scope_columns(split.scope);
+        let scope = scope_columns(split.scope);
         sqlx::query(
             "insert into registry_clusters (id, owner_user_id, owner_team_id, canvas_id, chain_id, size, \
-             created_by, created_at, updated_at, added_by_op) \
-             values ($1, $2, $3, $9, $4, 0, $5, $6, $7, $8)",
+             created_by, created_at, updated_at, added_by_op, case_id) \
+             values ($1, $2, $3, $9, $4, 0, $5, $6, $7, $8, $10)",
         )
         .bind(split.id.uuid())
-        .bind(owner_user)
-        .bind(owner_team)
+        .bind(scope.user)
+        .bind(scope.team)
         .bind(chain_param(split.chain_id)?)
         .bind(split.created_by.uuid())
         .bind(split.created_at)
         .bind(split.updated_at)
         .bind(op.id.uuid())
-        .bind(owner_canvas)
+        .bind(scope.canvas)
+        .bind(scope.case)
         .execute(&mut *tx)
         .await
         .map_err(|error| StoreError::Io(failed(error)))?;
@@ -1307,7 +1328,7 @@ impl AttributionStore for PgRegistry {
     ) -> Result<(), StoreError> {
         let mut tx = self.begin().await?;
         insert_operation(&mut tx, op).await?;
-        let (owner_user, owner_team, owner_canvas) = scope_columns(attribution.scope);
+        let scope = scope_columns(attribution.scope);
         let (target, address, cluster) = match attribution.target {
             Target::Address(address) => ("address", Some(address_bytes(&address)), None),
             Target::Cluster(cluster) => ("cluster", None, Some(cluster.uuid())),
@@ -1319,13 +1340,13 @@ impl AttributionStore for PgRegistry {
         sqlx::query(
             "insert into registry_attributions (id, owner_user_id, owner_team_id, canvas_id, target, \
              chain_id, address, cluster_id, entity_id, role, method, source_kind, source_name, \
-             confidence, evidence, valid_from, valid_to, created_by, created_at, added_by_op) \
+             confidence, evidence, valid_from, valid_to, created_by, created_at, added_by_op, case_id) \
              values ($1, $2, $3, $20, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-             $17, $18, $19)",
+             $17, $18, $19, $21)",
         )
         .bind(attribution.id.uuid())
-        .bind(owner_user)
-        .bind(owner_team)
+        .bind(scope.user)
+        .bind(scope.team)
         .bind(target)
         .bind(chain_param(attribution.chain_id)?)
         .bind(address)
@@ -1342,7 +1363,8 @@ impl AttributionStore for PgRegistry {
         .bind(attribution.created_by.uuid())
         .bind(attribution.created_at)
         .bind(op.id.uuid())
-        .bind(owner_canvas)
+        .bind(scope.canvas)
+        .bind(scope.case)
         .execute(&mut *tx)
         .await
         .map_err(|error| StoreError::Io(failed(error)))?;
@@ -1377,7 +1399,7 @@ impl AttributionStore for PgRegistry {
     }
 }
 
-const FIELD_SELECT: &str = "select f.id, f.owner_user_id, f.owner_team_id, f.canvas_id, f.key, f.label, f.kind, \
+const FIELD_SELECT: &str = "select f.id, f.owner_user_id, f.owner_team_id, f.canvas_id, f.case_id, f.key, f.label, f.kind, \
      f.applies_to, f.multiple, f.sensitive, f.options, f.position, f.created_at, f.updated_at \
      from identity_fields f";
 
@@ -1403,7 +1425,7 @@ fn field_of(row: &PgRow) -> Result<Field, io::Error> {
     })
 }
 
-const FACT_SELECT: &str = "select x.id, x.owner_user_id, x.owner_team_id, x.canvas_id, \
+const FACT_SELECT: &str = "select x.id, x.owner_user_id, x.owner_team_id, x.canvas_id, x.case_id, \
      x.entity_id, x.field_id, x.field_key, \
      (f.id is not null and f.retired_at is null) as known, coalesce(f.sensitive, true) as sensitive, \
      x.value, x.method, x.source_kind, x.source_name, \
@@ -1430,7 +1452,7 @@ fn fact_of(row: &PgRow) -> Result<Fact, io::Error> {
     })
 }
 
-const RELATION_SELECT: &str = "select r.id, r.owner_user_id, r.owner_team_id, r.canvas_id, r.from_entity, \
+const RELATION_SELECT: &str = "select r.id, r.owner_user_id, r.owner_team_id, r.canvas_id, r.case_id, r.from_entity, \
      fe.name as from_name, fe.kind as from_kind, r.to_entity, te.name as to_name, \
      te.kind as to_kind, r.kind, r.method, r.source_kind, r.source_name, r.confidence, \
      r.evidence, r.valid_from, r.valid_to, r.created_by, r.created_at, r.fact_ids \
@@ -1522,16 +1544,16 @@ impl IdentityStore for PgRegistry {
     }
 
     async fn insert_field(&self, field: &Field) -> Result<(), StoreError> {
-        let (owner_user, owner_team, owner_canvas) = scope_columns(field.scope);
+        let scope = scope_columns(field.scope);
         let applies_to: Vec<&str> = field.applies_to.iter().map(|kind| kind.as_str()).collect();
         sqlx::query(
             "insert into identity_fields (id, owner_user_id, owner_team_id, canvas_id, key, label, kind, \
-             applies_to, multiple, sensitive, options, position, created_at, updated_at) \
-             values ($1, $2, $3, $14, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+             applies_to, multiple, sensitive, options, position, created_at, updated_at, case_id) \
+             values ($1, $2, $3, $14, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $15)",
         )
         .bind(field.id.uuid())
-        .bind(owner_user)
-        .bind(owner_team)
+        .bind(scope.user)
+        .bind(scope.team)
         .bind(field.key.as_str())
         .bind(&field.label)
         .bind(field.kind.as_str())
@@ -1542,7 +1564,8 @@ impl IdentityStore for PgRegistry {
         .bind(field.position)
         .bind(field.created_at)
         .bind(field.updated_at)
-        .bind(owner_canvas)
+        .bind(scope.canvas)
+        .bind(scope.case)
         .execute(&self.pool)
         .await
         .map_err(|error| stored(error, "this scope already has a field with that key"))?;
@@ -1615,17 +1638,17 @@ impl IdentityStore for PgRegistry {
     }
 
     async fn insert_fact(&self, fact: &Fact) -> Result<(), StoreError> {
-        let (owner_user, owner_team, owner_canvas) = scope_columns(fact.scope);
+        let scope = scope_columns(fact.scope);
         let provenance = &fact.provenance;
         sqlx::query(
             "insert into identity_facts (id, owner_user_id, owner_team_id, canvas_id, entity_id, \
              field_id, value, method, source_kind, source_name, confidence, evidence, \
-             observed_at, created_by, created_at, field_key) \
-             values ($1, $2, $3, $15, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $16)",
+             observed_at, created_by, created_at, field_key, case_id) \
+             values ($1, $2, $3, $15, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $16, $17)",
         )
         .bind(fact.id.uuid())
-        .bind(owner_user)
-        .bind(owner_team)
+        .bind(scope.user)
+        .bind(scope.team)
         .bind(fact.entity.uuid())
         .bind(fact.field.map(|field| field.uuid()))
         .bind(fact.value.as_deref().unwrap_or_default())
@@ -1637,8 +1660,9 @@ impl IdentityStore for PgRegistry {
         .bind(fact.observed_at)
         .bind(fact.created_by.uuid())
         .bind(fact.created_at)
-        .bind(owner_canvas)
+        .bind(scope.canvas)
         .bind(&fact.field_key)
+        .bind(scope.case)
         .execute(&self.pool)
         .await
         .map_err(|error| StoreError::Io(failed(error)))?;
@@ -1647,13 +1671,13 @@ impl IdentityStore for PgRegistry {
 
     async fn unknown_fields(&self, visible: &Visibility) -> Result<Vec<UnknownField>, io::Error> {
         sqlx::query(AssertSqlSafe(format!(
-            "select x.field_key, x.owner_user_id, x.owner_team_id, x.canvas_id, \
+            "select x.field_key, x.owner_user_id, x.owner_team_id, x.canvas_id, x.case_id, \
              count(*) as facts, count(distinct x.entity_id) as entities, \
              bool_or(f.id is not null) as retired_field, \
              (array_agg(distinct x.value))[1:5] as samples, max(x.created_at) as last_seen \
              from identity_facts x left join identity_fields f on f.id = x.field_id \
              where x.retired_at is null and (f.id is null or f.retired_at is not null) and {} \
-             group by x.field_key, x.owner_user_id, x.owner_team_id, x.canvas_id \
+             group by x.field_key, x.owner_user_id, x.owner_team_id, x.canvas_id, x.case_id \
              order by count(*) desc, x.field_key",
             seen_shared("x", 1, 2)
         )))
@@ -1758,17 +1782,17 @@ impl IdentityStore for PgRegistry {
     }
 
     async fn insert_relation(&self, relation: &Relation) -> Result<(), StoreError> {
-        let (owner_user, owner_team, owner_canvas) = scope_columns(relation.scope);
+        let scope = scope_columns(relation.scope);
         let provenance = &relation.provenance;
         sqlx::query(
             "insert into identity_relations (id, owner_user_id, owner_team_id, canvas_id, from_entity, \
              to_entity, kind, method, source_kind, source_name, confidence, evidence, \
-             valid_from, valid_to, created_by, created_at, fact_ids) \
-             values ($1, $2, $3, $16, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $17)",
+             valid_from, valid_to, created_by, created_at, fact_ids, case_id) \
+             values ($1, $2, $3, $16, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $17, $18)",
         )
         .bind(relation.id.uuid())
-        .bind(owner_user)
-        .bind(owner_team)
+        .bind(scope.user)
+        .bind(scope.team)
         .bind(relation.from.id.uuid())
         .bind(relation.to.id.uuid())
         .bind(relation.kind.as_str())
@@ -1781,8 +1805,9 @@ impl IdentityStore for PgRegistry {
         .bind(relation.valid_to)
         .bind(relation.created_by.uuid())
         .bind(relation.created_at)
-        .bind(owner_canvas)
+        .bind(scope.canvas)
         .bind(relation.facts.iter().map(|fact| fact.uuid()).collect::<Vec<_>>())
+        .bind(scope.case)
         .execute(&self.pool)
         .await
         .map_err(|error| StoreError::Io(failed(error)))?;
@@ -1809,7 +1834,7 @@ impl IdentityStore for PgRegistry {
     }
 }
 
-const CLAIM_SELECT: &str = "select c.id, c.owner_user_id, c.owner_team_id, c.canvas_id, c.payload, \
+const CLAIM_SELECT: &str = "select c.id, c.owner_user_id, c.owner_team_id, c.canvas_id, c.case_id, c.payload, \
      c.source_kind, c.source_name, c.confidence, c.status, c.created_by, c.created_at, \
      c.decided_by, c.decided_at, c.decision_note, c.result_id from identity_claims c";
 
@@ -1885,17 +1910,17 @@ impl ClaimStore for PgRegistry {
     }
 
     async fn insert_claim(&self, claim: &Claim) -> Result<(), StoreError> {
-        let (owner_user, owner_team, owner_canvas) = scope_columns(claim.scope);
+        let scope = scope_columns(claim.scope);
         let payload = serde_json::to_value(&claim.payload)
             .map_err(|error| StoreError::Io(io::Error::other(error)))?;
         sqlx::query(
             "insert into identity_claims (id, owner_user_id, owner_team_id, canvas_id, kind, payload, \
-             source_kind, source_name, confidence, status, created_by, created_at) \
-             values ($1, $2, $3, $12, $4, $5, $6, $7, $8, $9, $10, $11)",
+             source_kind, source_name, confidence, status, created_by, created_at, case_id) \
+             values ($1, $2, $3, $12, $4, $5, $6, $7, $8, $9, $10, $11, $13)",
         )
         .bind(claim.id.uuid())
-        .bind(owner_user)
-        .bind(owner_team)
+        .bind(scope.user)
+        .bind(scope.team)
         .bind(claim_kind(claim))
         .bind(payload)
         .bind(claim.source_kind.as_str())
@@ -1904,7 +1929,8 @@ impl ClaimStore for PgRegistry {
         .bind(claim.status.as_str())
         .bind(claim.created_by.uuid())
         .bind(claim.created_at)
-        .bind(owner_canvas)
+        .bind(scope.canvas)
+        .bind(scope.case)
         .execute(&self.pool)
         .await
         .map_err(|error| StoreError::Io(failed(error)))?;

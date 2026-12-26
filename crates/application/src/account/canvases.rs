@@ -4,11 +4,12 @@ use time::OffsetDateTime;
 
 use domain::account::{
     CanvasAccess, CanvasId, CanvasOpening, CanvasTitle, CanvasVersionId, Email, LinkId, Owner,
-    ShareAccess, UserId, VersionKind, canvas_access,
+    ShareAccess, TeamId, UserId, VersionKind, canvas_access,
 };
 
 use crate::account::{
     AccountError,
+    labels::{CASE_SOURCE, PERSONAL_SOURCE, TEAM_SOURCE_PREFIX},
     model::{
         Canvas, CanvasRecord, CanvasShare, CanvasSummary, CanvasVersion, Opened, PublicLink, User,
         VisibleCanvas,
@@ -140,6 +141,8 @@ impl CanvasService {
             summary,
             team_name,
             access,
+            frozen: false,
+            outside: false,
         })
     }
 
@@ -192,6 +195,7 @@ impl CanvasService {
         };
 
         if let Some((version, document)) = picked {
+            let document = shown(&canvas, document);
             return Ok((canvas, document, Opened::Version(version)));
         }
         let document = self
@@ -199,6 +203,7 @@ impl CanvasService {
             .document(id)
             .await?
             .ok_or(AccountError::NotFound("canvas"))?;
+        let document = shown(&canvas, document);
         Ok((canvas, document, Opened::Head))
     }
 
@@ -222,7 +227,7 @@ impl CanvasService {
         id: CanvasId,
         document: serde_json::Value,
     ) -> Result<CanvasVersion, AccountError> {
-        let canvas = self.reach(actor, id, CanvasAccess::Edit).await?;
+        let canvas = self.change(actor, id, CanvasAccess::Edit).await?;
         self.check_document(&document)?;
         let version = self
             .record_version(
@@ -245,7 +250,7 @@ impl CanvasService {
         id: CanvasId,
         version: CanvasVersionId,
     ) -> Result<(), AccountError> {
-        self.reach(actor, id, CanvasAccess::Edit).await?;
+        self.change(actor, id, CanvasAccess::Edit).await?;
         if !self.canvases.delete_version(id, version).await? {
             return Err(AccountError::NotFound("canvas version"));
         }
@@ -282,7 +287,7 @@ impl CanvasService {
         patch: CanvasPatch,
         expected_version: i64,
     ) -> Result<VisibleCanvas, AccountError> {
-        let canvas = self.reach(actor, id, CanvasAccess::Edit).await?;
+        let canvas = self.change(actor, id, CanvasAccess::Edit).await?;
         if let Some(document) = &patch.document {
             self.check_document(document)?;
         }
@@ -295,7 +300,7 @@ impl CanvasService {
             document: patch.document,
             opening: patch.opening,
         };
-        let summary = self
+        let mut summary = self
             .canvases
             .update(id, &change, expected_version, actor.id)
             .await?;
@@ -304,12 +309,47 @@ impl CanvasService {
                 .await?;
         }
 
+        summary.case = canvas.summary.case;
         Ok(VisibleCanvas { summary, ..canvas })
     }
 
     pub async fn delete(&self, actor: &User, id: CanvasId) -> Result<(), AccountError> {
-        self.reach(actor, id, CanvasAccess::Manage).await?;
+        self.change(actor, id, CanvasAccess::Manage).await?;
         Ok(self.canvases.delete(id).await?)
+    }
+
+    pub async fn transfer(
+        &self,
+        actor: &User,
+        id: CanvasId,
+        team: TeamId,
+    ) -> Result<VisibleCanvas, AccountError> {
+        let canvas = self.reach(actor, id, CanvasAccess::View).await?;
+        if canvas.summary.owner != Owner::User(actor.id) {
+            return Err(AccountError::forbidden(
+                "only your own personal canvas can be handed to a team",
+            ));
+        }
+        if canvas.summary.case.is_some() {
+            return Err(AccountError::Conflict(
+                "take the canvas out of its personal case first".to_owned(),
+            ));
+        }
+        let role = self
+            .teams
+            .membership(team, actor.id)
+            .await?
+            .ok_or(AccountError::NotFound("team"))?
+            .role;
+        if !role.can_edit() {
+            return Err(AccountError::forbidden("team viewers cannot add canvases"));
+        }
+        if !self.canvases.hand_over(id, actor.id, team).await? {
+            return Err(AccountError::Conflict(
+                "the canvas changed meanwhile, reload it".to_owned(),
+            ));
+        }
+        self.reach(actor, id, CanvasAccess::View).await
     }
 
     pub async fn shares(
@@ -438,6 +478,21 @@ impl CanvasService {
         Ok(canvas)
     }
 
+    async fn change(
+        &self,
+        actor: &User,
+        id: CanvasId,
+        needed: CanvasAccess,
+    ) -> Result<VisibleCanvas, AccountError> {
+        let canvas = self.reach(actor, id, needed).await?;
+        if canvas.frozen {
+            return Err(AccountError::Conflict(
+                "the case of this canvas is closed, open it again first".to_owned(),
+            ));
+        }
+        Ok(canvas)
+    }
+
     fn check_document(&self, document: &serde_json::Value) -> Result<(), AccountError> {
         if !document.is_object() {
             return Err(AccountError::invalid(
@@ -457,6 +512,30 @@ impl CanvasService {
     }
 }
 
+fn shown(canvas: &VisibleCanvas, mut document: serde_json::Value) -> serde_json::Value {
+    if !canvas.outside {
+        return document;
+    }
+    for layer in ["/graph/nodes", "/trace/nodes"] {
+        let nodes = document
+            .pointer_mut(layer)
+            .and_then(serde_json::Value::as_array_mut);
+        for labels in nodes
+            .into_iter()
+            .flatten()
+            .filter_map(|node| node.get_mut("labels")?.as_array_mut())
+        {
+            labels.retain(|label| match label["source"].as_str() {
+                Some(PERSONAL_SOURCE) => false,
+                Some(CASE_SOURCE) => canvas.summary.case.is_some(),
+                Some(source) => !source.starts_with(TEAM_SOURCE_PREFIX),
+                None => true,
+            });
+        }
+    }
+    document
+}
+
 fn snapshot_label(raw: Option<&str>) -> Result<String, AccountError> {
     let label = raw.unwrap_or_default().trim();
     if label.chars().count() > LABEL_LIMIT {
@@ -467,9 +546,14 @@ fn snapshot_label(raw: Option<&str>) -> Result<String, AccountError> {
     Ok(label.to_owned())
 }
 
-fn visible(viewer: UserId, record: CanvasRecord) -> Option<VisibleCanvas> {
-    let access = canvas_access(viewer, record.summary.owner, record.team_role, record.share)?;
+pub(super) fn visible(viewer: UserId, mut record: CanvasRecord) -> Option<VisibleCanvas> {
+    let access = record.access(viewer)?;
+    if record.case_access(viewer).is_none() {
+        record.summary.case = None;
+    }
     Some(VisibleCanvas {
+        frozen: record.frozen,
+        outside: canvas_access(viewer, record.summary.owner, record.team_role, None).is_none(),
         summary: record.summary,
         team_name: record.team_name,
         access,

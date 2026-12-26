@@ -1,13 +1,14 @@
 use std::{collections::BTreeMap, io, str::FromStr};
 
 use application::account::{
-    CanvasRecord, Case, CaseRecord, CaseStore, Comment, CommentTarget, CommentVersion, JournalPage,
-    JournalStore, LogEntry, NewEntry, Place, SharedAddress, Snapshot, StoreError, SubjectKind,
+    CanvasRecord, Case, CaseGuest, CaseRecord, CaseStore, Comment, CommentTarget, CommentVersion,
+    JournalPage, JournalStore, LogEntry, NewEntry, Outline, Place, SharedAddress, Snapshot,
+    StoreError, SubjectKind,
 };
 use domain::{
     account::{
-        CanvasId, CaseId, CasePriority, CaseStatus, CheckState, CommentId, LabelId, Owner, TeamId,
-        UserId,
+        CanvasId, CaseId, CasePriority, CaseStatus, CheckState, CommentId, LabelId, Owner,
+        ShareAccess, TeamId, UserId,
     },
     eth::EthAddress,
 };
@@ -18,19 +19,20 @@ use uuid::Uuid;
 use crate::account::{
     PgAccounts,
     postgres::{
-        canvas_select, chain_param, corrupt, failed, owner_columns, owner_of, record_of, role_of,
-        stored,
+        canvas_select, chain_param, corrupt, failed, owner_columns, owner_of, purge_layer,
+        record_of, role_of, share_of, stored, user_of,
     },
 };
 
 const CASE_SELECT: &str = "select k.*, t.name as team_name, m.role as team_role, \
-     a.name as assignee_name, \
+     g.access as guest, a.name as assignee_name, \
      (select count(*) from canvases c where c.case_id = k.id) as canvases, \
      (select count(*) from case_comments n where n.case_id = k.id and n.check_state = 'open') \
      as open_checks \
      from cases k \
      left join teams t on t.id = k.owner_team_id \
      left join team_members m on m.team_id = k.owner_team_id and m.user_id = $1 \
+     left join case_guests g on g.case_id = k.id and g.user_id = $1 \
      left join users a on a.id = k.assignee_id";
 
 const COMMENT_SELECT: &str = "select n.*, u.name as author_name, r.name as resolver_name \
@@ -62,6 +64,7 @@ fn case_of(row: &PgRow) -> Result<CaseRecord, io::Error> {
         },
         team_name: row.try_get("team_name").map_err(failed)?,
         team_role: role_of(row.try_get("team_role").map_err(failed)?)?,
+        guest: share_of(row.try_get("guest").map_err(failed)?)?,
         assignee_name: row.try_get("assignee_name").map_err(failed)?,
         canvases: row.try_get("canvases").map_err(failed)?,
         open_checks: row.try_get("open_checks").map_err(failed)?,
@@ -116,9 +119,12 @@ impl CaseStore for PgAccounts {
     async fn insert_case(&self, case: &Case) -> Result<(), StoreError> {
         let (user, team) = owner_columns(case.owner);
         sqlx::query(
-            "insert into cases (id, owner_user_id, owner_team_id, title, description, status, \
-             priority, resolution, assignee_id, due_on, version, created_by, created_at, updated_at) \
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+            "with next as (insert into case_counters (space, last) values (coalesce($3, $2), 1) \
+             on conflict (space) do update set last = case_counters.last + 1 returning last) \
+             insert into cases (id, owner_user_id, owner_team_id, title, description, status, \
+             priority, resolution, assignee_id, due_on, version, created_by, created_at, updated_at, \
+             number) \
+             select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, last from next",
         )
         .bind(case.id.uuid())
         .bind(user)
@@ -153,7 +159,7 @@ impl CaseStore for PgAccounts {
 
     async fn cases(&self, viewer: UserId) -> Result<Vec<CaseRecord>, io::Error> {
         sqlx::query(AssertSqlSafe(format!(
-            "{CASE_SELECT} where k.owner_user_id = $1 or m.user_id is not null \
+            "{CASE_SELECT} where k.owner_user_id = $1 or m.user_id is not null or g.user_id is not null \
              order by (k.status = 'closed'), k.updated_at desc"
         )))
         .bind(viewer.uuid())
@@ -189,11 +195,14 @@ impl CaseStore for PgAccounts {
     }
 
     async fn delete_case(&self, id: CaseId) -> Result<(), StoreError> {
+        let mut tx = self.pool().begin().await.map_err(failed)?;
+        purge_layer(&mut tx, "case_id", id.uuid()).await?;
         sqlx::query("delete from cases where id = $1")
             .bind(id.uuid())
-            .execute(self.pool())
+            .execute(&mut *tx)
             .await
             .map_err(failed)?;
+        tx.commit().await.map_err(failed)?;
         Ok(())
     }
 
@@ -216,14 +225,77 @@ impl CaseStore for PgAccounts {
         .collect()
     }
 
-    async fn place_canvas(&self, canvas: CanvasId, case: Option<CaseId>) -> Result<(), StoreError> {
-        sqlx::query("update canvases set case_id = $2 where id = $1")
-            .bind(canvas.uuid())
-            .bind(case.map(|case| case.uuid()))
-            .execute(self.pool())
-            .await
-            .map_err(failed)?;
+    async fn place_canvas(
+        &self,
+        canvas: CanvasId,
+        case: Option<CaseId>,
+    ) -> Result<bool, StoreError> {
+        let done = sqlx::query(
+            "update canvases c set case_id = $2 where c.id = $1 and ($2::uuid is null \
+             or exists (select 1 from cases k where k.id = $2 \
+             and k.owner_user_id is not distinct from c.owner_user_id \
+             and k.owner_team_id is not distinct from c.owner_team_id))",
+        )
+        .bind(canvas.uuid())
+        .bind(case.map(|case| case.uuid()))
+        .execute(self.pool())
+        .await
+        .map_err(failed)?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    async fn guests(&self, id: CaseId) -> Result<Vec<CaseGuest>, io::Error> {
+        sqlx::query(
+            "select u.id, u.email, u.name, u.created_at, g.access, g.created_at as invited_at \
+             from case_guests g join users u on u.id = g.user_id where g.case_id = $1 \
+             order by g.created_at, u.id",
+        )
+        .bind(id.uuid())
+        .fetch_all(self.pool())
+        .await
+        .map_err(failed)?
+        .iter()
+        .map(|row| {
+            Ok(CaseGuest {
+                user: user_of(row, "")?,
+                access: share_of(row.try_get("access").map_err(failed)?)?
+                    .ok_or_else(|| corrupt("guest access"))?,
+                created_at: row.try_get("invited_at").map_err(failed)?,
+            })
+        })
+        .collect()
+    }
+
+    async fn put_guest(
+        &self,
+        id: CaseId,
+        user: UserId,
+        access: ShareAccess,
+    ) -> Result<(), io::Error> {
+        sqlx::query(
+            "insert into case_guests (case_id, user_id, access) values ($1, $2, $3) \
+             on conflict (case_id, user_id) do update set access = excluded.access",
+        )
+        .bind(id.uuid())
+        .bind(user.uuid())
+        .bind(access.as_str())
+        .execute(self.pool())
+        .await
+        .map_err(failed)?;
         Ok(())
+    }
+
+    async fn remove_guest(&self, id: CaseId, user: UserId) -> Result<bool, io::Error> {
+        Ok(
+            sqlx::query("delete from case_guests where case_id = $1 and user_id = $2")
+                .bind(id.uuid())
+                .bind(user.uuid())
+                .execute(self.pool())
+                .await
+                .map_err(failed)?
+                .rows_affected()
+                > 0,
+        )
     }
 
     async fn shared_addresses(
@@ -255,6 +327,51 @@ impl CaseStore for PgAccounts {
                     .map(CanvasId::from_uuid)
                     .collect(),
             })
+        })
+        .collect()
+    }
+
+    async fn outlines(&self, id: CaseId) -> Result<Vec<(CanvasId, Outline)>, io::Error> {
+        sqlx::query(
+            "select c.id, coalesce((select jsonb_agg(jsonb_build_array(p.key, p.value -> 'x', \
+             p.value -> 'y')) from jsonb_each(case when jsonb_typeof(c.document -> 'positions') \
+             = 'object' then c.document -> 'positions' else '{}' end) p), '[]') as places, \
+             coalesce((select jsonb_agg(jsonb_build_array(e.edge -> 'from', e.edge -> 'to')) \
+             from (select edge from jsonb_path_query(c.document, '$.*.edges[*]') edge limit 300) \
+             e), '[]') as links from canvases c where c.case_id = $1",
+        )
+        .bind(id.uuid())
+        .fetch_all(self.pool())
+        .await
+        .map_err(failed)?
+        .iter()
+        .map(|row| {
+            let list = |name: &str| {
+                row.try_get::<sqlx::types::Json<Vec<Value>>, _>(name)
+                    .map(|found| found.0)
+                    .map_err(failed)
+            };
+            Ok((
+                CanvasId::from_uuid(row.try_get("id").map_err(failed)?),
+                Outline {
+                    places: list("places")?
+                        .iter()
+                        .filter_map(|place| {
+                            Some((
+                                place[0].as_str()?.to_owned(),
+                                place[1].as_f64()?,
+                                place[2].as_f64()?,
+                            ))
+                        })
+                        .collect(),
+                    links: list("links")?
+                        .iter()
+                        .filter_map(|link| {
+                            Some((link[0].as_str()?.to_owned(), link[1].as_str()?.to_owned()))
+                        })
+                        .collect(),
+                },
+            ))
         })
         .collect()
     }
@@ -403,14 +520,14 @@ fn snapshot_sql(kind: SubjectKind) -> &'static str {
              from case_comments n join cases k on k.id = n.case_id where n.id = $1"
         }
         SubjectKind::Label => {
-            "select value as title, owner_user_id, owner_team_id, canvas_id, null::uuid as case_id, \
+            "select value as title, owner_user_id, owner_team_id, canvas_id, case_id, \
              jsonb_build_object('value', value, 'note', note, 'chain_id', chain_id, \
              'address', '0x' || encode(address, 'hex'), 'source_kind', source_kind, \
              'source_name', source_name) as fields from labels where id = $1"
         }
         SubjectKind::Entity => {
             "select e.name as title, e.owner_user_id, e.owner_team_id, e.canvas_id, \
-             null::uuid as case_id, jsonb_build_object('name', e.name, 'kind', e.kind, \
+             e.case_id, jsonb_build_object('name', e.name, 'kind', e.kind, \
              'aliases', to_jsonb(e.aliases), 'jurisdiction', e.jurisdiction, 'website', e.website, \
              'description', e.description, 'risk', e.risk_override, \
              'shared_with', to_jsonb(e.shared_team_ids)) as fields \
@@ -418,7 +535,7 @@ fn snapshot_sql(kind: SubjectKind) -> &'static str {
         }
         SubjectKind::Attribution => {
             "select e.name as title, a.owner_user_id, a.owner_team_id, a.canvas_id, \
-             null::uuid as case_id, jsonb_build_object('entity', e.name, 'role', a.role, \
+             a.case_id, jsonb_build_object('entity', e.name, 'role', a.role, \
              'method', a.method, 'evidence', a.evidence, 'chain_id', a.chain_id, \
              'address', '0x' || encode(a.address, 'hex')) as fields \
              from registry_attributions a join registry_entities e on e.id = a.entity_id \
@@ -426,19 +543,19 @@ fn snapshot_sql(kind: SubjectKind) -> &'static str {
         }
         SubjectKind::Fact => {
             "select e.name as title, f.owner_user_id, f.owner_team_id, f.canvas_id, \
-             null::uuid as case_id, jsonb_build_object('entity', e.name, 'field', f.field_key, \
+             f.case_id, jsonb_build_object('entity', e.name, 'field', f.field_key, \
              'method', f.method) as fields \
              from identity_facts f join registry_entities e on e.id = f.entity_id where f.id = $1"
         }
         SubjectKind::Relation => {
             "select a.name || ' → ' || b.name as title, r.owner_user_id, r.owner_team_id, \
-             r.canvas_id, null::uuid as case_id, jsonb_build_object('from', a.name, 'to', b.name, \
+             r.canvas_id, r.case_id, jsonb_build_object('from', a.name, 'to', b.name, \
              'kind', r.kind, 'method', r.method) as fields from identity_relations r \
              join registry_entities a on a.id = r.from_entity \
              join registry_entities b on b.id = r.to_entity where r.id = $1"
         }
         SubjectKind::Cluster => {
-            "select '' as title, owner_user_id, owner_team_id, canvas_id, null::uuid as case_id, \
+            "select '' as title, owner_user_id, owner_team_id, canvas_id, case_id, \
              jsonb_build_object('size', size, 'chain_id', chain_id) as fields \
              from registry_clusters where id = $1"
         }
@@ -545,7 +662,7 @@ impl JournalStore for PgAccounts {
     async fn label_places(&self, labels: &[LabelId]) -> Result<Vec<(LabelId, Place)>, io::Error> {
         let ids: Vec<Uuid> = labels.iter().map(LabelId::uuid).collect();
         sqlx::query(
-            "select id, owner_user_id, owner_team_id, canvas_id, null::uuid as case_id \
+            "select id, owner_user_id, owner_team_id, canvas_id, case_id \
              from labels where id = any($1)",
         )
         .bind(ids)

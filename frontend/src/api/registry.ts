@@ -1,4 +1,4 @@
-import { call, canvasContext, failure } from './client';
+import { call, canvasContext, currentCanvasContext, failure } from './client';
 import type { SharedTeam, UserLabel } from './account';
 import { registryChanged } from '../lib/registryEvents';
 
@@ -17,9 +17,10 @@ export type ScopeRequest =
   | { kind: 'global' }
   | { kind: 'user' }
   | { kind: 'team'; team_id: string }
-  | { kind: 'canvas'; canvas_id: string };
+  | { kind: 'canvas'; canvas_id: string }
+  | { kind: 'case'; case_id: string };
 
-export type ScopeKind = 'global' | 'user' | 'team' | 'canvas';
+export type ScopeKind = 'global' | 'user' | 'team' | 'canvas' | 'case';
 
 export interface ScopeInfo {
   kind: ScopeKind;
@@ -369,7 +370,7 @@ export interface PairFlow {
   last: number;
 }
 
-export type InterplaySignal = 'forwarder' | 'round_trip' | 'recurring' | 'layered' | 'shared_funder';
+export type InterplaySignal = 'forwarder' | 'round_trip' | 'recurring' | 'layered' | 'shared_funder' | 'shared_deposit' | 'shared_gas' | 'peel_chain' | 'split_gather' | 'synchronized';
 
 export interface InterplayFinding {
   signal: InterplaySignal;
@@ -392,6 +393,12 @@ export interface Interplay {
   pairs: PairFlow[];
   findings: InterplayFinding[];
   truncated: boolean;
+}
+
+export interface InterplayScan extends Interplay {
+  transfers: number;
+  graph_truncated: boolean;
+  assets: Array<{ key: string; symbol: string; decimals: number | null }>;
 }
 
 export const RISKS: Risk[] = ['none', 'low', 'medium', 'high', 'severe'];
@@ -426,6 +433,7 @@ export function scopeTitle(scope: ScopeInfo, teams: Array<{ id: string; name: st
   if (scope.kind === 'global') return 'Global';
   if (scope.kind === 'user') return 'Only me';
   if (scope.kind === 'canvas') return 'This canvas';
+  if (scope.kind === 'case') return 'This case';
   return `Team · ${teams.find((team) => team.id === scope.id)?.name ?? 'team'}`;
 }
 
@@ -436,6 +444,11 @@ export function scopeRequest(value: string): ScopeRequest {
     const canvas = canvasContext();
     if (!canvas) throw new Error('Open a saved canvas to keep things on it.');
     return { kind: 'canvas', canvas_id: canvas };
+  }
+  if (value === 'case') {
+    const caseId = currentCanvasContext()?.caseId;
+    if (!caseId) throw new Error('Open a canvas of the case to keep things in the case.');
+    return { kind: 'case', case_id: caseId };
   }
   return { kind: 'team', team_id: value };
 }
@@ -516,6 +529,8 @@ export const registryApi = {
   retireUnknown: (key: string) => remove<{ retired: number }>(`/identity/unknown-fields/${encodeURIComponent(key)}`),
 
   claims: (status?: ClaimStatus, cursor?: string | null) => get<Page<Claim>>(`/identity/claims${query({ status, cursor })}`),
+  proposeRelation: (scope: ScopeRequest, relation: { from_entity: string; to_entity: string; kind: RelationKind; provenance: ProvenanceRequest }) =>
+    post<Claim>('/identity/claims', { scope, claim: { kind: 'relation', payload: relation } }),
   acceptClaim: (id: string, note: string) =>
     post<Claim>(`/identity/claims/${id}/accept`, { note }),
   rejectClaim: (id: string, note: string) => post<Claim>(`/identity/claims/${id}/reject`, { note }),

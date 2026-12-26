@@ -6,7 +6,7 @@ use domain::{
     account::{
         CanvasAccess, CanvasId, CanvasOpening, CanvasTitle, CanvasVersionId, CaseId, DisplayName,
         Email, LabelId, LabelValue, LabelVersionId, LinkId, Owner, RpcNodeId, ShareAccess, TeamId,
-        TeamName, TeamRole, UserId, VersionKind,
+        TeamName, TeamRole, UserId, VersionKind, canvas_access,
     },
     eth::{EthAddress, SourceKind},
     registry::Scope,
@@ -93,6 +93,31 @@ pub struct CanvasRecord {
     pub team_name: Option<String>,
     pub team_role: Option<TeamRole>,
     pub share: Option<ShareAccess>,
+    pub case_guest: Option<ShareAccess>,
+    pub frozen: bool,
+}
+
+impl CanvasRecord {
+    pub fn access(&self, viewer: UserId) -> Option<CanvasAccess> {
+        canvas_access(
+            viewer,
+            self.summary.owner,
+            self.team_role,
+            self.share.max(self.case_guest),
+        )
+    }
+
+    pub fn case_access(&self, viewer: UserId) -> Option<CanvasAccess> {
+        canvas_access(viewer, self.summary.owner, self.team_role, self.case_guest)
+    }
+
+    pub fn settled(&self, access: CanvasAccess) -> CanvasAccess {
+        if self.frozen {
+            CanvasAccess::View
+        } else {
+            access
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -100,6 +125,8 @@ pub struct VisibleCanvas {
     pub summary: CanvasSummary,
     pub team_name: Option<String>,
     pub access: CanvasAccess,
+    pub frozen: bool,
+    pub outside: bool,
 }
 
 #[derive(Clone, Debug)]

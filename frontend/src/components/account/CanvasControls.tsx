@@ -1,4 +1,4 @@
-import type { CanvasInfo, CanvasVersion } from '../../api/account';
+import { canEditCanvas, type CanvasInfo, type CanvasVersion } from '../../api/account';
 import { formatRelative } from '../../lib/format';
 import { Button, cx } from '../ui';
 
@@ -49,7 +49,7 @@ export function CanvasControls({
     );
   }
 
-  const editable = !canvas || canvas.access !== 'view';
+  const editable = !canvas || canEditCanvas(canvas);
   const status = !canvas
     ? null
     : autosaveFailed
@@ -98,7 +98,8 @@ export function CanvasControls({
           Snapshot…
         </Button>
       )}
-      {canvas?.access === 'view' && <span className="text-[11px] text-text-muted">View only</span>}
+      {canvas?.frozen && <span className="text-[11px] text-text-muted">Case closed, read only</span>}
+      {canvas?.access === 'view' && !canvas.frozen && <span className="text-[11px] text-text-muted">View only</span>}
       {canvas?.access === 'manage' && (
         <Button variant="ghost" className="h-8 px-2.5 text-xs" onClick={onShare}>Share</Button>
       )}

@@ -85,9 +85,9 @@ impl IdentityService {
     pub async fn create_field(&self, actor: &Actor, new: NewField) -> Result<Field, AccountError> {
         let (viewer, scope) = self.gate.scoped(actor, &new.scope).await?;
         viewer.writable(scope)?;
-        if scope.is_canvas() {
+        if scope.is_canvas() || scope.is_case() {
             return Err(AccountError::invalid(
-                "fields live in your own, a team or the global scope, not on a canvas",
+                "fields live in your own, a team or the global scope, not on a canvas or in a case",
             ));
         }
         let key = FieldKey::parse(&new.key)?;

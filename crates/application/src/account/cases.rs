@@ -2,15 +2,16 @@ use std::{collections::BTreeMap, io, sync::Arc};
 
 use domain::{
     account::{
-        CanvasAccess, CanvasId, CaseId, CasePriority, CaseStatus, CheckState, CommentId, Owner,
-        TeamId, TeamRole, UserId, bounded_text, canvas_access,
+        CanvasAccess, CanvasId, CaseId, CasePriority, CaseStatus, CheckState, CommentId, Email,
+        Owner, ShareAccess, TeamId, TeamRole, UserId, bounded_text, canvas_access,
     },
     eth::EthAddress,
 };
 use time::{Date, OffsetDateTime};
 
 use crate::account::{
-    AccountError, CanvasRecord, CanvasStore, StoreError, TeamStore, User, VisibleCanvas,
+    AccountError, CanvasRecord, CanvasStore, StoreError, TeamStore, User, UserStore, VisibleCanvas,
+    canvases::visible,
     journal::{JournalPage, JournalStore, LogEntry},
 };
 
@@ -42,6 +43,7 @@ pub struct CaseRecord {
     pub case: Case,
     pub team_name: Option<String>,
     pub team_role: Option<TeamRole>,
+    pub guest: Option<ShareAccess>,
     pub assignee_name: Option<String>,
     pub canvases: i64,
     pub open_checks: i64,
@@ -51,6 +53,23 @@ pub struct CaseRecord {
 pub struct VisibleCase {
     pub record: CaseRecord,
     pub access: CanvasAccess,
+    pub guest: bool,
+}
+
+impl VisibleCase {
+    fn insider(&self) -> Result<(), AccountError> {
+        if self.guest {
+            return Err(AccountError::forbidden("guests of a case cannot do this"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CaseGuest {
+    pub user: User,
+    pub access: ShareAccess,
+    pub created_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug)]
@@ -102,6 +121,82 @@ pub struct CommentVersion {
     pub replaced_at: OffsetDateTime,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Outline {
+    pub places: Vec<(String, f64, f64)>,
+    pub links: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preview {
+    pub canvas: CanvasId,
+    pub nodes: usize,
+    pub points: Vec<(u16, u16)>,
+    pub lines: Vec<(usize, usize)>,
+}
+
+const PREVIEW_POINTS: usize = 80;
+pub const PREVIEW_SPAN: u16 = 1000;
+
+fn preview(canvas: CanvasId, outline: Outline) -> Preview {
+    let places: BTreeMap<String, (f64, f64)> = outline
+        .places
+        .into_iter()
+        .filter(|(_, x, y)| x.is_finite() && y.is_finite())
+        .map(|(id, x, y)| (id.to_lowercase(), (x, y)))
+        .collect();
+    let mut index: BTreeMap<String, usize> = BTreeMap::new();
+    let mut shown: Vec<(f64, f64)> = Vec::new();
+    let mut take = |id: &str| {
+        if let Some(at) = index.get(id) {
+            return Some(*at);
+        }
+        let place = places.get(id)?;
+        if shown.len() == PREVIEW_POINTS {
+            return None;
+        }
+        shown.push(*place);
+        index.insert(id.to_owned(), shown.len() - 1);
+        Some(shown.len() - 1)
+    };
+    let mut lines = Vec::new();
+    for (from, to) in outline.links {
+        if let (Some(from), Some(to)) = (take(&from.to_lowercase()), take(&to.to_lowercase()))
+            && from != to
+            && !lines.contains(&(from, to))
+        {
+            lines.push((from, to));
+        }
+    }
+    for id in places.keys() {
+        take(id);
+    }
+    let range = |pick: fn(&(f64, f64)) -> f64| {
+        shown
+            .iter()
+            .map(pick)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
+                (low.min(value), high.max(value))
+            })
+    };
+    let (left, right) = range(|place| place.0);
+    let (top, bottom) = range(|place| place.1);
+    let span = (right - left).max(bottom - top).max(1.0);
+    let scaled = |value: f64, low: f64, high: f64| {
+        let centered = (value - (low + high) / 2.0) / span + 0.5;
+        (centered.clamp(0.0, 1.0) * f64::from(PREVIEW_SPAN)).round() as u16
+    };
+    Preview {
+        canvas,
+        nodes: places.len(),
+        points: shown
+            .iter()
+            .map(|(x, y)| (scaled(*x, left, right), scaled(*y, top, bottom)))
+            .collect(),
+        lines,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SharedAddress {
     pub address: String,
@@ -126,13 +221,30 @@ pub trait CaseStore: Send + Sync {
         viewer: UserId,
     ) -> Result<Vec<CanvasRecord>, io::Error>;
 
-    async fn place_canvas(&self, canvas: CanvasId, case: Option<CaseId>) -> Result<(), StoreError>;
+    async fn place_canvas(
+        &self,
+        canvas: CanvasId,
+        case: Option<CaseId>,
+    ) -> Result<bool, StoreError>;
+
+    async fn guests(&self, id: CaseId) -> Result<Vec<CaseGuest>, io::Error>;
+
+    async fn put_guest(
+        &self,
+        id: CaseId,
+        user: UserId,
+        access: ShareAccess,
+    ) -> Result<(), io::Error>;
+
+    async fn remove_guest(&self, id: CaseId, user: UserId) -> Result<bool, io::Error>;
 
     async fn shared_addresses(
         &self,
         id: CaseId,
         limit: usize,
     ) -> Result<Vec<SharedAddress>, io::Error>;
+
+    async fn outlines(&self, id: CaseId) -> Result<Vec<(CanvasId, Outline)>, io::Error>;
 
     async fn comments(&self, id: CaseId) -> Result<Vec<Comment>, io::Error>;
 
@@ -180,6 +292,7 @@ pub struct CaseService {
     cases: Arc<dyn CaseStore>,
     canvases: Arc<dyn CanvasStore>,
     teams: Arc<dyn TeamStore>,
+    users: Arc<dyn UserStore>,
     journal: Arc<dyn JournalStore>,
 }
 
@@ -188,19 +301,26 @@ impl CaseService {
         cases: Arc<dyn CaseStore>,
         canvases: Arc<dyn CanvasStore>,
         teams: Arc<dyn TeamStore>,
+        users: Arc<dyn UserStore>,
         journal: Arc<dyn JournalStore>,
     ) -> Self {
         Self {
             cases,
             canvases,
             teams,
+            users,
             journal,
         }
     }
 
     fn visible(viewer: UserId, record: CaseRecord) -> Option<VisibleCase> {
-        let access = canvas_access(viewer, record.case.owner, record.team_role, None)?;
-        Some(VisibleCase { record, access })
+        let own = canvas_access(viewer, record.case.owner, record.team_role, None);
+        let access = own.max(record.guest.map(CanvasAccess::from))?;
+        Some(VisibleCase {
+            guest: own.is_none(),
+            record,
+            access,
+        })
     }
 
     pub async fn open(&self, actor: &User, id: CaseId) -> Result<VisibleCase, AccountError> {
@@ -286,6 +406,7 @@ impl CaseService {
         edit: CaseEdit,
     ) -> Result<VisibleCase, AccountError> {
         let found = self.open(actor, id).await?;
+        found.insider()?;
         if !found.access.can_edit() {
             return Err(AccountError::forbidden("your role in this case is too low"));
         }
@@ -382,20 +503,68 @@ impl CaseService {
             .case_canvases(id, actor.id)
             .await?
             .into_iter()
-            .filter_map(|record| {
-                let access = canvas_access(
-                    actor.id,
-                    record.summary.owner,
-                    record.team_role,
-                    record.share,
-                )?;
-                Some(VisibleCanvas {
-                    summary: record.summary,
-                    team_name: record.team_name,
-                    access,
-                })
-            })
+            .filter_map(|record| visible(actor.id, record))
             .collect())
+    }
+
+    pub async fn guests(&self, actor: &User, id: CaseId) -> Result<Vec<CaseGuest>, AccountError> {
+        self.open(actor, id).await?.insider()?;
+        Ok(self.cases.guests(id).await?)
+    }
+
+    pub async fn invite(
+        &self,
+        actor: &User,
+        id: CaseId,
+        email: &str,
+        access: ShareAccess,
+    ) -> Result<CaseGuest, AccountError> {
+        let case = self.managed(actor, id).await?;
+        let user = self
+            .users
+            .by_email(&Email::parse(email)?)
+            .await?
+            .ok_or(AccountError::NotFound("user with this email"))?;
+        let inside = match case.record.case.owner {
+            Owner::User(owner) => owner == user.id,
+            Owner::Team(team) => self.teams.membership(team, user.id).await?.is_some(),
+        };
+        if inside {
+            return Err(AccountError::invalid(
+                "this person already works in the space of the case",
+            ));
+        }
+        self.cases.put_guest(id, user.id, access).await?;
+        Ok(CaseGuest {
+            user,
+            access,
+            created_at: OffsetDateTime::now_utc(),
+        })
+    }
+
+    pub async fn dismiss(
+        &self,
+        actor: &User,
+        id: CaseId,
+        user: UserId,
+    ) -> Result<(), AccountError> {
+        if user != actor.id {
+            self.managed(actor, id).await?;
+        }
+        if !self.cases.remove_guest(id, user).await? {
+            return Err(AccountError::NotFound("guest"));
+        }
+        Ok(())
+    }
+
+    async fn managed(&self, actor: &User, id: CaseId) -> Result<VisibleCase, AccountError> {
+        let case = self.open(actor, id).await?;
+        if !case.access.can_manage() {
+            return Err(AccountError::forbidden(
+                "only the owner and team admins invite guests",
+            ));
+        }
+        Ok(case)
     }
 
     pub async fn attach(
@@ -405,6 +574,7 @@ impl CaseService {
         canvas: CanvasId,
     ) -> Result<(), AccountError> {
         let case = self.working(actor, id, CanvasAccess::Edit).await?;
+        case.insider()?;
         let record = self.canvas_to_move(actor, canvas).await?;
         if record.summary.owner != case.record.case.owner {
             return Err(AccountError::Conflict(
@@ -416,7 +586,7 @@ impl CaseService {
                 "the canvas is already in another case".to_owned(),
             ));
         }
-        Ok(self.cases.place_canvas(canvas, Some(id)).await?)
+        self.place(canvas, Some(id)).await
     }
 
     pub async fn detach(
@@ -425,12 +595,24 @@ impl CaseService {
         id: CaseId,
         canvas: CanvasId,
     ) -> Result<(), AccountError> {
-        self.working(actor, id, CanvasAccess::Edit).await?;
+        self.working(actor, id, CanvasAccess::Edit)
+            .await?
+            .insider()?;
         let record = self.canvas_to_move(actor, canvas).await?;
         if record.summary.case != Some(id) {
             return Err(AccountError::NotFound("canvas in this case"));
         }
-        Ok(self.cases.place_canvas(canvas, None).await?)
+        self.place(canvas, None).await
+    }
+
+    async fn place(&self, canvas: CanvasId, case: Option<CaseId>) -> Result<(), AccountError> {
+        if self.cases.place_canvas(canvas, case).await? {
+            Ok(())
+        } else {
+            Err(AccountError::Conflict(
+                "the canvas changed meanwhile, reload it".to_owned(),
+            ))
+        }
     }
 
     async fn canvas_to_move(
@@ -443,13 +625,9 @@ impl CaseService {
             .record(canvas, actor.id)
             .await?
             .ok_or(AccountError::NotFound("canvas"))?;
-        let access = canvas_access(
-            actor.id,
-            record.summary.owner,
-            record.team_role,
-            record.share,
-        )
-        .ok_or(AccountError::NotFound("canvas"))?;
+        let access = record
+            .access(actor.id)
+            .ok_or(AccountError::NotFound("canvas"))?;
         if !access.can_edit() {
             return Err(AccountError::forbidden("the canvas is read-only to you"));
         }
@@ -466,6 +644,17 @@ impl CaseService {
             .cases
             .shared_addresses(id, MAX_SHARED_ADDRESSES)
             .await?)
+    }
+
+    pub async fn previews(&self, actor: &User, id: CaseId) -> Result<Vec<Preview>, AccountError> {
+        self.open(actor, id).await?;
+        Ok(self
+            .cases
+            .outlines(id)
+            .await?
+            .into_iter()
+            .map(|(canvas, outline)| preview(canvas, outline))
+            .collect())
     }
 
     pub async fn comments(&self, actor: &User, id: CaseId) -> Result<Vec<Comment>, AccountError> {
@@ -589,7 +778,7 @@ impl CaseService {
         id: CaseId,
         page: JournalPage,
     ) -> Result<Vec<LogEntry>, AccountError> {
-        self.open(actor, id).await?;
+        self.open(actor, id).await?.insider()?;
         Ok(self.journal.of_case(id, page).await?)
     }
 
@@ -633,4 +822,49 @@ pub fn changes(
             (new != old).then(|| (key.clone(), serde_json::json!([old, new])))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_preview_keeps_the_shape_and_drops_what_has_no_place() {
+        let outline = Outline {
+            places: vec![
+                ("0xA".to_owned(), -100.0, 0.0),
+                ("0xb".to_owned(), 100.0, 100.0),
+                ("0xc".to_owned(), f64::NAN, 0.0),
+            ],
+            links: vec![
+                ("0xa".to_owned(), "0xB".to_owned()),
+                ("0xa".to_owned(), "0xb".to_owned()),
+                ("0xa".to_owned(), "0xmissing".to_owned()),
+            ],
+        };
+        let shown = preview(CanvasId::new(), outline);
+        assert_eq!(shown.nodes, 2);
+        assert_eq!(shown.points, [(0, 250), (1000, 750)]);
+        assert_eq!(shown.lines, [(0, 1)]);
+    }
+
+    #[test]
+    fn a_preview_is_bounded_and_survives_an_empty_canvas() {
+        let places = (0..500)
+            .map(|at| (format!("0x{at}"), f64::from(at), 0.0))
+            .collect();
+        let shown = preview(
+            CanvasId::new(),
+            Outline {
+                places,
+                links: Vec::new(),
+            },
+        );
+        assert_eq!((shown.nodes, shown.points.len()), (500, PREVIEW_POINTS));
+        assert!(
+            preview(CanvasId::new(), Outline::default())
+                .points
+                .is_empty()
+        );
+    }
 }

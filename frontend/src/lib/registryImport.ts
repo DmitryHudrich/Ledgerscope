@@ -96,6 +96,7 @@ function scopeIs(scope: ScopeInfo, value: string): boolean {
 export function requestOf(scope: ScopeInfo): ScopeRequest {
   if (scope.kind === 'team') return { kind: 'team', team_id: scope.id ?? '' };
   if (scope.kind === 'canvas') return { kind: 'canvas', canvas_id: scope.id ?? '' };
+  if (scope.kind === 'case') return { kind: 'case', case_id: scope.id ?? '' };
   return { kind: scope.kind };
 }
 
@@ -150,7 +151,7 @@ export function defaultFields(file: ExchangeFile, current: Current, scope: strin
   return Object.fromEntries(file.fields.map((field) => {
     const same = fieldByKey(current.fields, scope, field.key);
     const choice: FieldChoice = {
-      action: same ? 'use' : field.described && scope !== 'canvas' ? 'create' : 'loose',
+      action: same ? 'use' : field.described && scope !== 'canvas' && scope !== 'case' ? 'create' : 'loose',
       target: same?.key ?? '',
       key: field.key,
       label: field.label,

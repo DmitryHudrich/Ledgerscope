@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import type { ChainInfo } from '../../api/types';
-import { canvasApi, ownerName, type CanvasInfo, type CanvasOpening, type CanvasVersion, type Me } from '../../api/account';
+import { canEditCanvas, canHandOver, canvasApi, ownerName, type CanvasInfo, type CanvasOpening, type CanvasVersion, type Me } from '../../api/account';
 import { formatRelative } from '../../lib/format';
+import { HandOver } from './HandOver';
 import { FormError, Modal, errorText } from '../Modal';
 import { IconChevron, IconClose, IconSearch } from '../Icons';
 import { Badge, Button, PanelTitle, cx, focusRing } from '../ui';
@@ -194,20 +195,31 @@ export function CanvasesDialog({ me, chains, currentId, onOpen, onChanged, onSha
                     <span>· opens at {canvas.opening === 'latest' ? 'latest autosave' : 'last snapshot'}</span>
                   </div>
                 </div>
+                {canvas.frozen && <Badge title="The case is closed, its canvases are read only">Case closed</Badge>}
                 <Badge>{ACCESS_TITLE[canvas.access]}</Badge>
                 <div className="flex gap-1 opacity-70 group-hover:opacity-100">
                   <Button className="h-7 px-2 text-xs" onClick={() => onOpen(canvas)}>Open</Button>
-                  {canvas.access !== 'view' && (
+                  {canEditCanvas(canvas) && (
                     <Button variant="ghost" className="h-7 px-2 text-xs" onClick={() => { setRenaming(canvas.id); setTitle(canvas.title); }}>Rename</Button>
                   )}
                   {canvas.access === 'manage' && (
                     <>
                       <Button variant="ghost" className="h-7 px-2 text-xs" onClick={() => onShare(canvas)}>Share</Button>
-                      <Button variant="ghost" className="h-7 px-2 text-xs text-critical" onClick={() => void remove(canvas)}>Delete</Button>
+                      {!canvas.frozen && <Button variant="ghost" className="h-7 px-2 text-xs text-critical" onClick={() => void remove(canvas)}>Delete</Button>}
                     </>
                   )}
                 </div>
               </div>
+              {expanded === canvas.id && canHandOver(canvas, me) && (
+                <HandOver
+                  canvas={canvas}
+                  me={me}
+                  onDone={(changed) => {
+                    onChanged(changed);
+                    void reload();
+                  }}
+                />
+              )}
               {expanded === canvas.id && (
                 <Versions
                   canvas={canvas}
@@ -235,7 +247,7 @@ function Versions({ canvas, onOpen, onOpeningChange, onError }: {
 }) {
   const [versions, setVersions] = useState<CanvasVersion[] | null>(null);
   const [all, setAll] = useState(false);
-  const editable = canvas.access !== 'view';
+  const editable = canEditCanvas(canvas);
 
   useEffect(() => {
     let alive = true;

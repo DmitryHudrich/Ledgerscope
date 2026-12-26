@@ -3,7 +3,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use domain::{
-    account::{CanvasId, LabelAccess, TeamId, UserId},
+    account::{CanvasId, CaseId, LabelAccess, TeamId, UserId},
     eth::{EthAddress, SourceKind},
     registry::{
         AddressRole, ApiKeyId, AttributionId, CategoryId, CategoryName, CategorySlug, ClaimId,
@@ -76,6 +76,7 @@ pub struct Visibility {
     pub user: Option<UserId>,
     pub teams: Vec<TeamId>,
     pub canvas: Option<CanvasId>,
+    pub case: Option<CaseId>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -353,6 +354,7 @@ pub enum ScopeInput {
     User,
     Team { team_id: TeamId },
     Canvas { canvas_id: CanvasId },
+    Case { case_id: CaseId },
 }
 
 impl ScopeInput {
@@ -362,6 +364,7 @@ impl ScopeInput {
             Scope::Owned(domain::account::Owner::User(_)) => Self::User,
             Scope::Owned(domain::account::Owner::Team(team_id)) => Self::Team { team_id },
             Scope::Canvas(canvas_id) => Self::Canvas { canvas_id },
+            Scope::Case(case_id) => Self::Case { case_id },
         }
     }
 }

@@ -73,6 +73,15 @@ prices:
   coingecko_api_key: ${COINGECKO_API_KEY:-}
   min_confidence_percent: 80
 
+risk:
+  sanctions: ${RISK_SANCTIONS:-true}
+  sanctions_hours: 24
+  tron_freezes: ${RISK_TRON_FREEZES:-true}
+  ethereum_freezes: ${RISK_ETHEREUM_FREEZES:-false}
+  freezes_minutes: 30
+  watch: ${RISK_WATCH:-true}
+  watch_minutes: 10
+
 indexer:
   window_blocks: ${INDEXER_WINDOW_BLOCKS:-96}
   parallel_windows: ${INDEXER_PARALLEL_WINDOWS:-0}

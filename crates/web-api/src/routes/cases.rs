@@ -2,7 +2,7 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::{get, patch, post, put},
+    routing::{delete, get, patch, post, put},
 };
 use serde::Deserialize;
 use utoipa::IntoParams;
@@ -13,11 +13,11 @@ use domain::account::{CanvasId, CaseId, CasePriority, CommentId, TeamId, UserId}
 use crate::{
     auth::{CurrentUser, accounts},
     dto::{
-        account::{CanvasResponse, parse_id},
+        account::{CanvasResponse, ShareRequest, ShareResponse, parse_id},
         cases::{
             CaseResponse, CommentResponse, CommentVersionResponse, CreateCaseRequest,
-            CreateCommentRequest, LogEntryResponse, SharedAddressResponse, UpdateCaseRequest,
-            UpdateCommentRequest, parse_day,
+            CreateCommentRequest, LogEntryResponse, PreviewResponse, SharedAddressResponse,
+            UpdateCaseRequest, UpdateCommentRequest, parse_day,
         },
         parse_address,
     },
@@ -40,6 +40,9 @@ pub fn router() -> Router<AppState> {
             "/cases/{case_id}/canvases/{canvas_id}",
             put(attach_canvas).delete(detach_canvas),
         )
+        .route("/cases/{case_id}/guests", get(guests).put(invite_guest))
+        .route("/cases/{case_id}/guests/{user_id}", delete(dismiss_guest))
+        .route("/cases/{case_id}/previews", get(previews))
         .route("/cases/{case_id}/shared-addresses", get(shared_addresses))
         .route("/cases/{case_id}/comments", get(comments).post(add_comment))
         .route(
@@ -318,6 +321,117 @@ pub(crate) async fn detach_canvas(
         )
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/guests",
+    tag = "cases",
+    params(
+        ("case_id" = String, Path, description = "Case id"),
+    ),
+    responses(
+        (status = OK, description = "People outside the team or the owner who were let into this case", body = Vec<ShareResponse>),
+        (status = NOT_FOUND, description = "Nothing here is visible to you", body = ErrorResponse),
+        (status = FORBIDDEN, description = "Guests do not see other guests", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn guests(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(case_id): Path<String>,
+) -> Result<Json<Vec<ShareResponse>>, ApiError> {
+    let guests = accounts(&state)?
+        .cases
+        .guests(&current.user, case_id_of(&case_id)?)
+        .await?;
+    Ok(Json(guests.iter().map(ShareResponse::from).collect()))
+}
+
+#[utoipa::path(
+    put,
+    path = "/cases/{case_id}/guests",
+    tag = "cases",
+    params(
+        ("case_id" = String, Path, description = "Case id"),
+    ),
+    request_body = ShareRequest,
+    responses(
+        (status = OK, description = "The guest sees the case and all its canvases, edit also opens the canvases for changes. Team labels and the log stay hidden", body = ShareResponse),
+        (status = NOT_FOUND, description = "No such case or no account with this email", body = ErrorResponse),
+        (status = FORBIDDEN, description = "Only the owner and team admins invite", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn invite_guest(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(case_id): Path<String>,
+    Json(request): Json<ShareRequest>,
+) -> Result<Json<ShareResponse>, ApiError> {
+    let guest = accounts(&state)?
+        .cases
+        .invite(
+            &current.user,
+            case_id_of(&case_id)?,
+            &request.email,
+            request.access.into(),
+        )
+        .await?;
+    Ok(Json((&guest).into()))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/cases/{case_id}/guests/{user_id}",
+    tag = "cases",
+    params(
+        ("case_id" = String, Path, description = "Case id"),
+        ("user_id" = String, Path, description = "The guest, your own id to leave the case"),
+    ),
+    responses(
+        (status = NO_CONTENT, description = "The guest lost the case"),
+        (status = NOT_FOUND, description = "No such guest", body = ErrorResponse),
+        (status = FORBIDDEN, description = "Your role is too low", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn dismiss_guest(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path((case_id, user_id)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    accounts(&state)?
+        .cases
+        .dismiss(
+            &current.user,
+            case_id_of(&case_id)?,
+            parse_id::<UserId>(&user_id, "user")?,
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/previews",
+    tag = "cases",
+    params(
+        ("case_id" = String, Path, description = "Case id"),
+    ),
+    responses(
+        (status = OK, description = "Small outlines of the last saved canvases: up to 80 points on a 1000 by 1000 square and the lines between them", body = Vec<PreviewResponse>),
+        (status = NOT_FOUND, description = "Nothing here is visible to you", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn previews(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(case_id): Path<String>,
+) -> Result<Json<Vec<PreviewResponse>>, ApiError> {
+    let previews = accounts(&state)?
+        .cases
+        .previews(&current.user, case_id_of(&case_id)?)
+        .await?;
+    Ok(Json(previews.iter().map(PreviewResponse::from).collect()))
 }
 
 #[utoipa::path(

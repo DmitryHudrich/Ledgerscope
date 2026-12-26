@@ -17,7 +17,7 @@ pub use behavior::FanPattern;
 pub use bridges::KnownBridges;
 pub use exchange::DepositSweep;
 pub use gas::{EnergyRental, GasTopUp};
-pub use labels::LabelKeywords;
+pub use labels::{LabelKeywords, label_category};
 
 pub trait Heuristic: Send + Sync {
     fn source(&self) -> TagSource;
