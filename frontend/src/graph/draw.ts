@@ -5,6 +5,7 @@ import { isQuiet, type GraphLink, type GraphModel, type GraphNode } from './mode
 import { slotKey, TX_STEP, type TimeScale, type TimeSlot } from './timeScale';
 import { addressName } from '../lib/labelDisplay';
 import { docksOf } from './dock';
+import { legLabels, type LegLabel } from '../lib/swapNodes';
 
 export interface Transform {
   x: number;
@@ -443,7 +444,8 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
     drawNodes(ctx, visible, scene, 1);
   }
 
-  drawLabels(ctx, visible, scene);
+  const taken = drawLabels(ctx, visible, scene);
+  if (transfers) drawLegLabels(ctx, lit, scene, taken);
   ctx.restore();
 
   if (scene.timeAxis) drawTimeAxis(ctx, scene.timeAxis, scene);
@@ -1185,8 +1187,8 @@ function drawLabels(
   ctx: CanvasRenderingContext2D,
   visible: GraphNode[],
   scene: Scene,
-): void {
-  if (scene.labelMode === 'none' || scene.timeAxis) return;
+): LabelBox[] {
+  if (scene.labelMode === 'none' || scene.timeAxis) return [];
   const { transform: t, palette } = scene;
   const fontPx = 11;
   const highlight = scene.highlightNodes;
@@ -1233,6 +1235,50 @@ function drawLabels(
     );
     ctx.fillText(text, x, y);
     drawn += 1;
+  }
+  return taken;
+}
+
+const LEG_LINES = 2;
+const LEG_MIN_LENGTH = 90;
+const legTexts = new WeakMap<GraphLink, LegLabel[]>();
+
+function drawLegLabels(ctx: CanvasRenderingContext2D, links: GraphLink[], scene: Scene, taken: LabelBox[]): void {
+  if (scene.labelMode === 'none' || scene.timeAxis) return;
+  const { transform: t, palette } = scene;
+  const fontPx = 10;
+  const line = (fontPx + 3) / t.k;
+  ctx.font = `500 ${fontPx / t.k}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  for (const link of links) {
+    if (link.swaps === 0 || link.selfLoop) continue;
+    const gap = Math.hypot(link.target.x - link.source.x, link.target.y - link.source.y) - link.source.r - link.target.r;
+    if (gap * t.k < LEG_MIN_LENGTH) continue;
+    let legs = legTexts.get(link);
+    if (!legs) {
+      legs = legLabels(link.txs);
+      legTexts.set(link, legs);
+    }
+    if (legs.length === 0) continue;
+    const shown = legs.slice(0, LEG_LINES).map(({ role, amount }) => `${translated(role)} ${amount}`);
+    if (legs.length > LEG_LINES) shown.push(`+${legs.length - LEG_LINES}`);
+    const width = Math.max(...shown.map((text) => labelWidth(ctx, text, fontPx))) / t.k;
+    const height = shown.length * line;
+    const spot = [0.5, 0.38, 0.62]
+      .map((at) => pointOnLink(link, at))
+      .find(({ x, y }) => !taken.some((other) => overlaps({ x: x - width / 2, y: y - height / 2, w: width, h: height }, other)));
+    if (!spot) continue;
+    taken.push({ x: spot.x - width / 2, y: spot.y - height / 2, w: width, h: height });
+    shown.forEach((text, index) => {
+      const y = spot.y - height / 2 + (index + 0.5) * line;
+      ctx.strokeStyle = withAlpha(palette.plane, 0.92);
+      ctx.lineWidth = 3.5 / t.k;
+      ctx.strokeText(text, spot.x, y);
+      ctx.fillStyle = withAlpha(palette.swap, 1);
+      ctx.fillText(text, spot.x, y);
+    });
   }
 }
 

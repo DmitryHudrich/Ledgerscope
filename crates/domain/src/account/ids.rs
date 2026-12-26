@@ -70,3 +70,5 @@ id!(LinkId);
 id!(RpcNodeId);
 id!(ObservationId);
 id!(IpLinkId);
+id!(CaseId);
+id!(CommentId);

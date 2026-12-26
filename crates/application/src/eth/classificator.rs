@@ -98,7 +98,7 @@ impl FulliestEthTxClassificator {
         if !needed {
             return InnerMoves::NotAsked;
         }
-        match source.of(tx.tx_hash()).await {
+        match source.of(tx.tx_hash(), tx.block_number()).await {
             Some(moves) => InnerMoves::Known(moves),
             None => InnerMoves::Unknown,
         }

@@ -19,7 +19,7 @@ Everything Ledgerscope talks to outside your own machine. All calls are made by 
 | [Chainlist](https://chainlist.org/rpcs.json) | List of networks and their public nodes | One GET of `rpcs.json`, kept in `cache/chainlist.json` | Nothing | No key. Off with `RPC_CHAINLIST=false` |
 | [AWS public blockchain data](https://registry.opendata.aws/aws-public-blockchain/) | Bulk history of Ethereum mainnet instead of thousands of RPC calls | S3 listing and ranged downloads of daily parquet files: transactions, logs, blocks, traces | Dates | No key. Needs the `aws-public` cargo feature; off with `AWS_PUBLIC=false`. Files stay in `cache/aws-public` for `keep_days` |
 
-Inner transfers of the native coin: logs do not say who a contract sent ETH or TRX to, so these transfers are read from the node, once per transaction, and stored in the ClickHouse table `native_moves`. On Tron they come as `internal_transactions` in `gettransactioninfobyid`; on Ethereum from `debug_traceTransaction` with `callTracer`. Every successful contract call is asked about, except plain token transfers and approvals. `GRAPH_INNER_TRANSFERS=false` limits this to swaps that unwrap WETH or WTRX, carry a native amount or go through a pool of the native coin; graphs then build faster but miss other inner transfers. Nodes that leave this data out are skipped: a Tron node is checked once with a transaction known to have inner calls. If none has it, nothing is guessed: the swap stays unfolded and the number of such transactions is shown in the graph statistics. After five failures in a row the chain is not asked again for a minute.
+Inner transfers of the native coin: logs do not say who a contract sent ETH or TRX to, so these transfers are read from the node, once per transaction, and stored in the ClickHouse table `native_moves`. On Tron they come as `internal_transactions` in the transaction info; on Ethereum from `debug_traceTransaction` with `callTracer`. Every successful contract call is asked about, except plain token transfers and approvals. `GRAPH_INNER_TRANSFERS=false` limits this to swaps that unwrap WETH or WTRX, carry a native amount or go through a pool of the native coin; graphs then build faster but miss other inner transfers. Nodes that leave this data out are skipped: a Tron node is checked once with a transaction known to have inner calls. On Tron they are stored while blocks load, from `gettransactioninfobyblocknum`, and what is still missing is asked for by whole blocks, one request per block instead of one per transaction. Nodes that have this data are kept for it: other requests go to them only when the rest are busy. Of the public nodes only TronGrid and Tatum were seen to give it, and Tatum allows 5 requests a minute without a key. If none has it, nothing is guessed: the swap stays unfolded and the number of such transactions is shown in the graph statistics. After five failures in a row the chain is not asked again for a minute.
 
 ### Address activity
 
@@ -86,6 +86,10 @@ Context: analysis of a LedgerScope export (Ethereum, blocks 26306142–26323955)
 - [x] Selection with hotkeys: node with neighbors, grow and shrink, neighbors, connected component, invert
 - [x] Groups, hiding nodes and transactions, focus and dimming, annotations
 - [x] Transaction table, node and edge inspectors, PNG and JSON export
+- [x] Edge types: transfer, swap, approval, contract call (method name when known), contract creation, Tron network operation (energy, bandwidth, staking); a failed transaction is a mark on any type; own filter and legend line for each
+- [x] Exact swaps folded into nodes, with extra outputs, pool names and merging of one wallet's swaps
+- [x] Path between chosen addresses inside the loaded graph
+- [x] Entity view: addresses of one entity as a single node, transfers between entities
 - [x] Fast rendering of large graphs
 
 #### Labels and heuristics
@@ -94,10 +98,14 @@ Context: analysis of a LedgerScope export (Ethereum, blocks 26306142–26323955)
 - [x] Tag core: every tag has a source (heuristic / provider / user / agent), version, confidence, evidence transactions
 - [x] Heuristics: TRON energy rental, gas top-up and gas sponsor, fan-in / fan-out, exchange deposit addresses, categories from label keywords (exchange, bridge, mixer, DEX, lending, sanctions)
 - [x] IP ↔ wallet from TLS observations
+- [x] Address label providers: Tronscan (Tron) and CryptoLabel (Ethereum mainnet, Tron)
+- [x] Entities, clusters, attributions and identity claims with provenance; import and export of entities and labels with field mapping
+- [x] Tron bridge addresses as a built-in list
+- [x] MCP server: every documented API operation as a tool, except auth, API keys, public links, streams and TLS intake
 - [ ] Store tags in Postgres (currently computed on the fly per request)
-- [ ] External address identification API (choose: Etherscan, Arkham, open label sets)
-- [ ] Claude via MCP: `get_graph`, `get_tags`, `explain_address`, `propose_tag`, tags with the "agent" source
-- [ ] Derived flow tags: "exchange inflow", "via bridge"
+- [ ] More label providers: Arkham, open label sets
+- [ ] MCP: `explain_address` and `propose_tag` as separate tools (partial: graph, tags, labels and claims are reachable through the generated API tools)
+- [ ] Derived flow tags: "exchange inflow", "via bridge" (partial: bridge transfers are marked in the graph)
 
 #### Accounts and canvases
 
@@ -105,19 +113,21 @@ Context: analysis of a LedgerScope export (Ethereum, blocks 26306142–26323955)
 - [x] Saved canvases, sharing, public links
 - [x] Snapshots and autosaves (last 20), open by canvas setting or a specific version
 - [x] Start screen: last canvas, local session or account sign-in
+- [x] Investigation reports: PDF, HTML, Markdown, CSV, JSON
+- [x] Interface in English and Russian
 
 ### 1. Data (do this first)
 
 - [ ] Native ETH via traces (`trace_block` / `debug_traceTransaction`) (partial: read per transaction and shown as separate transfers; the index does not find an address that only received inner transfers)
-- [ ] Transaction metadata: `tx.from`, `tx.to`, selector from input, gas, nonce, `logIndex`
-- [ ] WETH `Deposit` / `Withdrawal` (wrap/unwrap)
+- [ ] Transaction metadata: gas, nonce, `logIndex` in the graph (partial: `tx.from`, `tx.to` and the input selector are used)
+- [ ] WETH `Deposit` / `Withdrawal` (wrap/unwrap) as its own edge type (partial: decoded by the tracer)
 - [x] Amounts in the currency each user picks, at transaction time: DefiLlama prices (CoinGecko as an optional second source), ECB and Bank of Russia rates; an estimate for display and reports, never used by tracing
 - [x] Source: own Erigon/Reth, RPC provider or BigQuery `crypto_ethereum.logs` / `traces` (currently: pool of public and own RPCs + AWS public dataset)
 
 ### 2. Swap decoders
 
 - [x] Address registry: contract → protocol, type, tokens, fee, factory (partial: Uniswap v2/v3/v4 and forks, verified on-chain via factory / PoolManager, persisted in ClickHouse)
-- [ ] Normalized record: `{tx, logIndex, protocol, pool, trader, tokenIn, amountIn, tokenOut, amountOut}` (partial: swaps are graph interactions with pool, tokens and amounts; trader is `tx.from`, no `logIndex`)
+- [ ] Normalized record: `{tx, logIndex, protocol, pool, trader, tokenIn, amountIn, tokenOut, amountOut}` (partial: exact swaps carry the payer, the recipient, both amounts and the pools; no `logIndex`)
 - [x] Uniswap v2 + Sushi and forks (`Swap`, verify via `factory` / `getPair`)
 - [x] Uniswap v3 (`Swap`, `factory.getPool`)
 - [x] Uniswap v4 (PoolManager `0x000000000004444c5dc75cb358380d2e3de08a90`, `Swap`, pool by `id`, key read from the v4 PositionManager `poolKeys` and checked against the `id` hash)
@@ -126,37 +136,38 @@ Context: analysis of a LedgerScope export (Ethereum, blocks 26306142–26323955)
 - [ ] Curve (`TokenExchange`, `TokenExchangeUnderlying`, MetaRegistry for coin indices)
 - [ ] Balancer v2 (Vault, `Swap`, `poolId`)
 - [ ] CoW Protocol (GPv2Settlement, `Trade`, trader = `owner`, not the solver)
-- [ ] Aggregators (1inch etc.): router list by `tx.to`, route as a chain of swaps within one tx, no double-counting of hops
+- [ ] Aggregators (1inch etc.): router list by `tx.to` (partial: a route through verified pools becomes one swap when all transfers add up exactly)
 - [ ] RFQ (Bebop, Hashflow, 0x RFQ, UniswapX): settlement contract events + "opposing transfers without a pool" heuristic
-- [ ] Unknown pools: try `token0()`, `token1()`, `factory()`
+- [ ] Unknown pools whose factory is not known (partial: `token0()`, `token1()` and `factory()` are asked, only pools confirmed by a known factory are accepted)
 - [ ] Cross-check against Dune `dex.trades`
 
 ### 3. Other protocols
 
-- [ ] Bridges (Across, Stargate, LayerZero, Wormhole, native L2 bridges)
+- [ ] Bridges (Across, Stargate, LayerZero, Wormhole, native L2 bridges) (partial: known Tron bridge addresses are marked, no matching with the other chain)
 - [ ] ERC-4337 (bundler ≠ user) and Safe multisigs
 - [ ] EIP-7702: delegated EOAs break the simple EOA / contract split
 - [ ] Lending / staking: Aave, Compound, Morpho, Lido (rebasing tokens, stETH)
-- [ ] Permit2, NFTs (ERC-721/1155), flash loans
+- [ ] Permit2, NFTs (ERC-721/1155), flash loans (plain ERC-20 `approve` is done)
 - [ ] Mixers (Tornado Cash etc.)
 
 ### 4. Entities and labels
 
-- [ ] Address labels: CEX wallets, pools, routers, bridges, bots, sanctions lists (partial: categories from provider label keywords)
-- [ ] Clustering: common gas source, deposit address reuse, synchronized activity (partial: `gas_top_up` and `deposit_sweep` heuristics)
+- [ ] Address labels: CEX wallets, pools, routers, bridges, bots, sanctions lists (partial: Tronscan and CryptoLabel names, categories from label keywords, pool names, Tron bridges)
+- [ ] Clustering: common gas source, deposit address reuse, synchronized activity (partial: manual clusters with merge and split, `gas.top_up` and `exchange.deposit_candidate` heuristics)
 - [ ] Node classification: pool / router / user / bot / transit contract
 
 ### 5. Reliability
 
 - [ ] Spam token and address poisoning filter
-- [ ] Pagination and an explicit "export incomplete" flag (20,000 tx limit)
+- [ ] Pagination of large graphs (partial: the answer says when it was cut; the limit is `GRAPH_MAX_EDGES`, 20,000 by default)
 - [ ] Reorgs, dedup by `(tx, logIndex)`, incremental indexing and cache (partial: incremental indexing, cache and transaction dedup in ClickHouse exist, reorgs do not)
 
 ### 6. Analysis and graph
 
-- [ ] Taint analysis (FIFO / haircut)
-- [ ] Collapse transit nodes (hide pools and routers, show trader → trader flow)
-- [ ] Path finding between addresses and time windows
+- [x] Taint analysis, haircut: forward, backward and both, through swaps and wrapping
+- [ ] Taint analysis, FIFO
+- [ ] Collapse transit nodes (hide pools and routers, show trader → trader flow) (partial: done for exact swaps)
+- [ ] Path finding beyond the loaded graph and by time window (partial: path inside the loaded graph)
 - [ ] Multichain: same address on L2s
 
 ### 7. Investigation: CEX theft, Nov 1 ($106M+, USDC/USDT)
@@ -179,37 +190,37 @@ Theft addresses (seeds):
 0xd010cba790a6ab0048da18f2fbe8e3faf463a16a
 ```
 
-Constraint: `trace_*` / `debug_trace*` are not available, so native ETH has to be recovered from logs, calldata and balances.
+Constraint: few public nodes serve `trace_*` / `debug_trace*`. Inner ETH is read with `debug_traceTransaction` where a node allows it (not checked on live Ethereum yet); otherwise it has to be recovered from logs, calldata and balances.
 
 #### Already in the TODO above, now blocking this case
 
-- [ ] §1 WETH `Deposit` / `Withdrawal`: the main log-level signal that a swap paid out ETH
-- [ ] §1 Transaction metadata (`tx.from`, `tx.to`, selector, `logIndex`): needed to attribute router payouts and to decode calldata
+- [ ] §1 WETH `Deposit` / `Withdrawal` as graph edges (the tracer already reads them)
+- [ ] §1 Transaction metadata: `logIndex` and calldata decoding
 - [ ] §2 Aggregators (1inch, 0x, Paraswap) and CoW (`Trade`, trader = `owner`): USDC → ETH swaps of this size rarely go through a single pool
 - [ ] §3 Bridges: Across, Stargate, CCTP, native L2 bridges
 - [ ] §4 Labels for CEX hot wallets and bridges
-- [ ] §6 Taint analysis (FIFO / haircut)
-- [ ] §6 Collapse transit nodes (pool and router hidden, thief → thief flow)
+- [x] §6 Taint analysis (haircut)
+- [ ] §6 Collapse transit nodes (partial: exact swaps)
 - [ ] §6 Multichain: same address on L2s
-- [ ] §6 Path finding between addresses and time windows
+- [ ] §6 Path finding beyond the loaded graph
 
 #### New for this case
 
-- [ ] Native ETH without traces:
+- [ ] Native ETH without traces (partial: the router payout with its `eth_payout_from_logs` source works in the tracer; calldata and balance checks do not exist):
   - an EOA's outgoing ETH is always a top-level tx and already visible; only incoming internal ETH is lost
   - router payout: WETH `Withdrawal(src = router)` plus a swap in the same tx → ETH edge router → recipient
   - recipient from calldata: UniversalRouter `UNWRAP_WETH` / `SWEEP` / `PAY_PORTION`, V2/V3 router `unwrapWETH9(recipient)`, 1inch `unoswap*`; `MSG_SENDER` (`address(1)`) resolves to `tx.from`; fallback is `tx.from` with lower confidence
   - edge source `heuristic("eth_payout_from_logs", 1)` with the swap tx as evidence
   - verification: `eth_getBalance(addr, n-1)` vs `eth_getBalance(addr, n)` for blocks where a seed or traced address appears, compared with the visible in/out minus gas; a mismatch flags an unexplained internal transfer (needs an archive node)
-- [ ] Case import: bulk upload of seed addresses with a shared source (`user` / `community_alert`), key `incident.theft`, note with a link to the alert, tied to a canvas
-- [ ] Follow-the-money traversal: outgoing only, only after the funds arrived, through swaps (USDC in → ETH out to the same trader continues the trace), stop and mark at exits (CEX, instant exchange, XMR swap, bridge)
+- [ ] Case import: key `incident.theft` and a link to the alert for a whole seed list (partial: address lists can be pasted as roots, labels and entities can be imported in bulk)
+- [ ] Follow-the-money traversal: mark exits by kind (CEX, instant exchange, XMR swap, bridge) (partial: tracing goes in time order, through swaps, and stops at chosen addresses)
 - [ ] Label set for instant exchanges and XMR swap services (WellWallet, Kyrrex, Wagyu, FixedFloat, ChangeNOW, SideShift, eXch, …) with `provider` provenance; keys `entity.instant_exchange`, `entity.xmr_swap`
 - [ ] Cross-chain edges from bridge logs: Across `FundsDeposited` (`destinationChainId`, `recipient`), CCTP `DepositForBurn` (`destinationDomain`, `mintRecipient`); edge to the same or another address on the destination chain
 - [ ] One request across several EVM chains for the same seed list
-- [ ] Block window: `max_blocks` 100,000 ≈ 14 days on Ethereum, already less than the time since Nov 1; window per address from its first incoming transfer instead of one global range
+- [ ] Window per address from its first incoming transfer instead of one global range (partial: the block limit is optional, the screener suggests ranges by address activity)
 - [ ] Watch seeds and traced addresses for new activity (the actor is still moving funds)
 - [ ] USDT `AddedBlackList` / USDC `Blacklisted` events: show which balances are already frozen
-- [ ] Case report export: addresses, evidence txs, amounts in `U256`, tag provenance
+- [x] Case report export: addresses, evidence txs, amounts, tag provenance
 
 ### Notes on the analyzed graph
 

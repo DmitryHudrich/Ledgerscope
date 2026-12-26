@@ -46,6 +46,9 @@ const STRIKE_PENALTY: Duration = Duration::from_millis(400);
 const MAX_STRIKES: u32 = 20;
 const MAX_HEAD_LAG: u64 = 5;
 const SATURATED_PENALTY: Duration = Duration::from_secs(1);
+const LEARN_EVERY: Duration = Duration::from_secs(120);
+const LEARN_WAIT: Duration = Duration::from_secs(3);
+const MISPLACED_PENALTY: Duration = Duration::from_millis(1_500);
 const SHALLOW_PENALTY: Duration = Duration::from_secs(5);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -215,6 +218,10 @@ impl Node {
     }
 }
 
+fn proof(purpose: &str, node: &Node) -> String {
+    format!("{purpose} {}", node.url)
+}
+
 pub(crate) struct SurveyNode(Arc<Node>);
 
 impl SurveyNode {
@@ -259,6 +266,7 @@ pub struct RpcPool {
     monitor: OnceLock<Arc<RpcMonitor>>,
     traffic: Traffic,
     proven: Mutex<HashSet<String>>,
+    learned: Mutex<HashMap<String, Instant>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -333,6 +341,7 @@ impl RpcPool {
             monitor: OnceLock::new(),
             traffic: Traffic::default(),
             proven: Mutex::new(HashSet::new()),
+            learned: Mutex::new(HashMap::new()),
         })
     }
 
@@ -869,7 +878,39 @@ impl RpcPool {
         *self.nodes.write().expect("the lock is never poisoned") = Arc::new(nodes);
     }
 
-    async fn pick(&self, method: &str, tried: &[Url], skip: &[Url]) -> Option<Arc<Node>> {
+    fn proven(&self, purpose: &str, node: &Node) -> bool {
+        self.proven
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&proof(purpose, node))
+    }
+
+    fn scarce(&self, node: &Node) -> bool {
+        self.proven
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|proof| {
+                proof
+                    .split_once(' ')
+                    .is_some_and(|(_, url)| url == node.url.as_str())
+            })
+    }
+
+    fn prove(&self, purpose: &str, node: &Node) {
+        self.proven
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(proof(purpose, node));
+    }
+
+    async fn pick(
+        &self,
+        method: &str,
+        prefer: Option<&str>,
+        tried: &[Url],
+        skip: &[Url],
+    ) -> Option<Arc<Node>> {
         let personal = self.personal_nodes();
         let nodes = self.snapshot();
         let supporting: Vec<&Arc<Node>> = personal
@@ -900,6 +941,13 @@ impl RpcPool {
             }
             if node.state.shallow.load(Ordering::Relaxed) {
                 penalty += SHALLOW_PENALTY;
+            }
+            let misplaced = match prefer {
+                Some(purpose) => !self.proven(purpose, node),
+                None => self.scarce(node),
+            };
+            if misplaced {
+                penalty += MISPLACED_PENALTY;
             }
             let score = wait
                 .saturating_add(node.state.cost(node.latency))
@@ -964,6 +1012,70 @@ impl RpcPool {
         }
     }
 
+    pub async fn learn_who_serves(
+        &self,
+        purpose: &str,
+        path: &str,
+        probe: &Value,
+        useful: impl Fn(&Value) -> bool,
+        serves: impl Fn(&Value) -> bool,
+    ) {
+        {
+            let mut asked = self.learned.lock().unwrap_or_else(PoisonError::into_inner);
+            if asked
+                .get(purpose)
+                .is_some_and(|at| at.elapsed() < LEARN_EVERY)
+            {
+                return;
+            }
+            asked.insert(purpose.to_owned(), Instant::now());
+        }
+        let personal = self.personal_nodes();
+        let nodes = self.snapshot();
+        let (useful, serves) = (&useful, &serves);
+        let asks = personal
+            .iter()
+            .chain(nodes.iter())
+            .filter(|node| node.supports(purpose) && !self.proven(purpose, node))
+            .map(|node| async move {
+                let _permit = node.state.limiter.acquire(1).await;
+                if let Ok(answer) = self.post_to(node, path, probe, useful).await
+                    && serves(&answer)
+                {
+                    self.prove(purpose, node);
+                }
+            });
+        let _ = tokio::time::timeout(LEARN_WAIT, futures::future::join_all(asks)).await;
+    }
+
+    pub async fn post_json_preferring(
+        &self,
+        purpose: &str,
+        path: &str,
+        body: &Value,
+        useful: impl Fn(&Value) -> bool,
+        serves: impl Fn(&Value) -> bool,
+    ) -> io::Result<Value> {
+        let path = path.trim_start_matches('/');
+        let useful = &useful;
+        let serves = &serves;
+
+        self.attempt_preferring(
+            path,
+            Some(purpose),
+            1,
+            |node| async move {
+                let answer = self.post_to(&node, path, body, useful).await?;
+                if serves(&answer) {
+                    self.prove(purpose, &node);
+                }
+                Ok(answer)
+            },
+            io::Error::other,
+        )
+        .await
+    }
+
     pub async fn post_json_proven(
         &self,
         purpose: &str,
@@ -977,22 +1089,21 @@ impl RpcPool {
         let useful = &useful;
         let serves = &serves;
 
-        self.attempt(
+        self.attempt_preferring(
             purpose,
+            Some(purpose),
             1,
             |node| async move {
                 let answer = self.post_to(&node, path, body, useful).await?;
-                let key = format!("{purpose} {}", node.url);
-                let known = || self.proven.lock().unwrap_or_else(PoisonError::into_inner);
                 if serves(&answer) {
-                    known().insert(key);
+                    self.prove(purpose, &node);
                     return Ok(answer);
                 }
-                if known().contains(&key) {
+                if self.proven(purpose, &node) {
                     return Ok(answer);
                 }
                 if serves(&self.post_to(&node, path, probe, useful).await?) {
-                    known().insert(key);
+                    self.prove(purpose, &node);
                     return Ok(answer);
                 }
                 Err(Failure::Retry(Retry::unsupported(
@@ -1093,6 +1204,23 @@ impl RpcPool {
         F: Fn(Arc<Node>) -> Fut,
         Fut: Future<Output = Result<T, Failure<E>>>,
     {
+        self.attempt_preferring(method, None, requests, call, give_up)
+            .await
+    }
+
+    async fn attempt_preferring<T, E, F, Fut>(
+        &self,
+        method: &str,
+        prefer: Option<&str>,
+        requests: usize,
+        call: F,
+        give_up: impl Fn(String) -> E,
+    ) -> Result<T, E>
+    where
+        E: std::fmt::Display,
+        F: Fn(Arc<Node>) -> Fut,
+        Fut: Future<Output = Result<T, Failure<E>>>,
+    {
         let mut tried = Vec::new();
         let mut attempt = 1;
         let mut failures = 0;
@@ -1101,7 +1229,7 @@ impl RpcPool {
         let began = Instant::now();
 
         loop {
-            let Some(node) = self.pick(method, &tried, &skip).await else {
+            let Some(node) = self.pick(method, prefer, &tried, &skip).await else {
                 return Err(give_up(match last_reason {
                     Some(reason) if !skip.is_empty() => format!(
                         "no rpc node of chain {} holds what {method} asked for, the last said: {reason}",
@@ -1385,19 +1513,46 @@ mod tests {
         };
 
         let picked = mine()
-            .scope(pool.pick("eth_blockNumber", &[], &[]))
+            .scope(pool.pick("eth_blockNumber", None, &[], &[]))
             .await
             .unwrap();
         assert!(picked.personal);
         assert_eq!(picked.label(), PERSONAL_LABEL);
 
         let fallback = mine()
-            .scope(pool.pick("eth_blockNumber", std::slice::from_ref(&picked.url), &[]))
+            .scope(pool.pick(
+                "eth_blockNumber",
+                None,
+                std::slice::from_ref(&picked.url),
+                &[],
+            ))
             .await
             .unwrap();
         assert_eq!(fallback.host(), "shared.example");
 
-        let anonymous = pool.pick("eth_blockNumber", &[], &[]).await.unwrap();
+        let anonymous = pool.pick("eth_blockNumber", None, &[], &[]).await.unwrap();
         assert_eq!(anonymous.host(), "shared.example");
+    }
+
+    #[tokio::test]
+    async fn a_node_with_rare_data_is_kept_for_it() {
+        let urls = ["https://rare.example/", "https://plain.example/"];
+        let pool = RpcPool::fixed(
+            Client::new(),
+            urls.iter().map(|url| Url::parse(url).unwrap()).collect(),
+            10,
+        );
+        let rare = pool
+            .snapshot()
+            .iter()
+            .find(|node| node.host() == "rare.example")
+            .cloned()
+            .unwrap();
+        pool.prove("inner", &rare);
+
+        let plain = pool.pick("getcontract", None, &[], &[]).await.unwrap();
+        assert_eq!(plain.host(), "plain.example");
+        let wanted = pool.pick("infos", Some("inner"), &[], &[]).await.unwrap();
+        assert_eq!(wanted.host(), "rare.example");
     }
 }

@@ -192,6 +192,8 @@ impl std::fmt::Display for RefetchError {
 
 impl std::error::Error for RefetchError {}
 
+pub type BlockMoves = (TxHash, Vec<NativeMove>);
+
 #[async_trait::async_trait]
 pub trait EthRpcSource: Send + Sync {
     async fn head_block(&self) -> Result<u64, io::Error>;
@@ -206,6 +208,17 @@ pub trait EthRpcSource: Send + Sync {
     async fn native_moves(&self, _tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error> {
         Ok(None)
     }
+
+    fn tells_moves_by_block(&self) -> bool {
+        false
+    }
+
+    async fn native_moves_of_block(
+        &self,
+        _block: u64,
+    ) -> Result<Option<Vec<BlockMoves>>, io::Error> {
+        Ok(None)
+    }
 }
 
 #[async_trait::async_trait]
@@ -217,6 +230,13 @@ pub trait NativeMoveRepository: Send + Sync {
         tx: &TxHash,
         moves: &[NativeMove],
     ) -> Result<(), io::Error>;
+
+    async fn remember_block_moves(&self, found: &[BlockMoves]) -> Result<(), io::Error> {
+        for (tx, moves) in found {
+            self.remember_native_moves(tx, moves).await?;
+        }
+        Ok(())
+    }
 }
 
 #[async_trait::async_trait]

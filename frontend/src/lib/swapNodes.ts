@@ -138,3 +138,24 @@ export function swapTotals(swaps: SettledSwap[]): SwapTotal[] {
       count,
     }));
 }
+
+export type LegRole = 'gave' | 'got' | 'also got';
+
+export interface LegLabel {
+  role: LegRole;
+  amount: string;
+}
+
+export function legLabels(txs: readonly GraphEdge[]): LegLabel[] {
+  const sums = new Map<string, { role: LegRole; token: string; symbol: string; decimals: number | null; amount: bigint }>();
+  for (const edge of txs) {
+    if (edge.kind !== 'swap_leg') continue;
+    const token = edge.token.toLowerCase();
+    const role: LegRole = isSwapNode(edge.to) ? 'gave' : token === edge.swap.token_out.toLowerCase() ? 'got' : 'also got';
+    const key = `${role}|${token}`;
+    const sum = sums.get(key) ?? { role, token, symbol: edge.symbol, decimals: edge.decimals, amount: 0n };
+    sum.amount += parseWei(edge.amount);
+    sums.set(key, sum);
+  }
+  return [...sums.values()].map(({ role, token, symbol, decimals, amount }) => ({ role, amount: swapAmount(amount, token, symbol, decimals) }));
+}

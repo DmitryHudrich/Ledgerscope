@@ -8,7 +8,10 @@ use std::{
 use alloy_primitives::{B256, Bytes, TxHash, U256};
 use application::{
     BoxStream,
-    eth::ports::{EthRpcSource, EthTxSource},
+    eth::{
+        methods::{is_token_method, selector_of},
+        ports::{EthRpcSource, EthTxSource},
+    },
 };
 use domain::eth::{
     BlockRef, EthAddress, EthLog, EthReceipt, EthTx, IssuedAsset, MinedTx, NativeMove,
@@ -29,6 +32,8 @@ pub const TRON_NILE: u64 = 3_448_148_188;
 pub const TRON_TESTNETS: [u64; 2] = [TRON_NILE, TRON_SHASTA];
 
 const BLOCKS_IN_FLIGHT: usize = 4;
+const BLOCK_WITH_INNER_CALLS: u64 = 87_792_269;
+const INNER_CALLS: &str = "internal_transactions";
 const SUCCESS: &str = "SUCCESS";
 const REVERT_PREFIX: &str = "REVERT";
 const ZERO_OWNER: &str = "410000000000000000000000000000000000000000";
@@ -118,6 +123,25 @@ impl TronTxSource {
         Self { archive, ..self }
     }
 
+    async fn infos(&self, body: &Value, useful: impl Fn(&Value) -> bool) -> io::Result<Value> {
+        let path = "wallet/gettransactioninfobyblocknum";
+        if self.archive.is_none() {
+            return self.pool.post_json(path, body, useful).await;
+        }
+        self.pool
+            .learn_who_serves(
+                INNER_CALLS,
+                "wallet/gettransactioninfobyid",
+                &json!({ "value": KNOWN_INNER_CALLS }),
+                |answer| answer.get("id").is_some(),
+                |answer| answer[INNER_CALLS].is_array(),
+            )
+            .await;
+        self.pool
+            .post_json_preferring(INNER_CALLS, path, body, useful, shows_inner_calls)
+            .await
+    }
+
     async fn fetched(&self, number: u64) -> io::Result<(Value, Value)> {
         let body = json!({ "num": number, "visible": false });
         let (block, infos) = futures::future::try_join(
@@ -125,20 +149,18 @@ impl TronTxSource {
                 .post_json("wallet/getblockbynum", &body, |answer| {
                     answer.get("blockID").is_some()
                 }),
-            self.pool
-                .post_json("wallet/gettransactioninfobyblocknum", &body, |answer| {
-                    answer.is_array() || answer.as_object().is_some_and(|map| map.is_empty())
-                }),
+            self.infos(&body, |answer| {
+                answer.is_array() || answer.as_object().is_some_and(|map| map.is_empty())
+            }),
         )
         .await?;
 
         let expected = block["transactions"].as_array().map_or(0, Vec::len);
         let infos = if infos.as_array().map_or(0, Vec::len) < expected {
-            self.pool
-                .post_json("wallet/gettransactioninfobyblocknum", &body, |answer| {
-                    answer.as_array().is_some_and(|list| list.len() >= expected)
-                })
-                .await?
+            self.infos(&body, |answer| {
+                answer.as_array().is_some_and(|list| list.len() >= expected)
+            })
+            .await?
         } else {
             infos
         };
@@ -146,7 +168,7 @@ impl TronTxSource {
         Ok((block, infos))
     }
 
-    async fn block(&self, number: u64) -> io::Result<Vec<MinedTx>> {
+    async fn block(&self, number: u64) -> io::Result<(Vec<MinedTx>, Vec<InnerMoves>)> {
         let (block, infos) = self.fetched(number).await?;
 
         if let Some(archive) = &self.archive {
@@ -156,6 +178,7 @@ impl TronTxSource {
             }
         }
 
+        let shows_inner = self.archive.is_some() && shows_inner_calls(&infos);
         let infos: HashMap<&str, &Value> = infos
             .as_array()
             .into_iter()
@@ -167,20 +190,26 @@ impl TronTxSource {
         let timestamp = header["timestamp"].as_u64().unwrap_or_default() / 1000;
 
         let mut mined = Vec::new();
+        let mut inner = Vec::new();
         for tx in block["transactions"].as_array().into_iter().flatten() {
             let id = tx["txID"].as_str().unwrap_or_default();
             match self
                 .mined(tx, infos.get(id).copied(), number, timestamp)
                 .await
             {
-                Ok(found) => mined.push(found),
+                Ok(found) => {
+                    if shows_inner && let Some(info) = infos.get(id) {
+                        inner.extend(inner_moves_of(&found, info));
+                    }
+                    mined.push(found);
+                }
                 Err(error) => {
                     tracing::warn!("tron tx {id} in block {number} is unreadable: {error}")
                 }
             }
         }
 
-        Ok(mined)
+        Ok((mined, inner))
     }
 
     async fn mined(
@@ -369,6 +398,38 @@ fn receipt(info: Option<&Value>, succeeded: bool, deployed: bool) -> io::Result<
     ))
 }
 
+type InnerMoves = (TxHash, Vec<NativeMove>);
+
+fn moves_of_block(infos: &Value) -> Vec<InnerMoves> {
+    infos
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|info| info.get("contract_address").is_some() && info["result"] != "FAILED")
+        .filter_map(|info| Some((hash(info["id"].as_str()?).ok()?, native_moves(info).ok()?)))
+        .collect()
+}
+
+fn shows_inner_calls(infos: &Value) -> bool {
+    infos.as_array().into_iter().flatten().any(|info| {
+        info[INNER_CALLS]
+            .as_array()
+            .is_some_and(|calls| !calls.is_empty())
+    })
+}
+
+fn inner_moves_of(mined: &MinedTx, info: &Value) -> Option<InnerMoves> {
+    let tx = mined.tx();
+    if !mined.receipt().succeeded() || tx.action().is_some() || tx.data().is_empty() {
+        return None;
+    }
+    let moves = native_moves(info).ok()?;
+    if moves.is_empty() && selector_of(tx.data()).is_some_and(|method| is_token_method(&method)) {
+        return None;
+    }
+    Some((*tx.tx_hash(), moves))
+}
+
 fn native_moves(info: &Value) -> io::Result<Vec<NativeMove>> {
     let mut moves = Vec::new();
     for call in info["internal_transactions"]
@@ -536,11 +597,33 @@ impl EthRpcSource for TronTxSource {
         receipt(Some(&answer), succeeded, false).map(Some)
     }
 
+    fn tells_moves_by_block(&self) -> bool {
+        true
+    }
+
+    async fn native_moves_of_block(
+        &self,
+        block: u64,
+    ) -> Result<Option<Vec<InnerMoves>>, io::Error> {
+        let infos = self
+            .pool
+            .post_json_proven(
+                INNER_CALLS,
+                "wallet/gettransactioninfobyblocknum",
+                &json!({ "num": block }),
+                &json!({ "num": BLOCK_WITH_INNER_CALLS }),
+                |answer| answer.as_array().is_some_and(|list| !list.is_empty()),
+                shows_inner_calls,
+            )
+            .await?;
+        Ok(Some(moves_of_block(&infos)))
+    }
+
     async fn native_moves(&self, tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error> {
         let answer = self
             .pool
             .post_json_proven(
-                "internal_transactions",
+                INNER_CALLS,
                 "wallet/gettransactioninfobyid",
                 &json!({ "value": hex::encode(tx) }),
                 &json!({ "value": KNOWN_INNER_CALLS }),
@@ -559,7 +642,7 @@ impl EthTxSource for TronTxSource {
         lower_block: u64,
         highest_block: u64,
     ) -> BoxStream<'_, Result<MinedTx, io::Error>> {
-        let blocks: Result<Vec<Vec<MinedTx>>, io::Error> =
+        let blocks: Result<Vec<(Vec<MinedTx>, Vec<InnerMoves>)>, io::Error> =
             futures::stream::iter(lower_block..=highest_block)
                 .map(|number| self.block(number))
                 .buffered(BLOCKS_IN_FLIGHT)
@@ -569,7 +652,14 @@ impl EthTxSource for TronTxSource {
         Box::pin(async_stream::stream! {
             match blocks {
                 Ok(blocks) => {
-                    for tx in blocks.into_iter().flatten() {
+                    let (mined, inner): (Vec<_>, Vec<_>) = blocks.into_iter().unzip();
+                    if let Some(repository) = &self.archive {
+                        let inner: Vec<InnerMoves> = inner.into_iter().flatten().collect();
+                        if let Err(error) = repository.save_native_moves(&inner).await {
+                            tracing::warn!("inner transfers of blocks {lower_block}..{highest_block} were not stored: {error}");
+                        }
+                    }
+                    for tx in mined.into_iter().flatten() {
                         yield Ok(tx);
                     }
                 }
@@ -659,5 +749,53 @@ mod tests {
             "UnDelegateResource/BANDWIDTH"
         );
         assert_eq!(action_of("VoteWitnessContract", &energy), "VoteWitness");
+    }
+
+    #[test]
+    fn a_block_tells_inner_moves_only_when_its_node_gives_them() {
+        assert!(!shows_inner_calls(
+            &json!([{ "id": "aa" }, { "id": "bb", "internal_transactions": [] }])
+        ));
+        assert!(shows_inner_calls(
+            &json!([{ "id": "aa" }, { "id": "bb", "internal_transactions": [{}] }])
+        ));
+        assert!(!shows_inner_calls(&json!({})));
+    }
+
+    #[test]
+    fn a_silent_call_is_known_to_move_nothing_but_a_token_transfer_is_left_out() {
+        let owner = "41aed84878a803c2e68017a12fc9a48532773ce3cd";
+        let call = |data: Vec<u8>, ok: bool| {
+            MinedTx::new(
+                EthTx::builder()
+                    .tx_hash(TxHash::repeat_byte(1))
+                    .block_number(1)
+                    .timestamp(1)
+                    .from(address(&json!(owner)).unwrap())
+                    .to(address(&json!(owner)).unwrap())
+                    .amount(U256::ZERO)
+                    .data(Bytes::from(data))
+                    .build(),
+                EthReceipt::new(ok, None, Vec::new()),
+            )
+        };
+        let silent = json!({ "id": "aa" });
+        let (_, moves) = inner_moves_of(&call(vec![1, 2, 3, 4], true), &silent).unwrap();
+        assert!(moves.is_empty());
+        assert!(inner_moves_of(&call(vec![0xa9, 0x05, 0x9c, 0xbb], true), &silent).is_none());
+        assert!(inner_moves_of(&call(vec![1, 2, 3, 4], false), &silent).is_none());
+    }
+
+    #[test]
+    fn a_block_answer_covers_every_call_that_went_through() {
+        let id = |byte: &str| byte.repeat(32);
+        let infos = json!([
+            { "id": id("aa"), "contract_address": "41" },
+            { "id": id("bb"), "contract_address": "41", "result": "FAILED" },
+            { "id": id("cc") }
+        ]);
+        let found = moves_of_block(&infos);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].1.is_empty());
     }
 }

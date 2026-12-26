@@ -1070,7 +1070,8 @@ mod tests {
                     "kind": "native_transfer",
                     "from": "0x1111111111111111111111111111111111111111",
                     "to": "0x2222222222222222222222222222222222222222",
-                    "amount": "1500000000000000000"
+                    "amount": "1500000000000000000",
+                    "inner": false
                 }),
                 json!({
                     "tx_hash": "0xabababababababababababababababababababababababababababababababab",

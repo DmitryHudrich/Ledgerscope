@@ -679,6 +679,34 @@ impl NativeMovesRow {
     }
 }
 
+impl ClickhouseTxRepository {
+    pub async fn save_native_moves(
+        &self,
+        found: &[(TxHash, Vec<NativeMove>)],
+    ) -> Result<(), io::Error> {
+        if found.is_empty() {
+            return Ok(());
+        }
+        let mut lines = String::new();
+        for (tx, moves) in found {
+            let row = NativeMovesRow {
+                tx_hash: tx.to_string(),
+                froms: moves.iter().map(|step| step.from.to_string()).collect(),
+                tos: moves.iter().map(|step| step.to.to_string()).collect(),
+                amounts: moves.iter().map(|step| step.amount.to_string()).collect(),
+            };
+            lines.push_str(&serde_json::to_string(&self.on_chain(&row)).map_err(io::Error::other)?);
+            lines.push('\n');
+        }
+        self.execute(
+            &format!("INSERT INTO {NATIVE_MOVES_TABLE} FORMAT JSONEachRow"),
+            lines,
+        )
+        .await?;
+        Ok(())
+    }
+}
+
 #[async_trait::async_trait]
 impl NativeMoveRepository for ClickhouseTxRepository {
     async fn native_moves(&self, tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error> {
@@ -700,19 +728,14 @@ impl NativeMoveRepository for ClickhouseTxRepository {
         tx: &TxHash,
         moves: &[NativeMove],
     ) -> Result<(), io::Error> {
-        let row = NativeMovesRow {
-            tx_hash: tx.to_string(),
-            froms: moves.iter().map(|step| step.from.to_string()).collect(),
-            tos: moves.iter().map(|step| step.to.to_string()).collect(),
-            amounts: moves.iter().map(|step| step.amount.to_string()).collect(),
-        };
-        let line = serde_json::to_string(&self.on_chain(&row)).map_err(io::Error::other)?;
-        self.execute(
-            &format!("INSERT INTO {NATIVE_MOVES_TABLE} FORMAT JSONEachRow"),
-            line,
-        )
-        .await?;
-        Ok(())
+        self.save_native_moves(&[(*tx, moves.to_vec())]).await
+    }
+
+    async fn remember_block_moves(
+        &self,
+        found: &[(TxHash, Vec<NativeMove>)],
+    ) -> Result<(), io::Error> {
+        self.save_native_moves(found).await
     }
 }
 
