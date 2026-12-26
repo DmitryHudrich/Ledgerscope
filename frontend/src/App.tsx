@@ -37,6 +37,7 @@ import { AnnotatePanel } from './components/AnnotatePanel';
 import { FocusControl } from './components/FocusControl';
 import { useAddressForm } from './lib/useAddressForm';
 import { readCanvasState, writeCanvasState } from './lib/persist';
+import { CanvasHistory, inherit, type CanvasSnapshot, type LayoutSnapshot, type LoadRun, type NodePlace, type Travel } from './lib/canvasHistory';
 import { findHotkey, hotkeyLabel, type HotkeyId } from './lib/hotkeys';
 import { WORKSPACE_PANELS, WORKSPACE_TITLES, WorkspacePanelBody, type WorkspacePanel } from './components/SidePanel';
 import { BlockRangePanel } from './components/BlockRangePanel';
@@ -438,6 +439,17 @@ const storedAnnotationStyle: Parse<AnnotationStyle> = (raw) => {
   return Object.fromEntries(entries) as AnnotationStyle;
 };
 
+function isPlainControl(target: HTMLElement | null): boolean {
+  return target instanceof HTMLInputElement && ['checkbox', 'radio', 'range', 'color', 'button'].includes(target.type);
+}
+
+function placesOf(nodes: ReadonlyMap<string, GraphModel['nodes'][number]>, into = new Map<string, NodePosition>()): Map<string, NodePosition> {
+  for (const [id, { x, y, fx, fy }] of nodes) {
+    if (Number.isFinite(x) && Number.isFinite(y)) into.set(id, { x, y, vx: 0, vy: 0, fx, fy });
+  }
+  return into;
+}
+
 export default function App() {
   const [theme, setTheme] = useTheme();
   const [palette, setPalette] = useState<VizPalette>(() => readPalette());
@@ -459,10 +471,14 @@ export default function App() {
   const [rawNodeHosts, setRawNodeHosts] = useState<HTMLElement[]>([]);
   const [taintLayer, setTaintLayer] = useState<GraphResponse | null>(null);
   const [traceSeeds, setTraceSeeds] = useState<string[] | null>(null);
+  const [history] = useState(() => new CanvasHistory<CanvasKind>());
+  const [loadRun, setLoadRun] = useState<LoadRun | null>(null);
+  const quietLoad = useRef(false);
   const updateGraphs = useCallback((update: (graph: GraphResponse) => GraphResponse) => {
-    setResponse((current) => (current ? update(current) : current));
-    setTaintLayer((current) => (current ? update(current) : current));
-  }, []);
+    history.relabel(update);
+    setResponse((current) => (current ? inherit(current, update(current)) : current));
+    setTaintLayer((current) => (current ? inherit(current, update(current)) : current));
+  }, [history]);
   const importFollowUp = useRef<{ roots: GraphRoot[]; ranges: BlockSpan[]; notice: string } | null>(null);
   const [traceSettings, setTraceSettings] = useState<TraceSettings>(readTrace);
   const [tracing, setTracing] = useState(false);
@@ -593,9 +609,10 @@ export default function App() {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const typing = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable;
-      if (typing || event.defaultPrevented || event.repeat) return;
+      if (event.defaultPrevented || event.repeat) return;
       const actions = hotkeyActions.current;
       const id = findHotkey(event, Object.keys(actions) as HotkeyId[]);
+      if (typing && ((id !== 'undo' && id !== 'redo') || !isPlainControl(target))) return;
       const run = id ? actions[id] : undefined;
       if (!run) return;
       event.preventDefault();
@@ -732,14 +749,12 @@ export default function App() {
       unpinAll: () => {
         for (const layout of CANVAS_KINDS) handleOf(layout)?.unpinAll();
       },
+      place: (places) => primary()?.place(places),
       exportPng: (filename) => primary()?.exportPng(filename),
       snapshot: (keep) => (graphCanvas.current ?? timelineCanvas.current)?.snapshot(keep) ?? null,
     };
     return { current };
   }, []);
-  const annotationUndo = useRef<Annotation[][]>([]);
-  const annotationRedo = useRef<Annotation[][]>([]);
-  const annotationsRef = useRef(annotations);
   const modelRef = useRef<GraphModel>(EMPTY_MODEL);
   const requestId = useRef(0);
   const inFlight = useRef<AbortController | null>(null);
@@ -799,17 +814,10 @@ export default function App() {
     setPalette(readPalette());
   }, [theme]);
   useEffect(() => { localStorage.setItem(ANNOTATIONS_KEY, JSON.stringify(annotations)); }, [annotations]);
-  useEffect(() => { annotationsRef.current = annotations; }, [annotations]);
 
-  const changeAnnotations = useCallback((next: Annotation[]) => {
-    annotationUndo.current.push(annotationsRef.current);
-    if (annotationUndo.current.length > 100) annotationUndo.current.shift();
-    annotationRedo.current = [];
-    annotationsRef.current = next;
-    setAnnotations(next);
-  }, []);
-
-  const deferredFilters = useDeferredValue(filterState);
+  const laggingFilters = useDeferredValue(filterState);
+  const restoredFilters = useRef<GraphFilters | null>(null);
+  const deferredFilters = restoredFilters.current === filterState ? filterState : laggingFilters;
   const filters = useMemo<GraphFilters>(() => ({ ...deferredFilters, focus: '' }), [deferredFilters]);
   const hidden = useMemo(() => hiddenSets(removedNodeIds, hiddenTxs, groups), [groups, hiddenTxs, removedNodeIds]);
   const shownResponse = useMemo(
@@ -845,7 +853,7 @@ export default function App() {
     if (!visibleResponse) return EMPTY_MODEL;
     const previous = restored.current ?? (modelRef.current.nodes.length > 0 ? positionsOf(modelRef.current) : undefined);
     return buildGraph(visibleResponse, filters, forced ? placeTrail(previous, forced.order) : previous, judge, forced);
-  }, [visibleResponse, filters, judge, forced]);
+  }, [visibleResponse, filters, judge, forced, restoredLayoutVersion]);
 
   useEffect(() => {
     if (rawModel.nodes.length > 0 && (response || roots.length === 0)) restored.current = null;
@@ -1007,7 +1015,10 @@ export default function App() {
     return detachedModel(members, graft ? graftAround(ringed, members) : ringed);
   }, [entitiesShown, shownAddressModel, graphEntities.owner, entityExtras, entityView.click, entityView.hover, entityView.held, entityView.opened, entityView.route, forced, peek]);
   useLayoutEffect(() => {
-    if (entitiesShown) entitiesNodes.current = entitiesModel.byId;
+    if (!entitiesShown) return;
+    entitiesNodes.current = entitiesModel.byId;
+    if (![...savedEntities.current.keys()].some((id) => entitiesModel.byId.has(id))) return;
+    savedEntities.current = new Map([...savedEntities.current].filter(([id]) => !entitiesModel.byId.has(id)));
   }, [entitiesModel, entitiesShown]);
   const bridges = useMemo(() => bridgesOf([shownAddressModel, model], [nodeEntities]), [model, nodeEntities, shownAddressModel]);
   const shownBridgeLinks = useMemo(() => bridgeLinks(model, bridges), [bridges, model]);
@@ -1367,6 +1378,10 @@ export default function App() {
       setPending(null);
       setBuildFeedback(null);
       dismissPanels();
+      if (!confirmRpc) {
+        setLoadRun({ quiet: quietLoad.current });
+        quietLoad.current = false;
+      }
       setLoading(true);
       loadStartedAt.current = Date.now();
 
@@ -1388,6 +1403,7 @@ export default function App() {
       try {
         const payload = await fetchGraph(query, controller.signal);
         if (requestId.current !== id) return null;
+        history.arrive(payload);
         setResponse(payload);
         return payload;
       } catch (cause) {
@@ -1396,6 +1412,7 @@ export default function App() {
           setPending(cause.confirmation);
         } else {
           setError(cause instanceof Error ? cause.message : String(cause));
+          history.arrive(null);
           setResponse(null);
         }
         return null;
@@ -1472,7 +1489,7 @@ export default function App() {
     snapped.current = true;
     const next = coverage ? storedSelection(coverage, coverage.limits.max_blocks ?? FALLBACK_LIMITS.maxBlocks) : null;
     if (next) {
-      setRanges(next);
+      setRanges((current) => inherit(current, next));
       setActiveRange(next.length - 1);
     }
     setPrimed(true);
@@ -1480,15 +1497,18 @@ export default function App() {
 
   useEffect(() => {
     setRanges((current) =>
-      current.map((range) => {
+      inherit(current, current.map((range) => {
         const next = clampRange(range, blockLimits);
         return sameRange(range, next) ? range : next;
-      }),
+      })),
     );
   }, [blockLimits]);
 
   useEffect(() => {
-    if (primed) void run();
+    if (!primed) return;
+    quietLoad.current = true;
+    void run();
+    quietLoad.current = false;
     // Initial build waits until coverage has supplied the most useful range.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [primed]);
@@ -1905,25 +1925,6 @@ export default function App() {
           return;
         }
       }
-      if ((event.ctrlKey || event.metaKey) && event.code === 'KeyZ') {
-        event.preventDefault();
-        if (event.shiftKey) {
-          const next = annotationRedo.current.pop();
-          if (next) {
-            annotationUndo.current.push(annotationsRef.current);
-            annotationsRef.current = next;
-            setAnnotations(next);
-          }
-        } else {
-          const previous = annotationUndo.current.pop();
-          if (previous) {
-            annotationRedo.current.push(annotationsRef.current);
-            annotationsRef.current = previous;
-            setAnnotations(previous);
-          }
-        }
-        return;
-      }
       const annotationShortcut: Record<string, AnnotationTool> = { v: 'select', t: 'text', a: 'arrow', r: 'rectangle', o: 'ellipse', p: 'pencil', d: 'diamond' };
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
       const tool = plain ? annotationShortcut[event.key.toLowerCase()] : undefined;
@@ -1945,6 +1946,102 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [closeUnpinnedPanels, inspectorKept, monitorOpen, openPanel, openPanels, pending, pinned, removeSelected, reshapeSelection, selectedId, selectedIds.size, selectedLinkId, sheetOpen, shortcutsOpen, tasksOpen, labelTableOpen, rawGraphOpen, rawFocus, rawDetails, relationFocus, viewPanels]);
+
+  const settled = useRef({ raw: rawModel, shown: model, entities: entitiesNodes.current });
+  const layoutNow = (): LayoutSnapshot => ({
+    nodes: placesOf(settled.current.shown.byId, placesOf(settled.current.raw.byId)),
+    entities: placesOf(settled.current.entities),
+  });
+  useLayoutEffect(() => {
+    history.observe({
+      chainId,
+      scope,
+      roots,
+      ranges,
+      activeRange,
+      filters: filterState,
+      removed: removedNodeIds,
+      hiddenTxs,
+      hiddenEntities: hiddenEntityIds,
+      groups,
+      marked,
+      dimmed,
+      focus,
+      path: stops,
+      kept: entityView.kept,
+      annotations,
+      response,
+      trace: taintLayer,
+    }, loadRun, layoutNow, Date.now());
+    settled.current = { raw: rawModel, shown: model, entities: entitiesNodes.current };
+  });
+
+  const travelled = useRef(false);
+  const applySnapshot = (target: CanvasSnapshot, layout: LayoutSnapshot | null, abort: boolean) => {
+    if (abort) {
+      requestId.current += 1;
+      inFlight.current?.abort();
+      inFlight.current = null;
+      importFollowUp.current = null;
+      setLoading(false);
+      setPending(null);
+      setBuildFeedback(null);
+    }
+    setError(null);
+    setScope(target.scope);
+    setRoots(target.roots);
+    setRanges(target.ranges);
+    setActiveRange(target.activeRange);
+    restoredFilters.current = target.filters;
+    setFilterState(target.filters);
+    setRemovedNodeIds(target.removed);
+    setHiddenTxs(target.hiddenTxs);
+    setHiddenEntityIds(target.hiddenEntities);
+    setGroups(target.groups);
+    setMarked(target.marked);
+    setDimmed(target.dimmed);
+    if (target.focus !== focus) changeFocus(target.focus);
+    setStops(target.path);
+    if (target.kept !== entityView.kept) entityView.setKept(target.kept);
+    setAnnotations(target.annotations);
+    setResponse(target.response);
+    setTaintLayer(target.trace);
+    if (!layout) return;
+    restored.current = layout.nodes;
+    travelled.current = true;
+    savedEntities.current = new Map([
+      ...savedEntities.current,
+      ...[...layout.entities].map(([id, { x, y, fx }]) => [id, { x, y, pinned: fx !== null && fx !== undefined }] as const),
+    ]);
+    setIncrementalLayoutVersion((version) => version + 1);
+    setRestoredLayoutVersion((version) => version + 1);
+  };
+  const placeNodes = (canvas: CanvasKind, places: Map<string, NodePlace>) => {
+    const handle = canvasHandles[canvas].current;
+    if (handle) {
+      handle.place(places);
+      return;
+    }
+    const nodes = canvas === 'entities' ? entitiesNodes.current : canvas === 'timeline' ? timelineNodes.current : modelRef.current.byId;
+    for (const [id, place] of places) {
+      const node = nodes.get(id);
+      if (node) Object.assign(node, place, { vx: 0, vy: 0 });
+    }
+  };
+  const travel = (step: Travel<CanvasKind> | null, empty: string) => {
+    if (!step) setNotice(empty);
+    else if (step.kind === 'move') for (const { canvas: kind, places } of step.moves) placeNodes(kind, places);
+    else applySnapshot(step.target, step.layout, step.abort);
+  };
+  const undo = () => travel(history.undo(layoutNow), 'Nothing to undo.');
+  const redo = () => travel(history.redo(layoutNow), 'Nothing to redo.');
+  const travelRef = useRef({ undo, redo });
+  travelRef.current = { undo, redo };
+  useEffect(() => {
+    if (!travelled.current) return;
+    travelled.current = false;
+    restored.current = null;
+  }, [restoredLayoutVersion]);
 
   const canvasState = useCallback((): CanvasState => ({
     chainId: chainId ?? defaultChain ?? 1,
@@ -2018,9 +2115,7 @@ export default function App() {
     setGroups(document.groups);
     setDimmed(new Set(document.dimmed));
     setStops(document.path);
-    annotationUndo.current = [];
-    annotationRedo.current = [];
-    annotationsRef.current = document.annotations;
+    history.rebase(document.groups);
     setAnnotations(document.annotations);
 
     const positions = restoredPositions(document);
@@ -2059,7 +2154,9 @@ export default function App() {
   useEffect(() => {
     if (!runAfterLoad.current) return;
     runAfterLoad.current = false;
+    quietLoad.current = true;
     void run();
+    quietLoad.current = false;
   }, [run]);
 
   const refreshUserLabels = useCallback(async (addresses: string[], chain: number | null = chainId) => {
@@ -2228,12 +2325,11 @@ export default function App() {
     setSelectedLinkId(null);
     setRemovedNodeIds(new Set());
     setHiddenTxs(new Set());
-    setGroups([]);
+    const noGroups: GraphGroup[] = [];
+    setGroups(noGroups);
+    history.rebase(noGroups);
     setDimmed(new Set());
     setStops([]);
-    annotationUndo.current = [];
-    annotationRedo.current = [];
-    annotationsRef.current = [];
     setAnnotations([]);
     modelRef.current = EMPTY_MODEL;
     restored.current = null;
@@ -2400,6 +2496,8 @@ export default function App() {
 
   const paletteCommands = useMemo<Command[]>(() => {
     const list: Command[] = [
+      { id: 'undo', group: 'Canvas', title: 'Undo', run: () => travelRef.current.undo() },
+      { id: 'redo', group: 'Canvas', title: 'Redo', run: () => travelRef.current.redo() },
       { id: 'fit', group: 'View', title: 'Fit graph to screen', keys: 'f', run: () => graph.current?.fit() },
       { id: 'freeze', group: 'View', title: frozen ? 'Unfreeze layout' : 'Freeze layout', keys: 'space', run: () => setFrozen((value) => !value) },
       { id: 'theme', group: 'View', title: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', run: () => setTheme(theme === 'dark' ? 'light' : 'dark') },
@@ -2468,7 +2566,7 @@ export default function App() {
       list.push({ id: 'signin', group: 'Account', title: 'Sign in', run: () => setDialog('auth') });
     }
     const paletteHotkeys: Record<string, HotkeyId> = {
-      theme: 'theme', monitor: 'monitor', 'zoom-in': 'zoom-in', 'zoom-out': 'zoom-out', flow: 'flow', unpin: 'unpin',
+      undo: 'undo', redo: 'redo', theme: 'theme', monitor: 'monitor', 'zoom-in': 'zoom-in', 'zoom-out': 'zoom-out', flow: 'flow', unpin: 'unpin',
       'export-png': 'export-png', 'export-json': 'export-json', canvases: 'canvases', case: 'case', save: 'save', teams: 'teams',
       labels: 'labels-mine', entities: 'entities', claims: 'claims', registry: 'registry', rpc: 'rpc', tls: 'tls-deanon',
     };
@@ -3292,7 +3390,7 @@ export default function App() {
           nodeLabels={entities ? entitiesLabels : nodeLabels}
           annotationTool={main ? annotationTool : 'select'}
           annotations={main ? annotations : NO_ANNOTATIONS}
-          onAnnotationsChange={main ? changeAnnotations : ignoreAnnotations}
+          onAnnotationsChange={main ? setAnnotations : ignoreAnnotations}
           annotationStyle={annotationStyle}
           searchMatches={searchMatches}
           deanon={tlsLinks.score}
@@ -3325,6 +3423,7 @@ export default function App() {
           onSelectLink={selectLink}
           onSelectMany={selectMany}
           onConnect={(main || entities) && account.me && !publicView ? connectEntities : undefined}
+          onMoved={(before, after) => history.moved({ canvas: layout, before, after })}
           connectMode={entities && linkTool}
           cameraKey={copy > 1 ? `${CANVAS_CAMERA_KEY[layout]}.${copy}` : CANVAS_CAMERA_KEY[layout]}
           follow={copy > 1}
@@ -3672,7 +3771,10 @@ export default function App() {
   const togglePanelHotkey = (id: WorkspacePanel) => () => toggleWindow(id, openPanels.includes(id), () => openPanel(id), () => closePanel(id));
   const cycleLabels = () => setLabelMode(labelCycle[labelMode]);
   const accountHotkey = (action: AccountAction, enabled = true) => (accountOn && account.me && enabled ? () => accountAction(action) : undefined);
+  const canTravel = !dialog && !reportMode && !shareTarget;
   const candidates: Array<[HotkeyId, (() => void) | undefined]> = [
+    ['undo', canTravel ? undo : undefined],
+    ['redo', canTravel ? redo : undefined],
     ['zoom-in', hasGraph ? () => graph.current?.zoomBy(1.35) : undefined],
     ['zoom-out', hasGraph ? () => graph.current?.zoomBy(1 / 1.35) : undefined],
     ['unpin', hasGraph ? () => graph.current?.unpinAll() : undefined],

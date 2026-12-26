@@ -48,6 +48,7 @@ import { edgeSwap, swapSummary } from '../api/edges';
 import { bridgeLinks as linksThroughBridges, type Bridges, type BridgeMark, type LinkBridge } from '../lib/bridges';
 import { useAddressForm } from '../lib/useAddressForm';
 import type { IpWalletLink } from '../api/tls';
+import type { NodePlace } from '../lib/canvasHistory';
 import { humanize, type GraphEntity } from '../api/registry';
 import { addressName } from '../lib/labelDisplay';
 import { isOwnSwap, swapsOf, swapTotals } from '../lib/swapNodes';
@@ -59,6 +60,7 @@ export interface GraphHandle {
   frame(ids: readonly string[]): void;
   reheat(): void;
   unpinAll(): void;
+  place(places: ReadonlyMap<string, NodePlace>): void;
   exportPng(filename: string): void;
   snapshot(keep?: (id: string) => boolean): string | null;
 }
@@ -107,6 +109,7 @@ interface Props {
   onSelectLink: (id: string | null, mode?: SelectMode) => void;
   onSelectMany: (ids: Set<string>, mode?: SelectMode) => void;
   onConnect?: (from: string, to: string) => void;
+  onMoved?: (before: Map<string, NodePlace>, after: Map<string, NodePlace>) => void;
   connectMode?: boolean;
   cameraKey?: string;
   hoverBus?: HoverBus;
@@ -128,6 +131,10 @@ function sharedOf(model: GraphModel): SharedLayout {
   const created = { moves: 0, stretch: 1 };
   SHARED.set(model, created);
   return created;
+}
+
+function placeOf(node: GraphNode): NodePlace {
+  return { x: node.x, y: node.y, fx: node.fx ?? null, fy: node.fy ?? null };
 }
 
 function announceMove(model: GraphModel, stretch?: number) {
@@ -309,6 +316,7 @@ export function GraphCanvas({
   onSelect,
   onSelectLink,
   onSelectMany,
+  onMoved,
   onConnect,
   connectMode = false,
   cameraKey = CAMERA_STORAGE_KEY,
@@ -414,6 +422,8 @@ export function GraphCanvas({
   const laneStretch = useRef(1);
   const seenMoves = useRef(0);
 
+  const movedRef = useRef(onMoved);
+  movedRef.current = onMoved;
   const hoverBusRef = useRef(hoverBus);
   hoverBusRef.current = hoverBus;
   const resolveFocusRef = useRef(resolveFocus);
@@ -910,6 +920,7 @@ export function GraphCanvas({
     let pressed: GraphNode | null = null;
     let dragOrigin: { x: number; y: number } | null = null;
     let dragPositions: Array<{ node: GraphNode; x: number; y: number }> = [];
+    let dragBefore = new Map<string, NodePlace>();
     let panning = false;
     let selecting = false;
     let lassoPoints: Array<{ x: number; y: number }> | null = null;
@@ -1076,6 +1087,7 @@ export function GraphCanvas({
         }
         dragOrigin = world;
         dragPositions = dragNodes.map((candidate) => ({ node: candidate, x: candidate.x, y: candidate.y }));
+        dragBefore = new Map(dragNodes.map((candidate) => [candidate.id, placeOf(candidate)]));
         simulation.current?.stop();
         for (const candidate of dragNodes) {
           candidate.fx = candidate.x;
@@ -1321,10 +1333,14 @@ export function GraphCanvas({
       if (dragNodes) {
         if (wasClick) {
           for (const node of dragNodes.map(current)) {
-            node.fx = null;
-            node.fy = null;
+            const before = dragBefore.get(node.id);
+            if (before) Object.assign(node, before);
           }
+          if (layoutRef.current !== 'timeline') placeDocked(live.current.model);
+          announceMove(live.current.model);
           onSelect((pressed ?? dragNodes[0]).id, modeOf(event));
+        } else {
+          movedRef.current?.(dragBefore, new Map(dragNodes.map((node) => [node.id, placeOf(current(node))])));
         }
         dragNodes = null;
         pressed = null;
@@ -1497,10 +1513,31 @@ export function GraphCanvas({
         dirty.current = true;
       },
       unpinAll() {
-        for (const node of live.current.model.nodes) {
+        const pinned = live.current.model.nodes.filter((node) => (node.fx ?? null) !== null || (node.fy ?? null) !== null);
+        const before = new Map(pinned.map((node) => [node.id, placeOf(node)]));
+        for (const node of pinned) {
           node.fx = null;
           node.fy = null;
         }
+        if (pinned.length > 0) movedRef.current?.(before, new Map(pinned.map((node) => [node.id, placeOf(node)])));
+        dirty.current = true;
+      },
+      place(places: ReadonlyMap<string, NodePlace>) {
+        const { model } = live.current;
+        simulation.current?.stop();
+        for (const [id, place] of places) {
+          const node = model.byId.get(id);
+          if (!node) continue;
+          const lane = place.fy === null ? lanesRef.current?.get(id) : undefined;
+          node.x = place.x;
+          node.y = lane === undefined ? place.y : lane * laneStretch.current;
+          node.fx = place.fx;
+          node.fy = place.fy;
+          node.vx = 0;
+          node.vy = 0;
+        }
+        if (layoutRef.current !== 'timeline') placeDocked(model);
+        announceMove(model);
         dirty.current = true;
       },
       exportPng(filename: string) {

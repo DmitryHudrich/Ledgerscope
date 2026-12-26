@@ -1,5 +1,5 @@
 export type HotkeyId =
-  | 'palette' | 'find' | 'filters-search' | 'help'
+  | 'undo' | 'redo' | 'palette' | 'find' | 'filters-search' | 'help'
   | 'fit' | 'freeze' | 'zoom-in' | 'zoom-out' | 'labels' | 'flow' | 'unpin' | 'mark-selection' | 'theme' | 'panels-toggle'
   | 'tool-select' | 'tool-text' | 'tool-arrow' | 'tool-rectangle' | 'tool-ellipse' | 'tool-pencil'
   | 'panel-addresses' | 'panel-advanced' | 'panel-timeline' | 'panel-filters' | 'panel-groups' | 'panel-legend'
@@ -17,6 +17,8 @@ export interface Hotkey {
 }
 
 export const HOTKEYS: Hotkey[] = [
+  { id: 'undo', combo: 'Ctrl+Z', title: 'Undo', group: 'General' },
+  { id: 'redo', combo: 'Ctrl+Shift+Z', title: 'Redo', group: 'General' },
   { id: 'palette', combo: 'Ctrl+P', title: 'Command palette', group: 'General' },
   { id: 'find', combo: 'Ctrl+F', title: 'Find a wallet on the canvas', group: 'General' },
   { id: 'filters-search', combo: '/', title: 'Filters, focus the search', group: 'General' },

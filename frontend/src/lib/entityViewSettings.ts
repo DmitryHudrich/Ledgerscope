@@ -65,6 +65,10 @@ export function useEntityViewSettings(chainId: number | null) {
     });
   }, [chain]);
 
+  const setKept = useCallback((ids: string[]) => {
+    setStored((current) => ({ ...current, kept: { ...current.kept, [chain]: ids } }));
+  }, [chain]);
+
   const held = stored.held[chain] ?? NOTHING;
 
   const setHeld = useCallback((ids: string[]) => {
@@ -101,5 +105,5 @@ export function useEntityViewSettings(chainId: number | null) {
     setStored((current) => ({ ...current, ...patch }));
   }, []);
 
-  return { unowned: stored.unowned, neighbors: stored.neighbors, relate: stored.relate, hover: stored.hover, click: stored.click, kept, toggleKept, held, setHeld, opened, setOpened, route, setRoute, set };
+  return { unowned: stored.unowned, neighbors: stored.neighbors, relate: stored.relate, hover: stored.hover, click: stored.click, kept, toggleKept, setKept, held, setHeld, opened, setOpened, route, setRoute, set };
 }
