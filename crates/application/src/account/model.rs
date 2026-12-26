@@ -4,8 +4,8 @@ use crate::registry::SharedTeam;
 
 use domain::{
     account::{
-        CanvasAccess, CanvasId, CanvasOpening, CanvasTitle, CanvasVersionId, DisplayName, Email,
-        LabelId, LabelValue, LabelVersionId, LinkId, Owner, RpcNodeId, ShareAccess, TeamId,
+        CanvasAccess, CanvasId, CanvasOpening, CanvasTitle, CanvasVersionId, CaseId, DisplayName,
+        Email, LabelId, LabelValue, LabelVersionId, LinkId, Owner, RpcNodeId, ShareAccess, TeamId,
         TeamName, TeamRole, UserId, VersionKind,
     },
     eth::{EthAddress, SourceKind},
@@ -55,6 +55,7 @@ pub struct CanvasSummary {
     pub chain_id: u64,
     pub version: i64,
     pub opening: CanvasOpening,
+    pub case: Option<CaseId>,
     pub created_by: UserId,
     pub updated_by: UserId,
     pub created_at: OffsetDateTime,

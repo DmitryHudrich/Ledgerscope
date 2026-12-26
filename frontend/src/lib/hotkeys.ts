@@ -6,7 +6,7 @@ export type HotkeyId =
   | 'panel-stats' | 'panel-tls' | 'panel-focus' | 'panel-draw' | 'panel-display'
   | 'monitor' | 'transactions' | 'entity-keep' | 'entity-keep-path'
   | 'export-png' | 'export-json'
-  | 'save' | 'snapshot' | 'canvases'
+  | 'save' | 'snapshot' | 'canvases' | 'case'
   | 'entities' | 'claims' | 'registry' | 'labels-mine' | 'teams' | 'rpc' | 'tls-deanon';
 
 export interface Hotkey {
@@ -62,6 +62,7 @@ export const HOTKEYS: Hotkey[] = [
   { id: 'save', combo: 'Ctrl+S', title: 'Save canvas', group: 'Canvas' },
   { id: 'snapshot', combo: 'Ctrl+Shift+S', title: 'Snapshot', group: 'Canvas' },
   { id: 'canvases', combo: 'Ctrl+O', title: 'Open canvases', group: 'Canvas' },
+  { id: 'case', combo: 'Alt+Shift+K', title: 'Case', group: 'Canvas' },
 
   { id: 'entities', combo: 'Alt+Shift+O', title: 'Entities', group: 'Registry' },
   { id: 'claims', combo: 'Alt+Shift+R', title: 'Review queue', group: 'Registry' },

@@ -73,6 +73,7 @@ export interface CanvasInfo {
   chain_id: number;
   version: number;
   opening: CanvasOpening;
+  case_id: string | null;
   owner: Owner;
   access: CanvasAccess;
   created_by: string;
@@ -242,11 +243,11 @@ async function send<T>(path: string, method: string, body?: unknown, signal?: Ab
   return (await response.json()) as T;
 }
 
-const get = <T>(path: string) => send<T>(path, 'GET');
-const post = <T>(path: string, body?: unknown, signal?: AbortSignal) => send<T>(path, 'POST', body, signal);
-const patch = <T>(path: string, body: unknown) => send<T>(path, 'PATCH', body);
-const put = <T>(path: string, body: unknown) => send<T>(path, 'PUT', body);
-const remove = <T = void>(path: string) => send<T>(path, 'DELETE');
+export const get = <T>(path: string) => send<T>(path, 'GET');
+export const post = <T>(path: string, body?: unknown, signal?: AbortSignal) => send<T>(path, 'POST', body, signal);
+export const patch = <T>(path: string, body: unknown) => send<T>(path, 'PATCH', body);
+export const put = <T>(path: string, body: unknown) => send<T>(path, 'PUT', body);
+export const remove = <T = void>(path: string) => send<T>(path, 'DELETE');
 
 export const accountApi = {
   config: () => get<AuthConfig>('/auth/config'),

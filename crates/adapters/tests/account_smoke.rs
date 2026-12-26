@@ -3,15 +3,17 @@ use std::sync::Arc;
 use adapters::account::{Argon2Hasher, PgAccounts, RandomTokens};
 use application::{
     account::{
-        AccountError, AuthService, BulkAction, CanvasPatch, CanvasService, KEPT_AUTOSAVES,
-        LabelChange, LabelMark, LabelService, NewCanvas, NewLabel, OpenAt, Opened, RpcHeader,
-        RpcNodeProbe, RpcNodeService, SourceInput, TeamService,
+        AccountError, ActorVia, AuthService, BulkAction, CanvasPatch, CanvasService, CaseEdit,
+        CaseService, CommentTarget, JournalPage, JournalStore, KEPT_AUTOSAVES, LabelChange,
+        LabelMark, LabelService, NewCanvas, NewCase, NewEntry, NewLabel, OpenAt, Opened, RpcHeader,
+        RpcNodeProbe, RpcNodeService, SourceInput, SubjectKind, TeamService,
     },
     registry::{Actor, Gate, ScopeInput},
 };
 use domain::{
     account::{
-        CanvasAccess, CanvasOpening, LabelAccess, Owner, ShareAccess, TeamRole, VersionKind,
+        CanvasAccess, CanvasOpening, CasePriority, CaseStatus, CheckState, LabelAccess, Owner,
+        ShareAccess, TeamRole, VersionKind,
     },
     eth::{EthAddress, SourceKind},
 };
@@ -42,6 +44,8 @@ struct Harness {
     canvases: CanvasService,
     labels: LabelService,
     rpc_nodes: RpcNodeService,
+    cases: CaseService,
+    store: Arc<PgAccounts>,
     admin_url: String,
     database: String,
 }
@@ -99,6 +103,8 @@ impl Harness {
                     Vec::<String>::new(),
                 )),
             ),
+            cases: CaseService::new(store.clone(), store.clone(), store.clone(), store.clone()),
+            store: store.clone(),
             rpc_nodes: RpcNodeService::new(store, Arc::new(HttpsOnly), 2),
             admin_url,
             database,
@@ -111,6 +117,8 @@ impl Harness {
         drop(self.canvases);
         drop(self.labels);
         drop(self.rpc_nodes);
+        drop(self.cases);
+        drop(self.store);
         let mut admin = PgConnection::connect(&self.admin_url).await.unwrap();
         sqlx::query(AssertSqlSafe(format!(
             "drop database if exists {} with (force)",
@@ -1252,5 +1260,282 @@ async fn labels_not_set_by_a_person_get_evidence_by_themselves() {
         .unwrap();
     assert_eq!(renamed.label.source.evidence, "Reported by the service TRM");
 
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn cases_keep_canvases_comments_and_an_append_only_log() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let mut users = Vec::new();
+    for name in ["owner", "editor", "viewer", "stranger"] {
+        let session = h
+            .auth
+            .register(&format!("{name}@example.com"), name, "a long password 1")
+            .await
+            .unwrap();
+        users.push(session.user);
+    }
+    let [owner, editor, viewer, stranger] = users.try_into().unwrap();
+    let team = h.teams.create(&owner, "Desk").await.unwrap().team.id;
+    for (email, role) in [
+        ("editor@example.com", TeamRole::Editor),
+        ("viewer@example.com", TeamRole::Viewer),
+    ] {
+        h.teams.add_member(&owner, team, email, role).await.unwrap();
+    }
+    let new = |title: &str| NewCase {
+        owner: Owner::Team(team),
+        title: title.to_owned(),
+        description: "line one\nline two".to_owned(),
+        priority: CasePriority::High,
+    };
+
+    assert!(matches!(
+        h.cases.create(&viewer, new("No")).await,
+        Err(AccountError::Forbidden(_))
+    ));
+    assert!(matches!(
+        h.cases.create(&stranger, new("No")).await,
+        Err(AccountError::NotFound(_))
+    ));
+    let case = h.cases.create(&editor, new("Bridge")).await.unwrap();
+    let id = case.record.case.id;
+    let second = h.cases.create(&editor, new("Other")).await.unwrap();
+    assert!(second.record.case.number > case.record.case.number);
+    assert!(h.cases.list(&stranger).await.unwrap().is_empty());
+    assert!(matches!(
+        h.cases.open(&stranger, id).await,
+        Err(AccountError::NotFound(_))
+    ));
+
+    let shared = "0xAbababababababababababababababababababab";
+    let document = |other: &str| json!({"graph": {"nodes": [{"address": shared}, {"address": other}]}, "trace": null});
+    let mut canvases = Vec::new();
+    for (title, who, other) in [
+        ("One", Owner::Team(team), "0x01"),
+        ("Two", Owner::Team(team), "0x02"),
+        ("Private", Owner::User(editor.id), "0x03"),
+    ] {
+        let canvas = h
+            .canvases
+            .create(
+                &editor,
+                NewCanvas {
+                    owner: who,
+                    title: title.to_owned(),
+                    chain_id: 1,
+                    document: document(other),
+                },
+            )
+            .await
+            .unwrap();
+        canvases.push(canvas.summary.id);
+    }
+    h.cases.attach(&editor, id, canvases[0]).await.unwrap();
+    assert!(
+        h.cases
+            .shared_addresses(&viewer, id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    h.cases.attach(&editor, id, canvases[1]).await.unwrap();
+    assert!(matches!(
+        h.cases.attach(&viewer, id, canvases[1]).await,
+        Err(AccountError::Forbidden(_))
+    ));
+    assert!(matches!(
+        h.cases.attach(&editor, id, canvases[2]).await,
+        Err(AccountError::Conflict(_))
+    ));
+    assert!(matches!(
+        h.cases
+            .attach(&editor, second.record.case.id, canvases[0])
+            .await,
+        Err(AccountError::Conflict(_))
+    ));
+    let common = h.cases.shared_addresses(&viewer, id).await.unwrap();
+    assert_eq!(common.len(), 1);
+    assert_eq!(common[0].address, shared.to_lowercase());
+    assert_eq!(common[0].canvases.len(), 2);
+    assert_eq!(h.cases.canvases(&viewer, id).await.unwrap().len(), 2);
+
+    let target = CommentTarget {
+        canvas: Some(canvases[0]),
+        chain_id: Some(1),
+        address: Some(shared.parse::<EthAddress>().unwrap()),
+        tx_hash: None,
+    };
+    let comment = h
+        .cases
+        .add_comment(&viewer, id, target, "Whose is it?", true)
+        .await
+        .unwrap();
+    assert_eq!(
+        h.cases.open(&owner, id).await.unwrap().record.open_checks,
+        1
+    );
+    assert!(matches!(
+        h.cases
+            .change_comment(&owner, id, comment.id, Some("mine now"), None)
+            .await,
+        Err(AccountError::Forbidden(_))
+    ));
+    h.cases
+        .change_comment(&viewer, id, comment.id, Some("Whose wallet?"), None)
+        .await
+        .unwrap();
+    let versions = h
+        .cases
+        .comment_versions(&owner, id, comment.id)
+        .await
+        .unwrap();
+    assert_eq!(versions[0].body, "Whose is it?");
+    let settled = h
+        .cases
+        .change_comment(
+            &editor,
+            id,
+            comment.id,
+            None,
+            Some(Some(CheckState::Resolved)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(settled.check, Some(CheckState::Resolved));
+    assert_eq!(settled.resolved_by.as_deref(), Some("editor"));
+    assert!(matches!(
+        h.cases.delete_comment(&editor, id, comment.id).await,
+        Err(AccountError::Forbidden(_))
+    ));
+
+    let edit = |version: i64, status: CaseStatus| CaseEdit {
+        version,
+        status: Some(status),
+        ..CaseEdit::default()
+    };
+    assert!(matches!(
+        h.cases
+            .update(&editor, id, edit(1, CaseStatus::Closed))
+            .await,
+        Err(AccountError::Forbidden(_))
+    ));
+    assert!(matches!(
+        h.cases
+            .update(&owner, id, edit(1, CaseStatus::Closed))
+            .await,
+        Err(AccountError::Invalid(_))
+    ));
+    assert!(matches!(
+        h.cases
+            .update(
+                &owner,
+                id,
+                CaseEdit {
+                    assignee: Some(Some(stranger.id)),
+                    ..edit(1, CaseStatus::Active)
+                }
+            )
+            .await,
+        Err(AccountError::Invalid(_))
+    ));
+    let closed = h
+        .cases
+        .update(
+            &owner,
+            id,
+            CaseEdit {
+                resolution: Some("Found".to_owned()),
+                ..edit(1, CaseStatus::Closed)
+            },
+        )
+        .await
+        .unwrap();
+    assert!(closed.record.case.closed_at.is_some());
+    assert!(matches!(
+        h.cases
+            .add_comment(&editor, id, CommentTarget::default(), "late", false)
+            .await,
+        Err(AccountError::Conflict(_))
+    ));
+    assert!(matches!(
+        h.cases
+            .update(&owner, id, edit(1, CaseStatus::Active))
+            .await,
+        Err(AccountError::Conflict(_))
+    ));
+    h.cases
+        .update(&owner, id, edit(2, CaseStatus::Active))
+        .await
+        .unwrap();
+
+    for (kind, id) in [
+        (SubjectKind::Case, id.to_string()),
+        (SubjectKind::Canvas, canvases[0].to_string()),
+        (SubjectKind::Comment, comment.id.to_string()),
+        (SubjectKind::Team, team.to_string()),
+        (SubjectKind::User, owner.id.to_string()),
+    ] {
+        assert!(h.store.snapshot(kind, &id).await.unwrap().is_some());
+    }
+    for kind in [
+        SubjectKind::Label,
+        SubjectKind::Entity,
+        SubjectKind::Attribution,
+        SubjectKind::Fact,
+        SubjectKind::Relation,
+        SubjectKind::Cluster,
+    ] {
+        let nobody = id.to_string();
+        assert!(h.store.snapshot(kind, &nobody).await.unwrap().is_none());
+    }
+
+    let place = h.store.canvas_place(canvases[0]).await.unwrap().unwrap();
+    assert_eq!(place.case, Some(id));
+    h.store
+        .append(&NewEntry {
+            actor: owner.id,
+            actor_name: "owner".to_owned(),
+            via: ActorVia::Agent,
+            via_name: Some("robot".to_owned()),
+            action: "canvas.save".to_owned(),
+            subject: Some((SubjectKind::Canvas, canvases[0].to_string())),
+            title: Some("One".to_owned()),
+            details: json!({}),
+            place,
+        })
+        .await
+        .unwrap();
+    for sql in [
+        "delete from activity_log",
+        "update activity_log set action = 'x'",
+        "truncate activity_log",
+    ] {
+        assert!(sqlx::query(sql).execute(h.store.pool()).await.is_err());
+    }
+
+    let page = JournalPage {
+        before: None,
+        limit: 10,
+    };
+    h.canvases.delete(&owner, canvases[0]).await.unwrap();
+    let log = h.cases.log(&viewer, id, page).await.unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].via, "agent");
+    assert!(matches!(
+        h.cases.team_log(&editor, team, page).await,
+        Err(AccountError::Forbidden(_))
+    ));
+    assert_eq!(h.cases.team_log(&owner, team, page).await.unwrap().len(), 1);
+
+    assert!(matches!(
+        h.cases.delete(&editor, id).await,
+        Err(AccountError::Forbidden(_))
+    ));
+    h.cases.delete(&owner, id).await.unwrap();
+    assert_eq!(h.canvases.list(&editor).await.unwrap().len(), 2);
+    assert_eq!(h.cases.team_log(&owner, team, page).await.unwrap().len(), 1);
     h.stop().await;
 }

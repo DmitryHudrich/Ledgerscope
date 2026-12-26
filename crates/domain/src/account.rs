@@ -9,8 +9,8 @@ pub use access::{
 };
 pub use cases::{CasePriority, CaseStatus, CheckState};
 pub use ids::{
-    CanvasId, CanvasVersionId, CaseId, CommentId, IpLinkId, LabelId, LabelVersionId, LinkId, ObservationId, RpcNodeId,
-    TeamId, UserId,
+    CanvasId, CanvasVersionId, CaseId, CommentId, IpLinkId, LabelId, LabelVersionId, LinkId,
+    ObservationId, RpcNodeId, TeamId, UserId,
 };
 pub use values::{
     CanvasTitle, DisplayName, Email, LabelNote, LabelValue, Password, TeamName, ValueError,

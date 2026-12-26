@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import { edgeLabel } from '../api/edges';
 import { toneLabel } from '../graph/toneLabel';
 import { LinkActs } from './LinkActs';
@@ -13,7 +15,7 @@ import { Fiat, FiatTotal } from './Fiat';
 import { addressName } from '../lib/labelDisplay';
 import type { LinkBridge } from '../lib/bridges';
 
-export function EdgeInspector({ link, bridge, onShowTransactions, groups, onGroup, onHide, onPickTag, onRaw }: {
+export function EdgeInspector({ link, bridge, onShowTransactions, groups, onGroup, onHide, onPickTag, onRaw, caseSlot }: {
   link: GraphLink;
   bridge?: LinkBridge;
   onPickTag?: (key: string) => void;
@@ -22,6 +24,7 @@ export function EdgeInspector({ link, bridge, onShowTransactions, groups, onGrou
   onGroup: (target: string | { name: string }) => void;
   onHide: () => void;
   onRaw: (tx: { tx_hash: string; block_number: number }) => void;
+  caseSlot?: ReactNode;
 }) {
   const first = link.txs[0];
   return (
@@ -55,6 +58,7 @@ export function EdgeInspector({ link, bridge, onShowTransactions, groups, onGrou
         </div>
       </PanelSection>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {caseSlot}
         <TagList tags={[...link.tags, ...link.source.tags, ...link.target.tags]} onPickTag={onPickTag} />
       </div>
     </div>

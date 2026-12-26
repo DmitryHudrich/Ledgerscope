@@ -48,6 +48,8 @@ export function subscribeAddressForm(listener: () => void): () => void {
   };
 }
 
+export const TRON_CHAINS: ReadonlySet<number> = new Set([728_126_428, 3_448_148_188, 2_494_104_990]);
+
 export function nativeSymbol(): string {
   return native;
 }

@@ -21,13 +21,12 @@ import {
   type Risk,
   type SourceKind,
 } from '../api/registry';
-import { parseAddressInput, toTronBase58 } from './chain';
+import { TRON_CHAINS, parseAddressInput, toTronBase58 } from './chain';
 
 export const EXCHANGE_KIND = 'ledgerscope.registry';
 export const EXCHANGE_VERSION = 1;
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 
-const TRON_CHAINS = new Set([728_126_428, 3_448_148_188, 2_494_104_990]);
 const SOURCE_KINDS: SourceKind[] = ['heuristic', 'provider', 'user', 'agent'];
 
 export interface FileField {

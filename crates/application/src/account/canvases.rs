@@ -115,6 +115,7 @@ impl CanvasService {
             chain_id: new.chain_id,
             version: 1,
             opening: CanvasOpening::default(),
+            case: None,
             created_by: actor.id,
             updated_by: actor.id,
             created_at: now,
@@ -199,6 +200,11 @@ impl CanvasService {
             .await?
             .ok_or(AccountError::NotFound("canvas"))?;
         Ok((canvas, document, Opened::Head))
+    }
+
+    pub async fn check_visible(&self, actor: &User, id: CanvasId) -> Result<(), AccountError> {
+        self.reach(actor, id, CanvasAccess::View).await?;
+        Ok(())
     }
 
     pub async fn versions(

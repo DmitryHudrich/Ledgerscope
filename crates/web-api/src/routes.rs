@@ -1,6 +1,7 @@
 pub(crate) mod api_keys;
 pub(crate) mod auth;
 pub(crate) mod canvases;
+pub(crate) mod cases;
 pub(crate) mod categories;
 pub(crate) mod entities;
 pub(crate) mod graph_entities;
@@ -63,6 +64,7 @@ pub fn router(state: AppState) -> Router {
         .merge(auth::router())
         .merge(teams::router())
         .merge(canvases::router(max_document_bytes))
+        .merge(cases::router())
         .merge(info::router())
         .merge(labels::router())
         .merge(label_sources::router())
@@ -92,6 +94,10 @@ pub fn router(state: AppState) -> Router {
         .route("/coverage", get(coverage))
         .route("/head", get(head))
         .route("/coverage/histogram", get(histogram))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::journal::record,
+        ))
         .with_state(state)
 }
 

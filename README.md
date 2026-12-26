@@ -114,6 +114,10 @@ Context: analysis of a LedgerScope export (Ethereum, blocks 26306142–26323955)
 - [x] Snapshots and autosaves (last 20), open by canvas setting or a specific version
 - [x] Start screen: last canvas, local session or account sign-in
 - [x] Investigation reports: PDF, HTML, Markdown, CSV, JSON
+- [x] Cases: status, priority, responsible person, due date and outcome; several canvases in one case with one-click switching and common addresses
+- [x] Comments on a case, canvas, address or single transaction, with mentions, earlier texts and a "to check / resolved" mark
+- [x] Append-only activity log per case, team and person; actions through an API key or an agent are marked
+- [x] Case details, unresolved questions and the log in reports
 - [x] Interface in English and Russian
 
 ### 1. Data (do this first)

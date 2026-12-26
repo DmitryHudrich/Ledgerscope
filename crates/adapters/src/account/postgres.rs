@@ -10,7 +10,7 @@ use application::account::{
 };
 use domain::{
     account::{
-        CanvasId, CanvasOpening, CanvasTitle, CanvasVersionId, DisplayName, Email, LabelId,
+        CanvasId, CanvasOpening, CanvasTitle, CanvasVersionId, CaseId, DisplayName, Email, LabelId,
         LabelValue, LabelVersionId, LinkId, Owner, RpcNodeId, ShareAccess, TeamId, TeamName,
         TeamRole, UserId, VersionKind,
     },
@@ -50,7 +50,7 @@ const CANVAS_PURGE: [&str; 9] = [
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 const CANVAS_COLUMNS: &str = "c.id, c.owner_user_id, c.owner_team_id, c.title, c.chain_id, c.version, \
-     c.opening, c.created_by, c.updated_by, c.created_at, c.updated_at";
+     c.opening, c.case_id, c.created_by, c.updated_by, c.created_at, c.updated_at";
 
 const VERSION_COLUMNS: &str = "v.id, v.canvas_id, v.kind, v.label, v.chain_id, v.canvas_version, \
      v.created_by, u.name as author, v.created_at";
@@ -132,14 +132,14 @@ pub(crate) fn address_bytes(address: &EthAddress) -> Vec<u8> {
     address.address().as_slice().to_vec()
 }
 
-fn owner_columns(owner: Owner) -> (Option<Uuid>, Option<Uuid>) {
+pub(crate) fn owner_columns(owner: Owner) -> (Option<Uuid>, Option<Uuid>) {
     match owner {
         Owner::User(user) => (Some(user.uuid()), None),
         Owner::Team(team) => (None, Some(team.uuid())),
     }
 }
 
-fn owner_of(row: &PgRow) -> Result<Owner, io::Error> {
+pub(crate) fn owner_of(row: &PgRow) -> Result<Owner, io::Error> {
     let user: Option<Uuid> = row.try_get("owner_user_id").map_err(failed)?;
     let team: Option<Uuid> = row.try_get("owner_team_id").map_err(failed)?;
     match (user, team) {
@@ -161,7 +161,7 @@ pub(crate) fn user_of(row: &PgRow, prefix: &str) -> Result<User, io::Error> {
     })
 }
 
-fn role_of(raw: Option<String>) -> Result<Option<TeamRole>, io::Error> {
+pub(crate) fn role_of(raw: Option<String>) -> Result<Option<TeamRole>, io::Error> {
     raw.map(|raw| TeamRole::from_str(&raw).map_err(corrupt))
         .transpose()
 }
@@ -200,6 +200,10 @@ fn summary_of(row: &PgRow) -> Result<CanvasSummary, io::Error> {
         version: row.try_get("version").map_err(failed)?,
         opening: CanvasOpening::from_str(&row.try_get::<String, _>("opening").map_err(failed)?)
             .map_err(corrupt)?,
+        case: row
+            .try_get::<Option<Uuid>, _>("case_id")
+            .map_err(failed)?
+            .map(CaseId::from_uuid),
         created_by: UserId::from_uuid(row.try_get("created_by").map_err(failed)?),
         updated_by: UserId::from_uuid(row.try_get("updated_by").map_err(failed)?),
         created_at: row.try_get("created_at").map_err(failed)?,
@@ -231,7 +235,7 @@ fn versioned_document(row: &PgRow) -> Result<(CanvasVersion, serde_json::Value),
     ))
 }
 
-fn record_of(row: &PgRow) -> Result<CanvasRecord, io::Error> {
+pub(crate) fn record_of(row: &PgRow) -> Result<CanvasRecord, io::Error> {
     Ok(CanvasRecord {
         summary: summary_of(row)?,
         team_name: row.try_get("team_name").map_err(failed)?,
@@ -694,7 +698,7 @@ impl TeamStore for PgAccounts {
     }
 }
 
-fn canvas_select(filter: &str) -> String {
+pub(crate) fn canvas_select(filter: &str) -> String {
     format!(
         "select {CANVAS_COLUMNS}, t.name as team_name, m.role as team_role, s.access as share \
          from canvases c \

@@ -1,3 +1,6 @@
+import type { CaseComment, CaseInfo, LogEntry } from '../api/cases';
+import { RU } from '../i18n/ru';
+import { STATUS_TITLE, actionTitle, logDetails, type LogValue } from '../lib/caseLog';
 import { isUserLabelSource } from '../api/account';
 import { edgeEndpoints, edgeFlavor, edgeTransfer, type EdgeFlavor } from '../api/edges';
 import { KIND_TITLE, RELATION_TITLE, type EntityLink, type Fact, type Field, type GraphEntity } from '../api/registry';
@@ -52,7 +55,15 @@ export interface ReportFiat {
   today: ((edge: GraphEdge) => FiatEntry | null) | null;
 }
 
+export interface ReportCase {
+  info: CaseInfo;
+  comments: CaseComment[];
+  log: LogEntry[];
+  logCut: boolean;
+}
+
 export interface ReportInput {
+  case: ReportCase | null;
   model: GraphModel;
   chain: ChainInfo | null;
   span: { from: number; to: number };
@@ -1058,6 +1069,43 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
         { kind: 'kv', rows: [['Label sources', sources.join(', ') || 'none'], ['Heuristics', heuristics.join(', ') || 'none'], ['Sensitive data', o.sensitive ? 'included' : 'left out (sensitive and unregistered facts, evidence behind attributions and facts)']] },
       ],
     });
+  }
+
+  if (input.case && (o.caseInfo || o.caseLog)) {
+    const { info, comments, log, logCut } = input.case;
+    const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+    const blocks: Block[] = [];
+    if (o.caseInfo) {
+      const rows: Array<[string, string]> = [['Case', `#${info.number} ${info.title}`], ['Case status', STATUS_TITLE[info.status]]];
+      if (info.assignee_name) rows.push(['Responsible', info.assignee_name]);
+      if (info.due_on) rows.push(['Due date', info.due_on]);
+      if (info.description) rows.push(['Description', info.description]);
+      if (info.resolution) rows.push(['Outcome', info.resolution]);
+      blocks.push({ kind: 'kv', rows });
+      const open = comments.filter((comment) => comment.check === 'open').reverse();
+      if (open.length === 0) blocks.push({ kind: 'text', text: 'No unresolved questions.' });
+      else {
+        blocks.push({ kind: 'table', table: table('case-questions', 'Unresolved questions', [['at', 'Time'], ['author', 'Author'], ['about', 'About'], ['question', 'Question']], open.map((comment) => ({
+          at: time(seconds(comment.created_at)),
+          author: comment.author_name,
+          about: comment.address ? addr(comment.address.toLowerCase()) : comment.tx_hash ?? '',
+          question: comment.body,
+        }))) });
+      }
+    }
+    if (o.caseLog) {
+      const ru = o.language === 'ru';
+      const word = (text: string) => (ru ? RU[text] ?? text : text);
+      const value = (item: LogValue | null) => (item ? (item.word ? word(item.text) : item.text) : '—');
+      blocks.push({ kind: 'table', table: table('case-log', 'Case activity log', [['at', 'Time'], ['who', 'Who'], ['what', 'Action'], ['subject', 'Subject'], ['details', 'Details']], [...log].reverse().map((entry) => ({
+        at: time(seconds(entry.at)),
+        who: entry.via === 'session' ? entry.actor_name : `${entry.actor_name} (${word(entry.via === 'agent' ? 'AI agent' : 'API key')}${entry.via_name ? `: ${entry.via_name}` : ''})`,
+        what: word(actionTitle(entry.action)),
+        subject: entry.title ?? '',
+        details: logDetails(entry).map((detail) => `${word(detail.field)}: ${entry.details.changes ? `${value(detail.before)} → ` : ''}${value(detail.after)}`).join('; '),
+      })), logCut ? 'Only the latest entries of the log are here.' : undefined) });
+    }
+    sections.unshift({ id: 'case', title: 'Case', level: 1, blocks });
   }
 
   const meta: Array<[string, string]> = [];

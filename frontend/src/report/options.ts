@@ -88,6 +88,8 @@ export interface ReportOptions {
   toc: boolean;
   snapshot: boolean;
   methodology: boolean;
+  caseInfo: boolean;
+  caseLog: boolean;
   stats: boolean;
   timezone: 'utc' | 'local';
   addressStyle: 'full' | 'short';
@@ -172,6 +174,8 @@ export function defaultOptions(): ReportOptions {
     toc: true,
     snapshot: true,
     methodology: true,
+    caseInfo: true,
+    caseLog: false,
     stats: true,
     timezone: 'utc',
     addressStyle: 'full',

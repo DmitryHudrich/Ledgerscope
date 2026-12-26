@@ -9,6 +9,8 @@ import {
   type TeamRole,
 } from '../../api/account';
 import { FormError, Modal, errorText } from '../Modal';
+import { caseApi } from '../../api/cases';
+import { LogList } from '../cases/LogList';
 import { Badge, Button, Input, PanelTitle, cx, focusRing } from '../ui';
 
 interface Props {
@@ -45,6 +47,7 @@ export function TeamsDialog({ me, onTeamsChanged, onClose }: Props) {
   const [rename, setRename] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
 
   const load = useCallback(async (id: string | null) => {
     if (!id) {
@@ -97,6 +100,8 @@ export function TeamsDialog({ me, onTeamsChanged, onClose }: Props) {
     });
   };
 
+  const teamId = detail?.team.id ?? '';
+  const loadLog = useCallback((before?: number) => caseApi.teamLog(teamId, before), [teamId]);
   const mine = detail?.team.role ?? 'viewer';
   const manage = canManageTeam(mine);
   const offered = grantable(mine);
@@ -221,6 +226,13 @@ export function TeamsDialog({ me, onTeamsChanged, onClose }: Props) {
                   </div>
                   <span className="text-[11px] text-text-muted">{ROLE_HINT[role]}. They need an account first.</span>
                 </form>
+              )}
+
+              {manage && (
+                <details key={teamId} className="border-t border-hairline pt-3" onToggle={(event) => setLogOpen(event.currentTarget.open)}>
+                  <summary className="cursor-pointer text-xs font-semibold">Activity log of the team</summary>
+                  {logOpen && <LogList load={loadLog} />}
+                </details>
               )}
 
               {mine === 'owner' && (

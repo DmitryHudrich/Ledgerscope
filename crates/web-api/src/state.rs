@@ -22,8 +22,8 @@ use adapters::observe::PgObservations;
 use adapters::quotes::{CbrRates, CoinGeckoPrices, EcbRates, LlamaPrices};
 use adapters::registry::PgRegistry;
 use application::account::{
-    AuthService, CanvasService, LabelService, RpcNodeService, SharedRpcNode, SharedRpcService,
-    SharedRpcStore, TeamService, User,
+    AuthService, CanvasService, CaseService, JournalStore, LabelService, RpcNodeService,
+    SharedRpcNode, SharedRpcService, SharedRpcStore, TeamService, User,
 };
 use application::eth::{
     BuildBoard, CachingActorResolver, ChainPoolRegistry, EthExplorer, ExploreLimits,
@@ -210,6 +210,8 @@ pub struct Accounts {
     pub auth: AuthService,
     pub teams: TeamService,
     pub canvases: CanvasService,
+    pub cases: CaseService,
+    pub journal: Arc<dyn JournalStore>,
     pub labels: LabelService,
     pub registry: Registry,
     pub api_keys: ApiKeyService,
@@ -1017,6 +1019,8 @@ async fn accounts(
             config.registration,
         ),
         teams: TeamService::new(store.clone(), store.clone()),
+        cases: CaseService::new(store.clone(), store.clone(), store.clone(), store.clone()),
+        journal: store.clone(),
         canvases: CanvasService::new(
             store.clone(),
             store.clone(),

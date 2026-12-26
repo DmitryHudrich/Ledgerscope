@@ -151,7 +151,7 @@ pub struct OwnerResponse {
 }
 
 impl OwnerResponse {
-    fn new(owner: Owner, team_name: Option<String>) -> Self {
+    pub fn new(owner: Owner, team_name: Option<String>) -> Self {
         match owner {
             Owner::User(user) => Self {
                 kind: "user",
@@ -376,6 +376,7 @@ pub struct CanvasResponse {
     chain_id: u64,
     version: i64,
     opening: &'static str,
+    case_id: Option<String>,
     owner: OwnerResponse,
     access: &'static str,
     created_by: String,
@@ -393,6 +394,7 @@ impl From<&VisibleCanvas> for CanvasResponse {
             chain_id: summary.chain_id,
             version: summary.version,
             opening: summary.opening.as_str(),
+            case_id: summary.case.map(|case| case.to_string()),
             owner: OwnerResponse::new(summary.owner, canvas.team_name.clone()),
             access: canvas.access.as_str(),
             created_by: summary.created_by.to_string(),

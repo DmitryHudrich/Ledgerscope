@@ -1,6 +1,7 @@
 mod auth;
 mod config;
 mod dto;
+mod journal;
 mod local_agent;
 mod openapi;
 mod routes;

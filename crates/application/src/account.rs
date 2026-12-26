@@ -1,6 +1,8 @@
 pub mod auth;
 pub mod canvases;
+pub mod cases;
 pub mod error;
+pub mod journal;
 mod label_bulk;
 mod label_marks;
 mod label_table;
@@ -13,7 +15,14 @@ pub mod teams;
 
 pub use auth::{AuthService, Session};
 pub use canvases::{CanvasPatch, CanvasService, KEPT_AUTOSAVES, NewCanvas, OpenAt};
+pub use cases::{
+    Case, CaseEdit, CaseRecord, CaseService, CaseStore, Comment, CommentTarget, CommentVersion,
+    NewCase, SharedAddress, VisibleCase, changes,
+};
 pub use error::{AccountError, StoreError};
+pub use journal::{
+    ActorVia, JournalPage, JournalStore, LogEntry, NewEntry, Place, Snapshot, SubjectKind,
+};
 pub use label_bulk::{BulkAction, BulkOutcome};
 pub use label_marks::MAX_MARKED_VALUE;
 pub use label_table::{

@@ -1,4 +1,5 @@
 pub mod account;
+pub mod cases;
 pub mod graph_entities;
 pub mod info;
 pub mod label_marks;

@@ -4,7 +4,9 @@ import { registryApi, type EntityLink, type Field, type GraphEntity } from '../a
 import type { ChainInfo } from '../api/types';
 import type { GraphModel } from '../graph/model';
 import type { GraphGroup } from '../lib/groups';
-import { buildReport, factKeysOf, type ReportFiat, type ReportInput } from '../report/build';
+import { caseApi, type LogEntry } from '../api/cases';
+import type { CaseData } from '../lib/useCase';
+import { buildReport, factKeysOf, type ReportCase, type ReportFiat, type ReportInput } from '../report/build';
 import { localize, translate } from '../report/i18n';
 import {
   ADDRESS_COLUMNS,
@@ -26,6 +28,9 @@ import { Select } from './registry/common';
 import { Button, Checkbox, Input, cx, focusRing } from './ui';
 import { oneOf, useStored } from '../lib/stored';
 
+const REPORT_LOG_PAGE = 500;
+const MAX_REPORT_LOG = 5000;
+
 export type ReportMode = 'report' | 'data';
 
 interface Props {
@@ -34,6 +39,8 @@ interface Props {
   chain: ChainInfo | null;
   span: { from: number; to: number };
   canvasTitle: string | null;
+  canvasId: string | null;
+  caseData: CaseData | null;
   selected: string[];
   entities: GraphEntity[];
   owner: Map<string, { id: string; name: string }>;
@@ -86,12 +93,13 @@ function Grid({ children }: { children: ReactNode }) {
 }
 
 export function ReportDialog(props: Props) {
-  const { mode, model, onClose } = props;
+  const { mode, model, onClose, caseData, canvasId } = props;
+  const caseRef = caseData ? `#${caseData.info.number} ${caseData.info.title}`.slice(0, 120) : null;
   const [options, setOptions] = useState<ReportOptions>(() => {
     const loaded = loadOptions();
     const format = mode === 'data' && (loaded.format === 'pdf' || loaded.format === 'html' || loaded.format === 'markdown') ? 'csv' : loaded.format;
     const scope = props.selected.length > 0 ? 'selected' : loaded.addressScope === 'selected' || loaded.addressScope === 'selectedNeighbors' ? 'all' : loaded.addressScope;
-    return { ...loaded, format, addressScope: scope, author: loaded.author || props.author };
+    return { ...loaded, format, addressScope: scope, author: loaded.author || props.author, caseRef: caseRef ?? loaded.caseRef };
   });
   const [tab, setTab] = useStored<Tab>('report.tab', 'document', oneOf<Tab>(TABS.map(([id]) => id)));
   const [fields, setFields] = useState<Field[]>([]);
@@ -117,11 +125,12 @@ export function ReportDialog(props: Props) {
     entities: props.entities,
     owner: props.owner,
     fields,
+    case: caseData && { info: caseData.info, comments: caseData.comments, log: [], logCut: false },
     groups: props.groups,
     links: props.links,
     fiat: null,
     snapshot: null,
-  }), [fields, model, props.canvasTitle, props.chain, props.entities, props.groups, props.links, props.owner, props.selected, props.span]);
+  }), [caseData, fields, model, props.canvasTitle, props.chain, props.entities, props.groups, props.links, props.owner, props.selected, props.span]);
 
   const preview = useMemo(() => {
     try {
@@ -162,15 +171,36 @@ export function ReportDialog(props: Props) {
     };
   };
 
+  const caseForReport = async (): Promise<ReportCase | null> => {
+    if (!caseData || !(options.caseInfo || options.caseLog)) return null;
+    const id = caseData.info.id;
+    const [info, comments] = await Promise.all([caseApi.open(id), caseApi.comments(id)]);
+    const log: LogEntry[] = [];
+    let logCut = false;
+    if (options.caseLog) {
+      for (;;) {
+        const page = await caseApi.log(id, log[log.length - 1]?.id, REPORT_LOG_PAGE);
+        log.push(...page);
+        if (page.length < REPORT_LOG_PAGE) break;
+        if (log.length >= MAX_REPORT_LOG) {
+          logCut = true;
+          break;
+        }
+      }
+    }
+    return { info, comments, log, logCut };
+  };
+
   const run = async () => {
     setBusy(true);
     setError(null);
     setDone(null);
     try {
-      saveOptions(options);
+      saveOptions(caseRef ? { ...options, caseRef: loadOptions().caseRef } : options);
+      const report = { ...input, case: await caseForReport() };
       const snapshot = options.snapshot && (options.format === 'pdf' || options.format === 'html') ? props.snapshot : null;
       const values = await freezeValues();
-      const doc = localize(buildReport({ ...input, snapshot, fiat: values }, {
+      const doc = localize(buildReport({ ...report, snapshot, fiat: values }, {
         ...options,
         title: options.title === defaultOptions().title ? translate('Investigation report', options.language) : options.title,
       }), options.language);
@@ -198,6 +228,7 @@ export function ReportDialog(props: Props) {
           break;
         }
       }
+      if (canvasId) await caseApi.exported(canvasId).catch(() => setError('The report is ready, but the activity log did not record it.'));
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -319,6 +350,8 @@ export function ReportDialog(props: Props) {
                     <Checkbox checked={options.toc} onChange={(event) => set('toc', event.target.checked)}>Table of contents</Checkbox>
                     <Checkbox checked={options.snapshot} disabled={options.format === 'markdown'} onChange={(event) => set('snapshot', event.target.checked)}>Picture of the graph</Checkbox>
                     <Checkbox checked={options.methodology} onChange={(event) => set('methodology', event.target.checked)}>Method and sources</Checkbox>
+                    {caseData && <Checkbox checked={options.caseInfo} onChange={(event) => set('caseInfo', event.target.checked)}>Case and unresolved questions</Checkbox>}
+                    {caseData && <Checkbox checked={options.caseLog} onChange={(event) => set('caseLog', event.target.checked)}>Case activity log</Checkbox>}
                   </Grid>
                   {options.format === 'pdf' && (
                     <>

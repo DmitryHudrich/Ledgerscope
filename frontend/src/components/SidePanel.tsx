@@ -43,11 +43,12 @@ export interface LabelFetchAction {
   onFetch: () => void;
 }
 
-export type WorkspacePanel = 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline' | 'entities' | 'interplay' | 'registry' | 'claims' | 'rpc' | 'labelsrc' | 'smartimport';
+export type WorkspacePanel = 'case' | 'advanced' | 'addresses' | 'filters' | 'legend' | 'stats' | 'groups' | 'tls' | 'focus' | 'draw' | 'timeline' | 'entities' | 'interplay' | 'registry' | 'claims' | 'rpc' | 'labelsrc' | 'smartimport';
 
-export const WORKSPACE_PANELS: WorkspacePanel[] = ['addresses', 'smartimport', 'advanced', 'timeline', 'filters', 'groups', 'entities', 'interplay', 'registry', 'claims', 'labelsrc', 'rpc', 'focus', 'legend', 'stats', 'tls', 'draw'];
+export const WORKSPACE_PANELS: WorkspacePanel[] = ['case', 'addresses', 'smartimport', 'advanced', 'timeline', 'filters', 'groups', 'entities', 'interplay', 'registry', 'claims', 'labelsrc', 'rpc', 'focus', 'legend', 'stats', 'tls', 'draw'];
 
 export const WORKSPACE_TITLES: Record<WorkspacePanel, string> = {
+  case: 'Case',
   advanced: 'Block range',
   addresses: 'Addresses',
   filters: 'Filters',
@@ -86,6 +87,7 @@ interface Props {
   onDone: () => void;
   labelMode: LabelMode;
   onLabelModeChange: (next: LabelMode) => void;
+  casePanel?: ReactNode;
   groupsPanel?: ReactNode;
   advancedPanel?: ReactNode;
   addressesForm?: ReactNode;
@@ -132,6 +134,7 @@ export function WorkspacePanelBody({
   onDone,
   labelMode,
   onLabelModeChange,
+  casePanel,
   groupsPanel,
   advancedPanel,
   addressesForm,
@@ -149,6 +152,8 @@ export function WorkspacePanelBody({
   ipLinks,
 }: Props) {
   switch (panel) {
+    case 'case':
+      return <>{casePanel}</>;
     case 'advanced':
       return <>{advancedPanel}</>;
     case 'addresses':

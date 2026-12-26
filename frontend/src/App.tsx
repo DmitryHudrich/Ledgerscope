@@ -65,6 +65,9 @@ import { LabelsDialog } from './components/account/LabelsDialog';
 import { LabelSourcesPanel } from './components/account/LabelSourcesPanel';
 import { LabelTable } from './components/labels/LabelTable';
 import { TasksPanel } from './components/tasks/TasksPanel';
+import { CasePanel } from './components/cases/CasePanel';
+import { TargetComments } from './components/cases/Comments';
+import { useCase } from './lib/useCase';
 import { RawPanel, type RawFocus } from './components/raw/RawPanel';
 import { useTasks } from './lib/useTasks';
 import { useLabelFetch } from './lib/useLabelFetch';
@@ -164,6 +167,7 @@ const WORKSPACE_ICONS: Record<WorkspacePanel, React.ReactNode> = {
   interplay: <IconUsers />,
   registry: <IconBuilding />,
   claims: <IconInbox />,
+  case: <IconFolder />,
   rpc: <IconServer />,
   labelsrc: <IconTag />,
   smartimport: <IconImport />,
@@ -631,6 +635,7 @@ export default function App() {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [entityTarget, setEntityTarget] = useState<string | null>(null);
   const [canvas, setCanvas] = useState<CanvasInfo | null>(null);
+  const [caseFocus, setCaseFocus] = useState<{ canvas: string; target: string } | null>(null);
   const [shareTarget, setShareTarget] = useState<CanvasInfo | null>(null);
   const [savedPrint, setSavedPrint] = useState<string | null>(null);
   const [, setOpenedVersion] = useState<CanvasVersion | null>(null);
@@ -641,6 +646,7 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [publicView, setPublicView] = useState(false);
+  const openCase = useCase(publicView ? null : account.me, canvas);
   const contextCanvas = publicView ? null : canvas?.id ?? null;
   const contextWritable = canvas !== null && canvas.access !== 'view';
   useEffect(() => {
@@ -2314,6 +2320,36 @@ export default function App() {
     };
   }, []);
 
+  const leaveCanvas = async (): Promise<boolean> => {
+    const unsaved = () => canvas !== null && savedPrint !== currentPrint && autosavedPrint.current !== currentPrint;
+    if (unsaved()) await autosaveRef.current();
+    return !unsaved() || window.confirm('Your canvas has changes that are not saved or autosaved yet. Open another one anyway?');
+  };
+  const openCaseCanvas = async (id: string, focus: string | null) => {
+    if (id !== canvas?.id) {
+      if (!(await leaveCanvas()) || !(await openCanvas(id))) return;
+    }
+    if (focus) setCaseFocus({ canvas: id, target: focus.toLowerCase() });
+  };
+  const placeCanvas = useCallback((id: string, caseId: string | null) => {
+    setCanvas((current) => (current?.id === id ? { ...current, case_id: caseId } : current));
+  }, []);
+  useEffect(() => {
+    if (!caseFocus || canvas?.id !== caseFocus.canvas) return;
+    const { target } = caseFocus;
+    const link = model.links.find((item) => item.txs.some((tx) => tx.tx_hash.toLowerCase() === target));
+    if (model.byId.has(target)) {
+      select(target);
+      graph.current?.centerOn(target);
+    } else if (link) {
+      selectLink(link.id);
+      graph.current?.centerOn(link.source.id);
+    } else {
+      setNotice('This is not on the canvas now: a filter may hide it, or it is not loaded.');
+    }
+    setCaseFocus(null);
+  }, [canvas?.id, caseFocus, model, select, selectLink]);
+
   const signedOut = useCallback(() => {
     account.setMe(null);
     setDialog(null);
@@ -2331,8 +2367,8 @@ export default function App() {
       openPanel('registry');
       return;
     }
-    if (action === 'claims') {
-      openPanel('claims');
+    if (action === 'claims' || action === 'case') {
+      openPanel(action);
       return;
     }
     if (action === 'rpc') {
@@ -2413,6 +2449,7 @@ export default function App() {
     if (account.me) {
       list.push(
         { id: 'canvases', group: 'Account', title: 'Browse canvases', run: () => accountAction('canvases') },
+        { id: 'case', group: 'Account', title: 'Case', run: () => accountAction('case') },
         { id: 'save', group: 'Account', title: 'Save canvas', run: () => setDialog('save') },
         { id: 'teams', group: 'Account', title: 'Teams', run: () => accountAction('teams') },
         { id: 'labels', group: 'Account', title: 'Labels', run: () => accountAction('labels') },
@@ -2432,7 +2469,7 @@ export default function App() {
     }
     const paletteHotkeys: Record<string, HotkeyId> = {
       theme: 'theme', monitor: 'monitor', 'zoom-in': 'zoom-in', 'zoom-out': 'zoom-out', flow: 'flow', unpin: 'unpin',
-      'export-png': 'export-png', 'export-json': 'export-json', canvases: 'canvases', save: 'save', teams: 'teams',
+      'export-png': 'export-png', 'export-json': 'export-json', canvases: 'canvases', case: 'case', save: 'save', teams: 'teams',
       labels: 'labels-mine', entities: 'entities', claims: 'claims', registry: 'registry', rpc: 'rpc', tls: 'tls-deanon',
     };
     return list.map((command) => {
@@ -2688,9 +2725,12 @@ export default function App() {
       id: 'investigate',
       label: 'Investigate',
       icon: <IconSearch />,
-      active: openPanels.includes('addresses') || openPanels.includes('advanced') || openPanels.includes('timeline') || openPanels.includes('filters') || openPanels.includes('groups') || openPanels.includes('entities') || openPanels.includes('registry') || openPanels.includes('claims') || openPanels.includes('labelsrc') || openPanels.includes('interplay') || openPanels.includes('smartimport'),
+      active: openPanels.includes('case') || openPanels.includes('addresses') || openPanels.includes('advanced') || openPanels.includes('timeline') || openPanels.includes('filters') || openPanels.includes('groups') || openPanels.includes('entities') || openPanels.includes('registry') || openPanels.includes('claims') || openPanels.includes('labelsrc') || openPanels.includes('interplay') || openPanels.includes('smartimport'),
       badge: filterActivity.activeFilterCount + groups.length + (removedNodeIds.size > 0 || hiddenTxs.size > 0 ? 1 : 0),
       items: [
+        ...(accountOn && account.me && !publicView
+          ? [panelItem('case', 'Case', <IconFolder />, { keys: hotkeyLabel('case'), badge: openCase.data?.info.open_checks ?? 0 }), 'separator'] as RailEntry[]
+          : []),
         panelItem('addresses', 'Addresses', <IconSearch />),
         ...(screenerChain
           ? [panelItem('smartimport', 'Smart import', <IconImport />)]
@@ -2960,6 +3000,9 @@ export default function App() {
           canvas={{ valueAddresses, isHighlighted, onHighlight: highlightAddresses, onUnhighlight: unhighlightAddresses, selectedEntities, plainEntities: plainEntityIds, onTogglePlain: toggleEntityPlain }}
         />
       )}
+      casePanel={panel === 'case' && account.me && !publicView && (
+        <CasePanel me={account.me} current={openCase} canvas={canvas} chains={chains} onOpenCanvas={(id, focus) => void openCaseCanvas(id, focus)} onPlaced={placeCanvas} />
+      )}
       claimsPanel={panel === 'claims' && account.me && <ClaimsPanel me={account.me} onOpenEntity={openEntity} />}
       labelSourcesPanel={panel === 'labelsrc' && account.me && <LabelSourcesPanel chains={chains} chainId={chainId} canvasAddresses={canvasAddresses} selectedAddresses={selectedAddressIds} labelFetch={labelFetch} />}
       smartImportPanel={panel === 'smartimport' && (screenerChain ? (
@@ -3050,6 +3093,17 @@ export default function App() {
       )}
     />
   );
+
+  const caseComments = (target: { address?: string; txHash?: string }) => (account.me && !publicView && openCase.data && chainId !== null && (
+    <TargetComments
+      current={openCase}
+      me={account.me}
+      canvasId={canvas?.id ?? null}
+      chainId={chainId}
+      onOpenCanvas={(id, focus) => void openCaseCanvas(id, focus)}
+      {...target}
+    />
+  ));
 
   const renderInspector = () => {
     if (selectedIds.size > 1) {
@@ -3177,6 +3231,7 @@ export default function App() {
           onPickTag={(tag) => setFilterState((current) => ({ ...current, tag }))}
           labelsSlot={account.config?.enabled ? (
             <>
+              {isAddressNode(selectedNode.id) && caseComments({ address: selectedNode.id })}
               <NodeRegistry
                 me={account.me}
                 chainId={chainId}
@@ -3210,6 +3265,7 @@ export default function App() {
           onPickTag={(tag) => setFilterState((current) => ({ ...current, tag }))}
           onShowTransactions={() => showTransactions(null, selectedLink.id)}
           onRaw={openRawTx}
+          caseSlot={selectedLink.count === 1 && selectedLink.txs[0] ? caseComments({ txHash: selectedLink.txs[0].tx_hash }) : null}
         />
       );
     }
@@ -3648,6 +3704,7 @@ export default function App() {
     ['export-json', hasGraph ? exportJson : undefined],
     ['snapshot', editable && canvas && saveState !== 'saving' && accountOn ? () => setDialog('snapshot') : undefined],
     ['canvases', accountOn && account.me ? () => setDialog('canvases') : undefined],
+    ['case', accountHotkey('case')],
     ['entities', accountHotkey('entities')],
     ['claims', accountHotkey('claims')],
     ['registry', accountHotkey('registry')],
@@ -3684,6 +3741,8 @@ export default function App() {
         {reportMode && (
           <ReportDialog
             mode={reportMode}
+            canvasId={account.me && !publicView ? canvas?.id ?? null : null}
+            caseData={canvas?.case_id && openCase.data?.info.id === canvas.case_id ? openCase.data : null}
             model={plainAddressModel}
             chain={chain}
             span={selection}
@@ -3812,8 +3871,7 @@ export default function App() {
           chains={chains}
           currentId={canvas?.id ?? null}
           onOpen={(picked, at) => {
-            if (canvas && saveState === 'dirty' && autosavedPrint.current !== currentPrint && !window.confirm('Your canvas has changes that are not saved or autosaved yet. Open another one anyway?')) return;
-            void openCanvas(picked.id, at);
+            void leaveCanvas().then((left) => left && openCanvas(picked.id, at));
           }}
           onChanged={(changed) => {
             if (canvas?.id === changed.id) setCanvas(changed);
@@ -3824,6 +3882,7 @@ export default function App() {
           }}
           onDeleted={(id) => {
             if (canvas?.id === id) detachCanvas();
+            void openCase.reload();
           }}
           onSaveNew={() => {
             setSaveError(null);
