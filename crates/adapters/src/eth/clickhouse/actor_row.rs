@@ -8,19 +8,25 @@ const EOA: &str = "eoa";
 const CONTRACT: &str = "contract";
 const ERC20: &str = "erc20";
 
+pub const DECIMALS_UNCHECKED: u8 = 0;
+const DECIMALS_KNOWN: u8 = 1;
+const DECIMALS_ABSENT: u8 = 2;
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ActorRow {
     pub address: String,
     pub kind: String,
     pub symbol: String,
     pub decimals: u8,
+    #[serde(default)]
+    pub decimals_state: u8,
 }
 
 impl ActorRow {
     pub fn from_actor(actor: &Actor) -> Option<Self> {
         let (kind, symbol, decimals) = match actor.kind() {
-            ActorKind::Eoa => (EOA, String::new(), 0),
-            ActorKind::Contract(ContractKind::Plain) => (CONTRACT, String::new(), 0),
+            ActorKind::Eoa => (EOA, String::new(), Some(0)),
+            ActorKind::Contract(ContractKind::Plain) => (CONTRACT, String::new(), Some(0)),
             ActorKind::Contract(ContractKind::Erc20 { symbol, decimals }) => {
                 (ERC20, symbol.clone(), *decimals)
             }
@@ -31,7 +37,12 @@ impl ActorRow {
             address: actor.address().to_string(),
             kind: kind.to_owned(),
             symbol,
-            decimals,
+            decimals: decimals.unwrap_or_default(),
+            decimals_state: if decimals.is_some() {
+                DECIMALS_KNOWN
+            } else {
+                DECIMALS_ABSENT
+            },
         })
     }
 
@@ -45,7 +56,7 @@ impl ActorRow {
             CONTRACT => ActorKind::Contract(ContractKind::Plain),
             ERC20 => ActorKind::Contract(ContractKind::Erc20 {
                 symbol: self.symbol,
-                decimals: self.decimals,
+                decimals: (self.decimals_state != DECIMALS_ABSENT).then_some(self.decimals),
             }),
             other => {
                 return Err(io::Error::other(format!(
@@ -78,11 +89,21 @@ mod tests {
     fn a_token_keeps_its_name_through_the_database() {
         let actor = round_trip(ActorKind::Contract(ContractKind::Erc20 {
             symbol: "USDC".to_owned(),
-            decimals: 6,
+            decimals: Some(6),
         }));
 
-        assert_eq!(actor.erc20(), Some(("USDC", 6)));
+        assert_eq!(actor.erc20(), Some(("USDC", Some(6))));
         assert_eq!(actor.address(), &address());
+    }
+
+    #[test]
+    fn a_token_without_decimals_stays_without_them() {
+        let actor = round_trip(ActorKind::Contract(ContractKind::Erc20 {
+            symbol: "ODD".to_owned(),
+            decimals: None,
+        }));
+
+        assert_eq!(actor.erc20(), Some(("ODD", None)));
     }
 
     #[test]
@@ -110,6 +131,7 @@ mod tests {
             kind: "oracle".to_owned(),
             symbol: String::new(),
             decimals: 0,
+            decimals_state: DECIMALS_KNOWN,
         };
 
         assert!(row.into_actor().is_err());

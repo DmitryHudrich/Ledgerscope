@@ -38,18 +38,21 @@ impl Heuristic for EnergyRental {
             else {
                 continue;
             };
-            let key = match action.as_str() {
-                DELEGATE => "gas.energy_rental",
-                UNDELEGATE => "gas.energy_return",
+            let (name, resource) = action.split_once('/').unwrap_or((action.as_str(), ""));
+            let key = match (name, resource) {
+                (DELEGATE, "BANDWIDTH") => "gas.bandwidth_rental",
+                (DELEGATE, _) => "gas.energy_rental",
+                (UNDELEGATE, "BANDWIDTH") => "gas.bandwidth_return",
+                (UNDELEGATE, _) => "gas.energy_return",
                 _ => continue,
             };
             let tx = *edge.meta().tx_hash();
             tags.push(
                 Tag::new(TagSubject::Tx(tx), key, self.source())
                     .with_evidence(vec![tx])
-                    .with_note(format!("{action} from {from} to {to}")),
+                    .with_note(format!("{name} from {from} to {to}")),
             );
-            if action == DELEGATE {
+            if name == DELEGATE {
                 let entry = lent.entry(*from).or_default();
                 entry.0.insert(*to);
                 entry.1.push(tx);

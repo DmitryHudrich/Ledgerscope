@@ -14,7 +14,7 @@ use domain::{
         LabelValue, LabelVersionId, LinkId, Owner, RpcNodeId, ShareAccess, TeamId, TeamName,
         TeamRole, UserId, VersionKind,
     },
-    eth::{EthAddress, SourceKind},
+    eth::{Currency, EthAddress, SourceKind},
     registry::Scope,
 };
 use sqlx::{
@@ -424,6 +424,30 @@ impl UserStore for PgAccounts {
         sqlx::query("update users set name = $2, updated_at = now() where id = $1")
             .bind(id.uuid())
             .bind(name.as_str())
+            .execute(&self.pool)
+            .await
+            .map_err(failed)?;
+        Ok(())
+    }
+
+    async fn currency(&self, id: UserId) -> Result<Option<Currency>, io::Error> {
+        let row = sqlx::query("select currency from users where id = $1")
+            .bind(id.uuid())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(failed)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let code: Option<String> = row.try_get("currency").map_err(failed)?;
+        code.map(|code| code.parse().map_err(io::Error::other))
+            .transpose()
+    }
+
+    async fn set_currency(&self, id: UserId, currency: Option<Currency>) -> Result<(), io::Error> {
+        sqlx::query("update users set currency = $2, updated_at = now() where id = $1")
+            .bind(id.uuid())
+            .bind(currency.map(|currency| currency.to_string()))
             .execute(&self.pool)
             .await
             .map_err(failed)?;

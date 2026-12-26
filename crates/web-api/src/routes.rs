@@ -19,6 +19,7 @@ pub(crate) mod screener;
 pub(crate) mod tasks;
 pub(crate) mod teams;
 pub(crate) mod tls;
+pub(crate) mod valuations;
 
 use axum::{
     Json, Router,
@@ -80,6 +81,7 @@ pub fn router(state: AppState) -> Router {
         .merge(screener::router())
         .merge(tasks::router())
         .merge(tls::router())
+        .merge(valuations::router())
         .merge(Scalar::with_url("/scalar", ApiDoc::openapi()))
         .route("/", get(index))
         .route("/openapi.json", get(openapi))

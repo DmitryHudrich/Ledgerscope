@@ -1,9 +1,10 @@
 import type { GraphEdge } from '../api/types';
 import { locale, t as translated } from '../i18n';
 import { withAlpha, type VizPalette } from '../lib/theme';
-import type { GraphLink, GraphModel, GraphNode } from './model';
+import { isQuiet, type GraphLink, type GraphModel, type GraphNode } from './model';
 import { slotKey, TX_STEP, type TimeScale, type TimeSlot } from './timeScale';
 import { addressName } from '../lib/labelDisplay';
+import { docksOf } from './dock';
 
 export interface Transform {
   x: number;
@@ -34,6 +35,8 @@ export interface Scene {
   highlightLinks: Set<string> | null;
   searchMatches: Set<string>;
   deanon?: Map<string, number>;
+  bridges?: ReadonlyMap<string, unknown> | null;
+  bridgeLinks?: ReadonlyMap<string, unknown> | null;
 
   focusMix: number;
   labelMode: LabelMode;
@@ -94,6 +97,7 @@ const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
 export function nodeColor(node: GraphNode, palette: VizPalette): string {
   if (node.kind === 'contract') return palette.contract;
+  if (node.kind === 'swap') return palette.swap;
   return palette.eoa;
 }
 
@@ -101,7 +105,9 @@ export function linkColor(link: GraphLink, palette: VizPalette, lit: boolean): s
   if (link.taint > 0) return palette.taint;
   if (link.tone === 'swap') return palette.swap;
   if (link.tone === 'token' || link.tone === 'mixed') return palette.token;
-  if (link.tone === 'call') return palette.edge;
+  if (link.tone === 'approval') return palette.approval;
+  if (link.tone === 'deployment') return palette.contract;
+  if (isQuiet(link.tone)) return palette.edge;
   return lit ? nodeColor(link.source, palette) : palette.edge;
 }
 
@@ -590,6 +596,8 @@ function drawTimeAxis(ctx: CanvasRenderingContext2D, axis: TimeScale, scene: Sce
 
 const HULL_PAD = 16;
 const HULL_SAMPLES = 10;
+const SHARED_SHIFT = 0.6;
+const WARNING_COLOR = '#d03b3b';
 
 function hull(points: Array<[number, number]>): Array<[number, number]> {
   const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -672,6 +680,15 @@ function drawGroups(ctx: CanvasRenderingContext2D, groups: SceneGroup[], scene: 
   const found: Array<{ id: string; outline: Array<[number, number]> }> = [];
   zones.set(scene.model, found);
 
+  const owners = new Map<string, string[]>();
+  for (const group of groups) {
+    for (const node of group.nodes) {
+      const ids = owners.get(node.id);
+      if (!ids) owners.set(node.id, [group.id]);
+      else if (!ids.includes(group.id)) ids.push(group.id);
+    }
+  }
+
   for (const group of groups) {
     ctx.strokeStyle = withAlpha(group.color, 0.32);
     ctx.lineWidth = 7 / t.k;
@@ -693,10 +710,16 @@ function drawGroups(ctx: CanvasRenderingContext2D, groups: SceneGroup[], scene: 
     for (const members of group.split ? clusters(group.nodes) : [group.nodes]) {
       const points: Array<[number, number]> = [];
       for (const node of members) {
-        const radius = node.r + HULL_PAD / Math.sqrt(t.k);
+        const pad = HULL_PAD / Math.sqrt(t.k);
+        const radius = node.r + pad;
+        const ids = owners.get(node.id) ?? [];
+        const shift = ids.length > 1 ? pad * SHARED_SHIFT : 0;
+        const toward = Math.PI + (ids.indexOf(group.id) / Math.max(ids.length, 1)) * Math.PI * 2;
+        const x = node.x + Math.cos(toward) * shift;
+        const y = node.y + Math.sin(toward) * shift;
         for (let step = 0; step < HULL_SAMPLES; step += 1) {
           const angle = (step / HULL_SAMPLES) * Math.PI * 2;
-          points.push([node.x + Math.cos(angle) * radius, node.y + Math.sin(angle) * radius]);
+          points.push([x + Math.cos(angle) * radius, y + Math.sin(angle) * radius]);
         }
       }
       const outline = hull(points);
@@ -784,7 +807,7 @@ const MIN_BORDER_SCREEN_RADIUS = 2.5;
 interface StrokeBatch {
   style: string;
   width: number;
-  pattern: 'solid' | 'dash' | 'dot';
+  pattern: 'solid' | 'dash' | 'dot' | 'sparse';
   path: Path2D;
 }
 
@@ -802,12 +825,12 @@ function drawLinks(
 
   for (const link of links) {
     const marked = scene.marked?.links.has(link.id) === true;
-    const color = marked ? MARK_COLOR : linkColor(link, palette, lit);
-    const tinted = !lit && (link.tone === 'token' || link.tone === 'mixed' || link.tone === 'swap');
+    const color = marked ? MARK_COLOR : link.taint === 0 && scene.bridgeLinks?.has(link.id) ? palette.bridge : linkColor(link, palette, lit);
+    const tinted = !lit && (link.tone === 'token' || link.tone === 'mixed' || link.tone === 'swap' || link.tone === 'approval');
     const strength = marked ? 0.95 : link.taint > 0 ? 0.35 + 0.6 * link.taint : lit ? 0.92 : tinted ? 0.52 : 0.62;
     const style = withAlpha(color, alpha * (lit ? Math.max(strength, 0.92) : strength));
     const width = Math.round(Math.max(link.width, lit || marked ? 1.6 : 1) * 2) / 2;
-    const pattern = link.tone === 'call' ? 'dash' : link.tone === 'swap' ? 'dot' : 'solid';
+    const pattern = link.failed === link.count ? 'sparse' : link.tone === 'swap' || link.tone === 'system' ? 'dot' : isQuiet(link.tone) ? 'dash' : 'solid';
     const key = `${style}|${width}|${pattern}`;
     let batch = strokes.get(key);
     if (!batch) {
@@ -882,10 +905,11 @@ function drawLinks(
 
   const dash = [6 / t.k, 5 / t.k];
   const dot = [1.5 / t.k, 4 / t.k];
+  const sparse = [4 / t.k, 12 / t.k];
   for (const batch of strokes.values()) {
     ctx.strokeStyle = batch.style;
     ctx.lineWidth = batch.width / t.k;
-    ctx.setLineDash(batch.pattern === 'dash' ? dash : batch.pattern === 'dot' ? dot : []);
+    ctx.setLineDash(batch.pattern === 'dash' ? dash : batch.pattern === 'dot' ? dot : batch.pattern === 'sparse' ? sparse : []);
     ctx.stroke(batch.path);
   }
   ctx.setLineDash([]);
@@ -895,12 +919,28 @@ function drawLinks(
   }
 }
 
+function drawSwapCounts(ctx: CanvasRenderingContext2D, nodes: GraphNode[], scene: Scene, alpha: number): void {
+  const { transform: t, palette } = scene;
+  if (alpha <= 0.02) return;
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = withAlpha(palette.plane, alpha);
+  for (const node of nodes) {
+    if (node.kind !== 'swap' || node.inCount < 2 || node.r * t.k < 7) continue;
+    const text = node.inCount > 999 ? '999+' : String(node.inCount);
+    ctx.font = `700 ${node.r * (text.length > 2 ? 0.72 : 0.95)}px ${FONT}`;
+    ctx.fillText(text, node.x, node.y);
+  }
+  ctx.restore();
+}
+
 function drawFlow(ctx: CanvasRenderingContext2D, link: GraphLink, scene: Scene): void {
   if (link.selfLoop || scene.timeAxis) return;
   const { transform: t, palette } = scene;
   const count = Math.min(3, 1 + Math.floor(link.count / 3));
   const period = 2100;
-  const color = linkColor(link, palette, true);
+  const color = link.taint === 0 && scene.bridgeLinks?.has(link.id) ? palette.bridge : linkColor(link, palette, true);
   const r = Math.max(1.5, link.width * 0.75) / t.k;
 
   ctx.fillStyle = withAlpha(color, 0.95);
@@ -933,13 +973,13 @@ function drawNode(
   }
 
   ctx.fillStyle = colors.length > 1 ? split(ctx.createConicGradient(-Math.PI / 2, node.x, node.y), colors, alpha) : withAlpha(color, alpha);
-  traceNodeShape(ctx, node);
+  traceNodeShape(ctx, node, scene.bridges?.has(node.id) ?? false);
   ctx.fill();
   ctx.shadowBlur = 0;
 
   ctx.strokeStyle = withAlpha(palette.plane, alpha * 0.95);
   ctx.lineWidth = 2 / t.k;
-  traceNodeShape(ctx, node);
+  traceNodeShape(ctx, node, scene.bridges?.has(node.id) ?? false);
   ctx.stroke();
 
   if (node.root) {
@@ -981,6 +1021,22 @@ function drawNode(
     ctx.strokeStyle = withAlpha(palette.plane, alpha * 0.95);
     ctx.stroke();
   }
+
+  if (node.systemLabels.some((label) => label.warning)) {
+    const wx = node.x - node.r * 0.72;
+    const wy = node.y - node.r * 0.72;
+    const wr = Math.max(node.r * 0.4, 4 / t.k);
+    ctx.beginPath();
+    ctx.arc(wx, wy, wr, 0, Math.PI * 2);
+    ctx.fillStyle = withAlpha(WARNING_COLOR, alpha);
+    ctx.fill();
+    ctx.lineWidth = 1.5 / t.k;
+    ctx.strokeStyle = withAlpha(palette.plane, alpha * 0.95);
+    ctx.stroke();
+    ctx.fillStyle = withAlpha('#ffffff', alpha);
+    ctx.fillRect(wx - wr * 0.13, wy - wr * 0.58, wr * 0.26, wr * 0.66);
+    ctx.fillRect(wx - wr * 0.13, wy + wr * 0.28, wr * 0.26, wr * 0.26);
+  }
 }
 
 export function deanonColor(confidence: number): string {
@@ -992,7 +1048,7 @@ export function deanonColor(confidence: number): string {
 function colorsOf(node: GraphNode, scene: Scene): readonly string[] {
   if (scene.marked?.nodes.has(node.id)) return [MARK_COLOR];
   const owned = scene.nodeColors?.get(node.id);
-  return owned && owned.length > 0 ? owned : [nodeColor(node, scene.palette)];
+  return owned && owned.length > 0 ? owned : scene.bridges?.has(node.id) ? [scene.palette.bridge] : [nodeColor(node, scene.palette)];
 }
 
 function split(gradient: CanvasGradient, colors: readonly string[], alpha: number): CanvasGradient {
@@ -1009,7 +1065,8 @@ function plainNode(node: GraphNode, scene: Scene): boolean {
     && node.id !== scene.activeId
     && !(scene.selectedIds?.has(node.id) ?? node.id === scene.selectedId)
     && !scene.searchMatches.has(node.id)
-    && !scene.deanon?.has(node.id);
+    && !scene.deanon?.has(node.id)
+    && !node.systemLabels.some((label) => label.warning);
 }
 
 function drawNodes(
@@ -1027,7 +1084,8 @@ function drawNodes(
   const mask = alpha < 1 ? new Path2D() : null;
 
   for (const node of nodes) {
-    if (mask) addNodeShape(mask, node);
+    const bridge = scene.bridges?.has(node.id) ?? false;
+    if (mask) addNodeShape(mask, node, bridge);
     if (!plainNode(node, scene)) {
       special.push(node);
       continue;
@@ -1038,9 +1096,9 @@ function drawNodes(
       path = new Path2D();
       fills.set(fill, path);
     }
-    addNodeShape(path, node);
+    addNodeShape(path, node, bridge);
     if (node.r * t.k >= MIN_BORDER_SCREEN_RADIUS) {
-      addNodeShape(borders, node);
+      addNodeShape(borders, node, bridge);
       bordered = true;
     }
   }
@@ -1059,24 +1117,58 @@ function drawNodes(
     ctx.stroke(borders);
   }
   for (const node of special) drawNode(ctx, node, scene, alpha);
+  drawSwapCounts(ctx, nodes, scene, alpha);
 }
 
-function addNodeShape(path: Path2D, node: GraphNode): void {
+function diamond(path: Path2D | CanvasRenderingContext2D, node: GraphNode): void {
+  const s = node.r * 1.2;
+  path.moveTo(node.x, node.y - s);
+  path.lineTo(node.x + s, node.y);
+  path.lineTo(node.x, node.y + s);
+  path.lineTo(node.x - s, node.y);
+  path.closePath();
+}
+
+function hexagon(path: Path2D | CanvasRenderingContext2D, node: GraphNode): void {
+  const s = node.r * 1.15;
+  for (let corner = 0; corner < 6; corner += 1) {
+    const angle = (corner * Math.PI) / 3;
+    const x = node.x + Math.cos(angle) * s;
+    const y = node.y + Math.sin(angle) * s;
+    if (corner === 0) path.moveTo(x, y);
+    else path.lineTo(x, y);
+  }
+  path.closePath();
+}
+
+function addNodeShape(path: Path2D, node: GraphNode, bridge: boolean): void {
+  if (bridge) {
+    hexagon(path, node);
+    return;
+  }
   if (node.kind === 'contract') {
     const s = node.r * 0.92;
     path.roundRect(node.x - s, node.y - s, s * 2, s * 2, Math.min(3, s * 0.35));
+  } else if (node.kind === 'swap') {
+    diamond(path, node);
   } else {
     path.moveTo(node.x + node.r, node.y);
     path.arc(node.x, node.y, node.r, 0, Math.PI * 2);
   }
 }
 
-function traceNodeShape(ctx: CanvasRenderingContext2D, node: GraphNode): void {
+function traceNodeShape(ctx: CanvasRenderingContext2D, node: GraphNode, bridge: boolean): void {
   ctx.beginPath();
+  if (bridge) {
+    hexagon(ctx, node);
+    return;
+  }
   if (node.kind === 'contract') {
     const s = node.r * 0.92;
     const radius = Math.min(3, s * 0.35);
     ctx.roundRect(node.x - s, node.y - s, s * 2, s * 2, radius);
+  } else if (node.kind === 'swap') {
+    diamond(ctx, node);
   } else {
     ctx.arc(node.x, node.y, node.r, 0, Math.PI * 2);
   }
@@ -1110,6 +1202,7 @@ function drawLabels(
   });
 
   candidates.sort((a, b) => b.r - a.r);
+  const docked = docksOf(scene.model).homeOf;
   const taken: LabelBox[] = [];
   ctx.font = `500 ${fontPx / t.k}px ${FONT}`;
   ctx.textAlign = 'center';
@@ -1123,7 +1216,8 @@ function drawLabels(
     const w = labelWidth(ctx, text, fontPx) / t.k;
     const h = fontPx / t.k;
     const x = node.x;
-    const y = node.y + node.r + 4 / t.k;
+    const above = docked?.has(node.id) === true;
+    const y = above ? node.y - node.r * 1.2 - (fontPx + 4) / t.k : node.y + node.r + 4 / t.k;
     const box: LabelBox = { x: x - w / 2, y, w, h };
     if (taken.some((other) => overlaps(box, other))) continue;
     taken.push(box);

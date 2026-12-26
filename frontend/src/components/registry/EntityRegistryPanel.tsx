@@ -31,7 +31,7 @@ import {
 import { formatRelative } from '../../lib/format';
 import { FormError, errorText } from '../Modal';
 import { IconChevron, IconHighlight, IconLock, IconPencil, IconSameValue, IconSearch } from '../Icons';
-import { Button, Field as FormField, FieldLabel, Input, cx, focusRing } from '../ui';
+import { Button, Checkbox, Field as FormField, FieldLabel, Input, cx, focusRing } from '../ui';
 import {
   DEFAULT_PROVENANCE,
   EntityPicker,
@@ -56,6 +56,8 @@ export interface CanvasBridge {
   onHighlight: (ids: string[]) => void;
   onUnhighlight: (ids: string[]) => void;
   selectedEntities: Array<{ id: string; name: string }>;
+  plainEntities: ReadonlySet<string>;
+  onTogglePlain: (entityId: string) => void;
 }
 
 interface Props {
@@ -662,6 +664,15 @@ function EntityCard({ me, id, categories, fields, chains, defaultChain, chainNam
             </>
           )}
         </dl>
+        {canvas && (
+          <Checkbox
+            checked={canvas.plainEntities.has(entity.id)}
+            title="Its addresses keep their usual colour and get no outline, whatever the view settings say"
+            onChange={() => canvas.onTogglePlain(entity.id)}
+          >
+            Do not colour or outline on the canvas
+          </Checkbox>
+        )}
       </section>
 
       <IdentitySection me={me} entity={entity} facts={detail.facts} fields={fields} canvas={canvas} onChanged={() => void reload()} />

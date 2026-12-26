@@ -26,6 +26,7 @@ pub struct ProviderLabel {
     pub address: EthAddress,
     pub value: String,
     pub source: String,
+    pub warning: bool,
     pub fetched_at: Option<u64>,
 }
 
@@ -289,6 +290,7 @@ mod tests {
             address: EthAddress::from([byte; 20]),
             value: value.to_owned(),
             source: source.to_owned(),
+            warning: false,
             fetched_at: Some(100),
         })
     }

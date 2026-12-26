@@ -10,7 +10,9 @@ use application::{
     BoxStream,
     eth::ports::{EthRpcSource, EthTxSource},
 };
-use domain::eth::{BlockRef, EthAddress, EthLog, EthReceipt, EthTx, IssuedAsset, MinedTx};
+use domain::eth::{
+    BlockRef, EthAddress, EthLog, EthReceipt, EthTx, IssuedAsset, MinedTx, NativeMove,
+};
 use futures::{StreamExt, TryStreamExt};
 use reqwest::Url;
 use serde_json::{Value, json};
@@ -40,6 +42,21 @@ const MAINNET_NODES: &[&str] = &[
 ];
 const NILE_NODES: &[&str] = &["https://nile.trongrid.io"];
 const SHASTA_NODES: &[&str] = &["https://api.shasta.trongrid.io"];
+
+fn action_of(kind: &str, value: &Value) -> String {
+    let name = kind.trim_end_matches("Contract");
+    if !matches!(name, "DelegateResource" | "UnDelegateResource") {
+        return name.to_owned();
+    }
+    let energy = match &value["resource"] {
+        Value::String(resource) => resource == "ENERGY",
+        Value::Number(code) => code.as_u64() == Some(1),
+        _ => false,
+    };
+    format!("{name}/{}", if energy { "ENERGY" } else { "BANDWIDTH" })
+}
+
+const KNOWN_INNER_CALLS: &str = "1807303c5677260e61c8447a713ca1bd946348fe538d3229d2aa422f318628ba";
 
 pub(crate) const COUNTERPARTY_FIELDS: [&str; 5] = [
     "to_address",
@@ -215,7 +232,7 @@ impl TronTxSource {
                         .unwrap_or_default(),
                 )
                 .data(Bytes::new())
-                .action(other.trim_end_matches("Contract").to_owned())
+                .action(action_of(other, value))
                 .build(),
         };
 
@@ -350,6 +367,35 @@ fn receipt(info: Option<&Value>, succeeded: bool, deployed: bool) -> io::Result<
             .flatten(),
         logs,
     ))
+}
+
+fn native_moves(info: &Value) -> io::Result<Vec<NativeMove>> {
+    let mut moves = Vec::new();
+    for call in info["internal_transactions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if call["rejected"].as_bool() == Some(true) {
+            continue;
+        }
+        for value in call["callValueInfo"].as_array().into_iter().flatten() {
+            if value.get("callValue").is_none() || value.get("tokenId").is_some() {
+                continue;
+            }
+            let amount = value["callValue"]
+                .as_u64()
+                .ok_or_else(|| io::Error::other("an inner call moves an unreadable amount"))?;
+            if amount > 0 {
+                moves.push(NativeMove {
+                    from: address(&call["caller_address"])?,
+                    to: address(&call["transferTo_address"])?,
+                    amount: U256::from(amount),
+                });
+            }
+        }
+    }
+    Ok(moves)
 }
 
 fn address(value: &Value) -> io::Result<EthAddress> {
@@ -489,6 +535,21 @@ impl EthRpcSource for TronTxSource {
             .is_none_or(|result| result == SUCCESS);
         receipt(Some(&answer), succeeded, false).map(Some)
     }
+
+    async fn native_moves(&self, tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error> {
+        let answer = self
+            .pool
+            .post_json_proven(
+                "internal_transactions",
+                "wallet/gettransactioninfobyid",
+                &json!({ "value": hex::encode(tx) }),
+                &json!({ "value": KNOWN_INNER_CALLS }),
+                |answer| answer.get("id").is_some(),
+                |answer| answer["internal_transactions"].is_array(),
+            )
+            .await?;
+        native_moves(&answer).map(Some)
+    }
 }
 
 #[async_trait::async_trait]
@@ -521,6 +582,26 @@ impl EthTxSource for TronTxSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inner_moves_keep_only_trx_that_really_moved() {
+        let router = "41a31d689a84244bc01be56e07aeafb7686f56bb89";
+        let payer = "41aed84878a803c2e68017a12fc9a48532773ce3cd";
+        let info = json!({ "internal_transactions": [
+            { "caller_address": router, "transferTo_address": payer, "callValueInfo": [{}] },
+            { "caller_address": router, "transferTo_address": payer,
+              "callValueInfo": [{ "callValue": 458228835 }] },
+            { "caller_address": router, "transferTo_address": payer, "rejected": true,
+              "callValueInfo": [{ "callValue": 7 }] },
+            { "caller_address": router, "transferTo_address": payer,
+              "callValueInfo": [{ "callValue": 9, "tokenId": "1002000" }] }
+        ] });
+        let moves = native_moves(&info).unwrap();
+        assert_eq!(moves.len(), 1);
+        assert_eq!(moves[0].amount, U256::from(458_228_835u64));
+        assert_eq!(moves[0].to, address(&json!(payer)).unwrap());
+        assert!(native_moves(&json!({ "id": "aa" })).unwrap().is_empty());
+    }
 
     #[test]
     fn trc10_names_come_out_of_hex() {
@@ -564,5 +645,19 @@ mod tests {
         assert_eq!(chain_id_of_genesis("2b6653dc"), None);
         assert!(!is_tron(1));
         assert_eq!(public_nodes(TRON_MAINNET).len(), MAINNET_NODES.len());
+    }
+
+    #[test]
+    fn a_delegation_names_the_resource_it_lends() {
+        let energy = json!({"resource": "ENERGY"});
+        assert_eq!(
+            action_of("DelegateResourceContract", &energy),
+            "DelegateResource/ENERGY"
+        );
+        assert_eq!(
+            action_of("UnDelegateResourceContract", &json!({})),
+            "UnDelegateResource/BANDWIDTH"
+        );
+        assert_eq!(action_of("VoteWitnessContract", &energy), "VoteWitness");
     }
 }

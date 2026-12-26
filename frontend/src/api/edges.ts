@@ -1,10 +1,10 @@
-import type { GraphEdge } from './types';
+import type { ContractAction, GraphEdge } from './types';
 import { formatAmount, parseWei } from '../lib/format';
 import { nativeDecimals, nativeSymbol } from '../lib/chain';
 
 export const ETH_ASSET = 'ETH';
 
-export type EdgeFlavor = 'native' | 'token' | 'swap' | 'call' | 'deployment' | 'protocol';
+export type EdgeFlavor = 'native' | 'token' | 'swap' | 'approval' | 'call' | 'deployment' | 'system' | 'protocol';
 
 const NATIVE_ADDRESS = '0x0000000000000000000000000000000000000000';
 
@@ -16,7 +16,7 @@ export interface Endpoints {
 export interface EdgeTransfer {
   key: string;
   symbol: string;
-  decimals: number;
+  decimals: number | null;
   native: boolean;
   amount: bigint;
 }
@@ -28,13 +28,15 @@ export function edgeFlavor(edge: GraphEdge): EdgeFlavor {
     case 'asset_transfer':
       return 'token';
     case 'system_action':
-      return 'call';
+      return 'system';
     case 'contract_deployment':
       return 'deployment';
     case 'protocol':
       return 'protocol';
+    case 'swap_leg':
+      return 'swap';
     case 'contract_interaction':
-      if (edge.action.kind === 'swap') return 'swap';
+      if (edge.action.kind === 'swap' || edge.action.kind === 'approval') return edge.action.kind;
       return edge.action.kind === 'erc20_transfer' ? 'token' : 'call';
   }
 }
@@ -43,6 +45,7 @@ export function edgeEndpoints(edge: GraphEdge): Endpoints | null {
   switch (edge.kind) {
     case 'native_transfer':
     case 'asset_transfer':
+    case 'swap_leg':
       return { from: edge.from, to: edge.to };
     case 'system_action':
       return edge.to ? { from: edge.from, to: edge.to } : null;
@@ -50,6 +53,7 @@ export function edgeEndpoints(edge: GraphEdge): Endpoints | null {
       return { from: edge.deployer, to: edge.contract_address };
     case 'contract_interaction':
       if (edge.action.kind === 'swap') return { from: edge.interactor, to: edge.action.pool };
+      if (edge.action.kind === 'approval') return { from: edge.action.owner, to: edge.action.spender };
       return edge.action.kind === 'erc20_transfer'
         ? { from: edge.action.from, to: edge.action.to }
         : { from: edge.interactor, to: edge.contract_address };
@@ -68,6 +72,7 @@ export function edgeTransfer(edge: GraphEdge): EdgeTransfer | null {
       amount: parseWei(edge.amount),
     };
   }
+  if (edge.kind === 'swap_leg') return swapSide(edge.token, edge.symbol, edge.decimals, edge.amount);
   if (edge.kind === 'asset_transfer') {
     return {
       key: `asset:${edge.asset_id}`,
@@ -92,7 +97,7 @@ export function edgeTransfer(edge: GraphEdge): EdgeTransfer | null {
 export interface SwapSide {
   key: string;
   symbol: string;
-  decimals: number;
+  decimals: number | null;
   native: boolean;
   amount: bigint;
 }
@@ -107,7 +112,7 @@ export interface EdgeSwap {
   tokenOut: SwapSide;
 }
 
-function swapSide(token: string, symbol: string, decimals: number, amount: string): SwapSide {
+function swapSide(token: string, symbol: string, decimals: number | null, amount: string): SwapSide {
   const native = token.toLowerCase() === NATIVE_ADDRESS;
   return {
     key: native ? ETH_ASSET : token.toLowerCase(),
@@ -168,9 +173,15 @@ export function contractAddressesOf(edge: GraphEdge): string[] {
           edge.action.token_out,
         ].filter((address) => address.toLowerCase() !== NATIVE_ADDRESS);
       }
-      return edge.action.kind === 'erc20_transfer'
+      return edge.action.kind === 'erc20_transfer' || edge.action.kind === 'approval'
         ? [edge.contract_address, edge.action.token]
         : [edge.contract_address];
+    case 'native_transfer':
+      return edge.inner ? [edge.from] : [];
+    case 'swap_leg':
+      return [edge.swap.payer, ...edge.swap.received.map((item) => item.recipient), ...(edge.swap.extras ?? []).map((item) => item.recipient)]
+        .filter((party) => party.contract)
+        .map((party) => party.address);
     default:
       return [];
   }
@@ -179,21 +190,84 @@ export function contractAddressesOf(edge: GraphEdge): string[] {
 export function edgeLabel(edge: GraphEdge): string {
   switch (edge.kind) {
     case 'native_transfer':
-      return `${nativeSymbol()} transfer`;
+      return edge.inner ? `Internal ${nativeSymbol()} transfer` : `${nativeSymbol()} transfer`;
     case 'asset_transfer':
       return `${edge.symbol} transfer`;
     case 'system_action':
-      return humanizeAction(edge.action);
+      return systemTitle(edge.action);
     case 'contract_deployment':
-      return 'deployment';
+      return 'Contract creation';
     case 'protocol':
       return 'protocol';
+    case 'swap_leg':
+      return 'swap';
     case 'contract_interaction':
+      if (edge.action.kind === 'approval') return approvalTitle(edge.action);
       if (edge.action.kind === 'swap') return `${edge.action.protocol} swap`;
       return edge.action.kind === 'erc20_transfer'
         ? `${edge.action.token_name} transfer`
-        : 'contract call';
+        : 'Contract call';
   }
+}
+
+const SYSTEM_TITLES: Record<string, string> = {
+  'DelegateResource/ENERGY': 'Energy rental',
+  'UnDelegateResource/ENERGY': 'Energy return',
+  'DelegateResource/BANDWIDTH': 'Bandwidth rental',
+  'UnDelegateResource/BANDWIDTH': 'Bandwidth return',
+  DelegateResource: 'Resource rental',
+  UnDelegateResource: 'Resource return',
+};
+
+function systemTitle(action: string): string {
+  return SYSTEM_TITLES[action] ?? humanizeAction(action);
+}
+
+type Approval = Extract<ContractAction, { kind: 'approval' }>;
+
+function approvalTitle(action: Approval): string {
+  if (parseWei(action.amount) === 0n) return 'Approval revoked';
+  return action.unlimited ? 'Approval without a limit' : 'Approval to spend';
+}
+
+export interface LinkAct {
+  key: string;
+  flavor: EdgeFlavor;
+  title: string;
+  detail: string | null;
+  count: number;
+  failed: number;
+}
+
+function actOf(edge: GraphEdge): Omit<LinkAct, 'key' | 'count' | 'failed'> | null {
+  const flavor = edgeFlavor(edge);
+  const title = edgeLabel(edge);
+  if (edge.kind === 'contract_interaction' && edge.action.kind === 'approval') {
+    const { action } = edge;
+    const limited = !action.unlimited && parseWei(action.amount) > 0n;
+    return { flavor, title, detail: limited ? formatAmount(parseWei(action.amount), action.decimals, action.token_name) : action.token_name };
+  }
+  if (edge.kind === 'contract_interaction' && edge.action.kind === 'other') {
+    return { flavor, title, detail: edge.action.method ?? edge.action.selector ?? null };
+  }
+  if (edge.kind === 'system_action' || edge.kind === 'contract_deployment') return { flavor, title, detail: null };
+  if (edge.succeeded) return null;
+  const transfer = edgeTransfer(edge);
+  return { flavor, title: 'Transfer', detail: transfer ? formatAmount(transfer.amount, transfer.decimals, transfer.symbol) : null };
+}
+
+export function linkActs(edges: readonly GraphEdge[]): LinkAct[] {
+  const acts = new Map<string, LinkAct>();
+  for (const edge of edges) {
+    const act = actOf(edge);
+    if (!act) continue;
+    const key = `${act.title}|${act.detail ?? ''}`;
+    const known = acts.get(key) ?? { ...act, key, count: 0, failed: 0 };
+    known.count += 1;
+    if (!edge.succeeded) known.failed += 1;
+    acts.set(key, known);
+  }
+  return [...acts.values()].sort((a, b) => b.count - a.count);
 }
 
 function humanizeAction(action: string): string {

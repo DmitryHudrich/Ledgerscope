@@ -27,6 +27,7 @@ static TOKEN1: LazyLock<[u8; 4]> = LazyLock::new(|| selector("token1()"));
 static FEE: LazyLock<[u8; 4]> = LazyLock::new(|| selector("fee()"));
 static GET_PAIR: LazyLock<[u8; 4]> = LazyLock::new(|| selector("getPair(address,address)"));
 static GET_POOL: LazyLock<[u8; 4]> = LazyLock::new(|| selector("getPool(address,address,uint24)"));
+static POOL_ID_TO_KEY: LazyLock<[u8; 4]> = LazyLock::new(|| selector("poolIdToPoolKey(bytes32)"));
 static POOL_KEYS: LazyLock<[u8; 4]> = LazyLock::new(|| selector("poolKeys(bytes25)"));
 
 fn selector(signature: &str) -> [u8; 4] {
@@ -61,6 +62,21 @@ const V2_FACTORIES: &[Listed] = &[
         protocol: "PancakeSwap V2",
         fee: Some(2500),
     },
+    Listed {
+        address: address!("689abaeeed3f0bb3585773192e23224cac25dd41"),
+        protocol: "SunSwap V2",
+        fee: Some(3000),
+    },
+    Listed {
+        address: address!("991255549e4fd299f03acd368497366cb9a2bfb0"),
+        protocol: "ISwap",
+        fee: None,
+    },
+    Listed {
+        address: address!("c31f30448cb48d0822c0e94573b1fb7671883e09"),
+        protocol: "TofuSwap",
+        fee: None,
+    },
 ];
 
 const V3_FACTORIES: &[Listed] = &[
@@ -84,17 +100,38 @@ const V3_FACTORIES: &[Listed] = &[
         protocol: "SushiSwap V3",
         fee: None,
     },
+    Listed {
+        address: address!("c2708485c99cd8cf058de1a9a7e3c2d8261a995c"),
+        protocol: "SunSwap V3",
+        fee: None,
+    },
 ];
+
+enum KeyBook {
+    PositionManager(Address),
+    Manager,
+}
 
 struct Manager {
     address: Address,
-    position_manager: Address,
+    protocol: &'static str,
+    keys: KeyBook,
 }
 
-const V4_MANAGERS: &[Manager] = &[Manager {
-    address: address!("000000000004444c5dc75cb358380d2e3de08a90"),
-    position_manager: address!("bD216513d74C8cf14cf4747E6AaA6420FF64ee9e"),
-}];
+const UNISWAP_V4_POSITIONS: Address = address!("bD216513d74C8cf14cf4747E6AaA6420FF64ee9e");
+
+const V4_MANAGERS: &[Manager] = &[
+    Manager {
+        address: address!("000000000004444c5dc75cb358380d2e3de08a90"),
+        protocol: "Uniswap V4",
+        keys: KeyBook::PositionManager(UNISWAP_V4_POSITIONS),
+    },
+    Manager {
+        address: address!("d8de75898a30b097da826464e932934a512c7be3"),
+        protocol: "SunSwap V4",
+        keys: KeyBook::Manager,
+    },
+];
 
 const POOL_KEY_WORDS: usize = 5;
 const POOL_ID_PREFIX: usize = 25;
@@ -399,16 +436,21 @@ impl ChainPoolRegistry {
             return Err(Doubt::NotAPool);
         };
 
-        let mut prefix = [0u8; WORD];
-        prefix[..POOL_ID_PREFIX].copy_from_slice(&id[..POOL_ID_PREFIX]);
-
-        let returned = self
-            .ask_bytes(
-                &EthAddress::from(known.position_manager),
-                &POOL_KEYS,
-                &[B256::from(prefix)],
-            )
-            .await?;
+        let (returned, fee_word) = match known.keys {
+            KeyBook::PositionManager(positions) => {
+                let mut prefix = [0u8; WORD];
+                prefix[..POOL_ID_PREFIX].copy_from_slice(&id[..POOL_ID_PREFIX]);
+                let returned = self
+                    .ask_bytes(
+                        &EthAddress::from(positions),
+                        &POOL_KEYS,
+                        &[B256::from(prefix)],
+                    )
+                    .await?;
+                (returned, 2)
+            }
+            KeyBook::Manager => (self.ask_bytes(&manager, &POOL_ID_TO_KEY, &[id]).await?, 3),
+        };
         let key = returned
             .get(..POOL_KEY_WORDS * WORD)
             .ok_or(Doubt::Unknown)?;
@@ -424,14 +466,14 @@ impl ChainPoolRegistry {
             }
             Ok(EthAddress::from_word(word))
         };
-        let fee = u32::try_from(U256::from_be_bytes(word(2).0))
+        let fee = u32::try_from(U256::from_be_bytes(word(fee_word).0))
             .ok()
             .filter(|fee| *fee <= MAX_FEE && fee & DYNAMIC_FEE_FLAG == 0);
 
         Ok(PoolInfo::new(
             *candidate.key(),
             SwapFamily::UniswapV4,
-            "Uniswap V4".to_owned(),
+            known.protocol.to_owned(),
             vec![currency(0)?, currency(1)?],
             fee,
             Some(manager),
@@ -501,7 +543,7 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
-    use alloy_primitives::TxHash;
+    use alloy_primitives::{TxHash, b256};
     use domain::eth::{EthReceipt, SourceKind};
 
     use super::*;
@@ -815,7 +857,7 @@ mod tests {
         let mut prefix = [0u8; WORD];
         prefix[..POOL_ID_PREFIX].copy_from_slice(&id[..POOL_ID_PREFIX]);
         rpc.say_bytes(
-            EthAddress::from(V4_MANAGERS[0].position_manager),
+            EthAddress::from(UNISWAP_V4_POSITIONS),
             &POOL_KEYS,
             &[B256::from(prefix)],
             key,
@@ -871,6 +913,32 @@ mod tests {
                 .await
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn a_sunswap_v4_pool_is_read_from_its_own_manager() {
+        let rpc = ScriptedRpc::new();
+        let sunswap = EthAddress::from(V4_MANAGERS[1].address);
+        let usdt = EthAddress::from(address!("a614f803b6fd780986a42c78ec9c7f77e6ded13c"));
+        let id = b256!("dda1d5819853f19f3e952da5d93aa2d572d95c72a8e6e4c2acab65384fd2557e");
+        let mut key_bytes = Vec::new();
+        key_bytes.extend_from_slice(word(EthAddress::ZERO).as_slice());
+        key_bytes.extend_from_slice(word(usdt).as_slice());
+        key_bytes.extend_from_slice(word(EthAddress::ZERO).as_slice());
+        key_bytes.extend_from_slice(&U256::from(500u64).to_be_bytes::<32>());
+        key_bytes.extend_from_slice(&U256::from(0xa0000u64).to_be_bytes::<32>());
+        rpc.say_bytes(sunswap, &POOL_ID_TO_KEY, &[id], key_bytes);
+        let registry = ChainPoolRegistry::new(rpc, None);
+        let key = PoolKey::new(sunswap, Some(id));
+
+        let resolved = registry
+            .resolve(&[PoolCandidate::new(key, SwapFamily::UniswapV4)])
+            .await;
+        let info = &resolved[&key];
+
+        assert_eq!(info.protocol(), "SunSwap V4");
+        assert_eq!(info.tokens(), &[EthAddress::ZERO, usdt]);
+        assert_eq!(info.fee(), Some(500));
     }
 
     #[tokio::test]

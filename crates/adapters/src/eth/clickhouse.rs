@@ -1,21 +1,29 @@
 mod actor_row;
 mod pool_row;
+mod quotes;
 mod raw;
 mod row;
 
 use std::{collections::HashMap, io};
 
-use application::eth::ports::{ActorRepository, EthTxIndex, EthTxRepository, PoolRepository};
+use alloy_primitives::TxHash;
+use application::eth::ports::{
+    ActorRepository, EthTxIndex, EthTxRepository, NativeMoveRepository, PoolRepository,
+};
 use domain::eth::{
-    Actor, BlockBucket, BlockRange, BlockSource, EthAddress, IndexCoverage, MinedTx, PoolInfo,
-    PoolKey,
+    Actor, BlockBucket, BlockRange, BlockSource, EthAddress, IndexCoverage, MinedTx, NativeMove,
+    PoolInfo, PoolKey,
 };
 use reqwest::{Client, Url, header::CONTENT_LENGTH};
 use serde::{Deserialize, Serialize};
 
 use crate::eth::{
     chainlist::ETHEREUM,
-    clickhouse::{actor_row::ActorRow, pool_row::PoolRow, row::TxRow},
+    clickhouse::{
+        actor_row::{ActorRow, DECIMALS_UNCHECKED},
+        pool_row::PoolRow,
+        row::TxRow,
+    },
 };
 
 const MAX_QUERY_SIZE: &str = "4194304";
@@ -24,6 +32,7 @@ const TXS_TABLE: &str = "txs";
 const BLOCKS_TABLE: &str = "indexed_blocks";
 const ACTORS_TABLE: &str = "actors";
 const POOLS_TABLE: &str = "pools";
+const NATIVE_MOVES_TABLE: &str = "native_moves";
 
 const TXS_COLUMNS: &str = "tx_hash, block_number, timestamp, amount, from_address, to_address, \
     data, succeeded, contract_address, log_addresses, log_topics, log_data";
@@ -35,6 +44,9 @@ const LEGACY_TABLES: [(&str, &str, &str); 3] = [
     ("eth_indexed_blocks", BLOCKS_TABLE, BLOCKS_COLUMNS),
     ("eth_actors", ACTORS_TABLE, ACTORS_COLUMNS),
 ];
+
+const ACTORS_STATE_COLUMN: &str = "decimals_state UInt8 DEFAULT 0";
+const ASSUMED_DECIMALS: u8 = 18;
 
 const TXS_LATER_COLUMNS: [&str; 4] = [
     "asset_id String DEFAULT ''",
@@ -77,6 +89,14 @@ const ACTORS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS actors (
     symbol String,
     decimals UInt8
 ) ENGINE = ReplacingMergeTree ORDER BY (chain_id, address)";
+
+const NATIVE_MOVES_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS native_moves (
+    chain_id UInt64,
+    tx_hash String,
+    froms Array(String),
+    tos Array(String),
+    amounts Array(String)
+) ENGINE = ReplacingMergeTree ORDER BY (chain_id, tx_hash)";
 
 const POOLS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS pools (
     chain_id UInt64,
@@ -180,7 +200,16 @@ impl ClickhouseTxRepository {
         )
         .await?;
         self.execute(ACTORS_SCHEMA, String::new()).await?;
+        self.execute(
+            &format!("ALTER TABLE {ACTORS_TABLE} ADD COLUMN IF NOT EXISTS {ACTORS_STATE_COLUMN}"),
+            String::new(),
+        )
+        .await?;
         self.execute(POOLS_SCHEMA, String::new()).await?;
+        self.execute(NATIVE_MOVES_SCHEMA, String::new()).await?;
+        for schema in quotes::QUOTE_SCHEMAS {
+            self.execute(schema, String::new()).await?;
+        }
         for schema in raw::RAW_SCHEMAS {
             self.execute(schema, String::new()).await?;
         }
@@ -233,13 +262,15 @@ impl ClickhouseTxRepository {
                         sum(data_uncompressed_bytes) AS uncompressed_bytes \
                  FROM system.parts \
                  WHERE active AND database = currentDatabase() \
-                   AND table IN ('{TXS_TABLE}', '{BLOCKS_TABLE}', '{ACTORS_TABLE}', '{POOLS_TABLE}', \
-                                 '{}', '{}', '{}', '{}') \
+                   AND table IN ('{TXS_TABLE}', '{BLOCKS_TABLE}', '{ACTORS_TABLE}', '{POOLS_TABLE}', '{NATIVE_MOVES_TABLE}', \
+                                 '{}', '{}', '{}', '{}', '{}', '{}') \
                  GROUP BY table ORDER BY bytes_on_disk DESC",
                 raw::RAW_BLOCKS_TABLE,
                 raw::RAW_TXS_TABLE,
                 raw::RAW_TRACES_TABLE,
-                raw::NODE_DATA_TABLE
+                raw::NODE_DATA_TABLE,
+                quotes::PRICES_TABLE,
+                quotes::FX_TABLE
             ))
             .await?;
         let chains = self
@@ -519,7 +550,9 @@ impl ActorRepository for ClickhouseTxRepository {
         let rows: Vec<ActorRow> = self
             .rows(&format!(
                 "SELECT * FROM {ACTORS_TABLE} FINAL \
-                 WHERE chain_id = {chain} AND address IN ({wanted})"
+                 WHERE chain_id = {chain} AND address IN ({wanted}) \
+                 AND NOT (kind = 'erc20' AND decimals = {ASSUMED_DECIMALS} \
+                          AND decimals_state = {DECIMALS_UNCHECKED})"
             ))
             .await?;
 
@@ -615,9 +648,77 @@ impl PoolRepository for ClickhouseTxRepository {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+struct NativeMovesRow {
+    tx_hash: String,
+    froms: Vec<String>,
+    tos: Vec<String>,
+    amounts: Vec<String>,
+}
+
+impl NativeMovesRow {
+    fn into_moves(self) -> Result<Vec<NativeMove>, io::Error> {
+        if self.froms.len() != self.tos.len() || self.froms.len() != self.amounts.len() {
+            return Err(io::Error::other(format!(
+                "the inner moves of {} are stored unevenly",
+                self.tx_hash
+            )));
+        }
+        self.froms
+            .iter()
+            .zip(&self.tos)
+            .zip(&self.amounts)
+            .map(|((from, to), amount)| {
+                Ok(NativeMove {
+                    from: from.parse().map_err(io::Error::other)?,
+                    to: to.parse().map_err(io::Error::other)?,
+                    amount: amount.parse().map_err(io::Error::other)?,
+                })
+            })
+            .collect()
+    }
+}
+
+#[async_trait::async_trait]
+impl NativeMoveRepository for ClickhouseTxRepository {
+    async fn native_moves(&self, tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error> {
+        let chain = self.chain_id;
+        let rows: Vec<NativeMovesRow> = self
+            .rows(&format!(
+                "SELECT tx_hash, froms, tos, amounts FROM {NATIVE_MOVES_TABLE} FINAL \
+                 WHERE chain_id = {chain} AND tx_hash = '{tx}'"
+            ))
+            .await?;
+        rows.into_iter()
+            .next()
+            .map(NativeMovesRow::into_moves)
+            .transpose()
+    }
+
+    async fn remember_native_moves(
+        &self,
+        tx: &TxHash,
+        moves: &[NativeMove],
+    ) -> Result<(), io::Error> {
+        let row = NativeMovesRow {
+            tx_hash: tx.to_string(),
+            froms: moves.iter().map(|step| step.from.to_string()).collect(),
+            tos: moves.iter().map(|step| step.to.to_string()).collect(),
+            amounts: moves.iter().map(|step| step.amount.to_string()).collect(),
+        };
+        let line = serde_json::to_string(&self.on_chain(&row)).map_err(io::Error::other)?;
+        self.execute(
+            &format!("INSERT INTO {NATIVE_MOVES_TABLE} FORMAT JSONEachRow"),
+            line,
+        )
+        .await?;
+        Ok(())
+    }
+}
+
 fn quoted(values: impl Iterator<Item = String>) -> String {
     values
-        .map(|value| format!("'{}'", value.replace('\'', "\\'")))
+        .map(|value| format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'")))
         .collect::<Vec<_>>()
         .join(",")
 }

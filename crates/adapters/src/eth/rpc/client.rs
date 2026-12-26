@@ -16,12 +16,12 @@ use alloy::{
     },
     serde::WithOtherFields,
 };
-use alloy_primitives::{Bytes, TxHash};
+use alloy_primitives::{Bytes, TxHash, U256};
 use application::{
     BoxStream,
     eth::ports::{EthRpcSource, EthTxSource},
 };
-use domain::eth::{BlockRef, EthAddress, EthReceipt, MinedTx};
+use domain::eth::{BlockRef, EthAddress, EthReceipt, MinedTx, NativeMove};
 use futures::{StreamExt, TryStreamExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -264,6 +264,47 @@ impl RawSource for RpcTxSource {
     }
 }
 
+fn native_moves(trace: &Value) -> io::Result<Option<Vec<NativeMove>>> {
+    if !trace["from"].is_string() || !trace["type"].is_string() {
+        return Ok(None);
+    }
+    let broken = |what: &str| io::Error::other(format!("a traced call has an unreadable {what}"));
+    let address = |value: &Value, what: &str| {
+        value
+            .as_str()
+            .and_then(|raw| raw.parse::<EthAddress>().ok())
+            .ok_or_else(|| broken(what))
+    };
+    let mut moves = Vec::new();
+    let mut waiting = vec![(trace, true)];
+    while let Some((call, outermost)) = waiting.pop() {
+        if call.get("error").is_some_and(|error| !error.is_null()) {
+            continue;
+        }
+        let kind = call["type"].as_str().ok_or_else(|| broken("type"))?;
+        if !outermost && matches!(kind, "CALL" | "CREATE" | "CREATE2" | "SELFDESTRUCT") {
+            let amount = match &call["value"] {
+                Value::Null => U256::ZERO,
+                value => value
+                    .as_str()
+                    .and_then(|raw| raw.parse().ok())
+                    .ok_or_else(|| broken("value"))?,
+            };
+            if !amount.is_zero() {
+                moves.push(NativeMove {
+                    from: address(&call["from"], "sender")?,
+                    to: address(&call["to"], "recipient")?,
+                    amount,
+                });
+            }
+        }
+        if let Some(inner) = call["calls"].as_array() {
+            waiting.extend(inner.iter().rev().map(|call| (call, false)));
+        }
+    }
+    Ok(Some(moves))
+}
+
 fn block_id(block: BlockRef) -> BlockId {
     match block {
         BlockRef::Latest => BlockId::latest(),
@@ -316,6 +357,18 @@ impl EthRpcSource for RpcTxSource {
 
         Ok(found.as_ref().map(parse::receipt))
     }
+
+    async fn native_moves(&self, tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error> {
+        let trace: Value = self
+            .provider
+            .raw_request(
+                "debug_traceTransaction".into(),
+                (*tx, json!({ "tracer": "callTracer" })),
+            )
+            .await
+            .map_err(|error| io::Error::other(format!("debug_traceTransaction failed: {error}")))?;
+        native_moves(&trace)
+    }
 }
 
 #[async_trait::async_trait]
@@ -349,6 +402,29 @@ impl EthTxSource for RpcTxSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inner_moves_leave_out_reverted_and_borrowed_value() {
+        let (a, b, c) = ("11".repeat(20), "22".repeat(20), "33".repeat(20));
+        let (a, b, c) = (format!("0x{a}"), format!("0x{b}"), format!("0x{c}"));
+        let trace = json!({ "type": "CALL", "from": a, "to": b, "value": "0x9", "calls": [
+            { "type": "CALL", "from": b, "to": c, "value": "0x5" },
+            { "type": "DELEGATECALL", "from": b, "to": c, "value": "0x9", "calls": [
+                { "type": "CALL", "from": b, "to": a, "value": "0x3" }
+            ] },
+            { "type": "CALL", "from": b, "to": c, "value": "0x7", "error": "execution reverted",
+              "calls": [{ "type": "CALL", "from": c, "to": a, "value": "0x7" }] },
+            { "type": "STATICCALL", "from": b, "to": c }
+        ] });
+        let moves = native_moves(&trace).unwrap().unwrap();
+        let amounts: Vec<U256> = moves.iter().map(|step| step.amount).collect();
+        assert_eq!(amounts, vec![U256::from(5), U256::from(3)]);
+        assert!(native_moves(&Value::Null).unwrap().is_none());
+        let broken = json!({ "type": "CALL", "from": a, "to": b, "calls": [
+            { "type": "CALL", "from": b, "to": c, "value": "what" }
+        ] });
+        assert!(native_moves(&broken).is_err());
+    }
 
     #[test]
     fn a_block_is_split_into_its_header_and_transactions_with_receipts() {

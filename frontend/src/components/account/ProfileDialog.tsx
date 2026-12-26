@@ -2,6 +2,8 @@ import { useState, type FormEvent } from 'react';
 
 import { accountApi, type Me } from '../../api/account';
 import { FormError, Modal, errorText } from '../Modal';
+import { setFiatSettings, useFiat } from '../../lib/fiat';
+import { CurrencySelect } from '../Fiat';
 import { Button, Field, FieldLabel, Input, PanelTitle } from '../ui';
 
 interface Props {
@@ -18,6 +20,7 @@ export function ProfileDialog({ me, onChanged, onSignedOutEverywhere, onClose }:
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { offered, settings } = useFiat();
 
   const attempt = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -37,6 +40,14 @@ export function ProfileDialog({ me, onChanged, onSignedOutEverywhere, onClose }:
     void attempt(async () => {
       onChanged(await accountApi.rename(name));
       setNotice('Name saved.');
+    });
+  };
+
+  const changeCurrency = (currency: string) => {
+    void attempt(async () => {
+      onChanged(await accountApi.setCurrency(currency));
+      setFiatSettings({ currency });
+      setNotice('Currency saved.');
     });
   };
 
@@ -60,6 +71,14 @@ export function ProfileDialog({ me, onChanged, onSignedOutEverywhere, onClose }:
             <Button type="submit" disabled={busy || name.trim() === me.user.name}>Save</Button>
           </div>
         </form>
+
+        {offered?.enabled && (
+          <div className="grid gap-2">
+            <PanelTitle className="mb-0">Currency</PanelTitle>
+            <CurrencySelect value={me.currency ?? settings.currency} disabled={busy} onChange={changeCurrency} />
+            <p className="m-0 text-xs text-text-secondary">Shown next to token amounts as an estimate.</p>
+          </div>
+        )}
 
         <form className="grid gap-2" onSubmit={changePassword}>
           <PanelTitle className="mb-0">Password</PanelTitle>

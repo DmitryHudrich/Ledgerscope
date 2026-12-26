@@ -1,4 +1,4 @@
-import { locale } from '../i18n';
+import { locale, t } from '../i18n';
 import { displayAddress, nativeDecimals } from './chain';
 
 export function weiToEth(wei: bigint): number {
@@ -32,7 +32,8 @@ export function unitsToNumber(raw: bigint, decimals: number): number {
   return Number(whole) + Number(fraction) / Number(base);
 }
 
-export function formatUnits(raw: bigint, decimals: number): string {
+export function formatUnits(raw: bigint, decimals: number | null): string {
+  if (decimals === null) return raw === 0n ? '0' : `${raw} ${t('base units')}`;
   const negative = raw < 0n;
   const value = negative ? -raw : raw;
   const sign = negative ? '−' : '';
@@ -59,7 +60,7 @@ export function formatUnits(raw: bigint, decimals: number): string {
   return `${sign}0.${trimmed}`;
 }
 
-export function formatAmount(raw: bigint, decimals: number, symbol: string): string {
+export function formatAmount(raw: bigint, decimals: number | null, symbol: string): string {
   return `${formatUnits(raw, decimals)} ${symbol}`;
 }
 

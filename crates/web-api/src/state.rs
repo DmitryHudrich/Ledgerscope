@@ -19,6 +19,7 @@ use adapters::eth::{
 };
 use adapters::eth::{OnlineLabels, cryptolabel::CryptoLabelFetcher, tronscan::TronscanFetcher};
 use adapters::observe::PgObservations;
+use adapters::quotes::{CbrRates, CoinGeckoPrices, EcbRates, LlamaPrices};
 use adapters::registry::PgRegistry;
 use application::account::{
     AuthService, CanvasService, LabelService, RpcNodeService, SharedRpcNode, SharedRpcService,
@@ -26,12 +27,16 @@ use application::account::{
 };
 use application::eth::{
     BuildBoard, CachingActorResolver, ChainPoolRegistry, EthExplorer, ExploreLimits,
-    FetchingTxIndex, FillPlan, JsonLabelProvider, ScanBoard, StoringEthTxSource,
+    FetchingTxIndex, FillPlan, FxStore, JsonLabelProvider, MemoryQuotes, PriceSource, PriceStore,
+    ScanBoard, StoringEthTxSource, ValuationService,
     classificator::FulliestEthTxClassificator,
+    native_moves::NativeMoves,
     ports::{
         ActorRepository, AddressScreener, EthRpcSource, EthTxCache, EthTxIndex, EthTxRepository,
-        EthTxSource, LabelProvider, PoolRepository,
+        EthTxSource, LabelProvider, NativeMoveRepository, PoolRepository,
     },
+    tags::TagEngine,
+    taint::wrapped_native,
 };
 use application::observe::{ObservationStore, TlsCorrelationConfig};
 use application::registry::{
@@ -60,6 +65,7 @@ struct Storage {
     index: Option<Arc<dyn EthTxIndex>>,
     actors: Option<Arc<dyn ActorRepository>>,
     pools: Option<Arc<dyn PoolRepository>>,
+    native_moves: Option<Arc<dyn NativeMoveRepository>>,
     repository: Option<Arc<dyn EthTxRepository>>,
 }
 
@@ -197,6 +203,7 @@ pub struct AppState {
     storage: Option<ClickhouseTxRepository>,
     started_at: OffsetDateTime,
     screener_max_events: usize,
+    valuations: Option<Arc<ValuationService>>,
 }
 
 pub struct Accounts {
@@ -383,9 +390,14 @@ impl AppState {
             ) as Arc<dyn LabelProvider>;
             let label_provider = online_labels(config, chain_id, &http_client, label_provider);
 
-            let classificator = Arc::new(FulliestEthTxClassificator::with_pools(Arc::new(
-                ChainPoolRegistry::new(rpc_source.clone(), storage.pools),
-            )));
+            let classificator = Arc::new(
+                FulliestEthTxClassificator::with_pools(
+                    Arc::new(ChainPoolRegistry::new(rpc_source.clone(), storage.pools)),
+                    wrapped_native(chain_id),
+                )
+                .with_native_moves(NativeMoves::new(rpc_source.clone(), storage.native_moves))
+                .only_swap_moves(!config.graph.inner_transfers),
+            );
 
             let actor_resolver = Arc::new(CachingActorResolver::new(
                 rpc_source.clone(),
@@ -421,6 +433,7 @@ impl AppState {
                 label_provider.clone(),
                 limits(&config.graph),
             )
+            .with_tagger(Arc::new(TagEngine::of_chain(chain_id)))
             .with_scans(scans.for_chain(chain_id))
             .with_builds(builds.for_chain(chain_id))
             .with_fill(FillPlan {
@@ -473,7 +486,12 @@ impl AppState {
             storage: shared.repository.clone(),
             started_at: OffsetDateTime::now_utc(),
             screener_max_events: config.screener.max_events,
+            valuations: valuations(config, &http_client, shared.repository.as_ref()),
         })
+    }
+
+    pub fn valuations(&self) -> Option<&ValuationService> {
+        self.valuations.as_deref()
     }
 
     pub fn screener_max_events(&self) -> usize {
@@ -572,6 +590,45 @@ async fn chainlist(
             Ok(None)
         }
     }
+}
+
+fn valuations(
+    config: &Config,
+    http_client: &reqwest::Client,
+    repository: Option<&ClickhouseTxRepository>,
+) -> Option<Arc<ValuationService>> {
+    if !config.prices.enabled {
+        tracing::info!("prices.enabled is off, amounts are shown in tokens only");
+        return None;
+    }
+
+    let mut sources: Vec<Arc<dyn PriceSource>> =
+        vec![Arc::new(LlamaPrices::new(http_client.clone()))];
+    if let Some(gecko) = CoinGeckoPrices::new(http_client.clone(), &config.prices.coingecko_api_key)
+    {
+        sources.push(Arc::new(gecko));
+    }
+    let (prices, rates): (Arc<dyn PriceStore>, Arc<dyn FxStore>) = match repository {
+        Some(repository) => {
+            let repository = Arc::new(repository.clone());
+            (repository.clone(), repository)
+        }
+        None => {
+            let memory = Arc::new(MemoryQuotes::default());
+            (memory.clone(), memory)
+        }
+    };
+
+    Some(Arc::new(ValuationService::new(
+        sources,
+        prices,
+        vec![
+            Arc::new(EcbRates::new(http_client.clone())),
+            Arc::new(CbrRates::new(http_client.clone())),
+        ],
+        rates,
+        config.prices.min_confidence_percent * 100,
+    )))
 }
 
 fn screener(
@@ -794,12 +851,17 @@ fn online_labels(
         tracing::info!(
             "labels of chain {chain_id} come from tronscan at {rps} requests per second"
         );
-        provider = Arc::new(OnlineLabels::new(
+        let online = OnlineLabels::new(
             Arc::new(fetcher),
             rps,
             Some(PathBuf::from(TRONSCAN_LABELS_CACHE)),
             provider,
-        ));
+        );
+        let outdated = online.refresh_outdated();
+        if outdated > 0 {
+            tracing::info!("asking tronscan again about {outdated} addresses");
+        }
+        provider = Arc::new(online);
     }
 
     if let Some(fetcher) = CryptoLabelFetcher::new(
@@ -1081,6 +1143,7 @@ fn storage(shared: &SharedStorage, chain_id: u64, upstream: Arc<dyn EthTxSource>
             index: None,
             actors: None,
             pools: None,
+            native_moves: None,
             repository: None,
         };
     };
@@ -1096,7 +1159,8 @@ fn storage(shared: &SharedStorage, chain_id: u64, upstream: Arc<dyn EthTxSource>
         index: Some(repository.clone() as Arc<dyn EthTxIndex>),
         repository: Some(repository.clone() as Arc<dyn EthTxRepository>),
         actors: Some(repository.clone() as Arc<dyn ActorRepository>),
-        pools: Some(repository as Arc<dyn PoolRepository>),
+        pools: Some(repository.clone() as Arc<dyn PoolRepository>),
+        native_moves: Some(repository as Arc<dyn NativeMoveRepository>),
     }
 }
 

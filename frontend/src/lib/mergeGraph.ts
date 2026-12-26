@@ -11,6 +11,7 @@ function edgeKey(edge: GraphEdge): string {
     ends?.to.toLowerCase() ?? '',
     transfer?.key ?? '',
     transfer?.amount.toString() ?? '',
+    edge.kind === 'contract_interaction' && edge.action.kind === 'approval' ? `approval:${edge.action.token.toLowerCase()}` : '',
   ].join('|');
 }
 
@@ -33,7 +34,9 @@ export function mergeGraphs(base: GraphResponse | null, layer: GraphResponse | n
     }
     const labels = [...known.labels];
     for (const label of node.labels) {
-      if (!labels.some((other) => other.value === label.value && other.source === label.source)) labels.push(label);
+      const at = labels.findIndex((other) => other.value === label.value && other.source === label.source);
+      if (at < 0) labels.push(label);
+      else labels[at] = label;
     }
     nodes.set(id, { ...known, labels, depth: Math.min(known.depth, node.depth) });
   }
@@ -61,7 +64,9 @@ export function mergeGraphs(base: GraphResponse | null, layer: GraphResponse | n
     nodes: [...nodes.values()],
     edges,
     tags,
+    swaps: union(base.swaps ?? [], layer.swaps ?? [], (swap) => swap.tx_hash),
     truncated: base.truncated || layer.truncated,
+    inner_unknown: Math.max(base.inner_unknown ?? 0, layer.inner_unknown ?? 0),
     taint: layer.taint,
   };
 }

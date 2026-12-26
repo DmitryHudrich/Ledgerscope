@@ -9,8 +9,10 @@ use futures::{StreamExt, TryStreamExt};
 use alloy_primitives::TxHash;
 
 use domain::eth::{
-    Actor, ActorHint, BlockBucket, BlockRange, BlockSource, EthAddress, IndexCoverage, Interaction,
-    InteractionEdge, InteractionId, LowLevelActor, LowLevelInteraction, MinedTx, Tag, TxMeta,
+    Actor, ActorHint, AddressLabel, BlockBucket, BlockRange, BlockSource, EthAddress,
+    IndexCoverage, Interaction, InteractionEdge, InteractionId, LowLevelActor, LowLevelInteraction,
+    MinedTx, PoolInfo, SwapFamily, Tag, TxMeta,
+    graph::{ContractAction, InteractionKind},
 };
 
 use crate::eth::{
@@ -1155,6 +1157,18 @@ impl EthExplorer {
             }
         }
 
+        for settlement in edges
+            .iter()
+            .filter_map(|edge| edge.interaction().settlement())
+        {
+            for token in settlement.tokens() {
+                wanted.insert(*token, Some(ActorHint::Erc20));
+            }
+            for party in settlement.parties() {
+                wanted.entry(*party).or_insert(None);
+            }
+        }
+
         for address in seen.keys() {
             wanted.entry(*address).or_insert(None);
         }
@@ -1163,6 +1177,7 @@ impl EthExplorer {
         run.stage(BuildStage::Actors, asked);
         let mut resolved = self.actors.resolve(wanted).await;
         run.advance(asked, 0);
+        name_pools(&edges, &mut resolved);
 
         let mut nodes: Vec<GraphNode> = seen
             .into_iter()
@@ -1245,10 +1260,55 @@ impl EthExplorer {
     }
 }
 
+fn pool_label(pool: &PoolInfo, actors: &HashMap<EthAddress, Actor>) -> AddressLabel {
+    let symbols: Option<Vec<&str>> = pool
+        .tokens()
+        .iter()
+        .map(|token| {
+            actors
+                .get(token)
+                .and_then(Actor::erc20)
+                .map(|(symbol, _)| symbol.trim())
+                .filter(|symbol| !symbol.is_empty())
+        })
+        .collect();
+    let value = match (pool.family(), symbols) {
+        (SwapFamily::UniswapV4, _) => format!("{} pool manager", pool.protocol()),
+        (_, Some(symbols)) if !symbols.is_empty() => {
+            format!("{}: {}", pool.protocol(), symbols.join("/"))
+        }
+        _ => format!("{} pool", pool.protocol()),
+    };
+    AddressLabel::new(value, pool.source().name().to_owned())
+}
+
+fn name_pools(edges: &[InteractionEdge], actors: &mut HashMap<EthAddress, Actor>) {
+    let mut named: HashMap<EthAddress, AddressLabel> = HashMap::new();
+    for edge in edges {
+        if let InteractionKind::ContractInteraction {
+            contract_interaction_type: ContractAction::Swap(swap),
+            ..
+        } = edge.interaction().kind()
+        {
+            named
+                .entry(*swap.pool().address())
+                .or_insert_with(|| pool_label(swap.pool(), actors));
+        }
+    }
+    for (address, label) in named {
+        let actor = actors
+            .remove(&address)
+            .unwrap_or_else(|| Actor::unknown(address));
+        let mut labels = actor.labels().to_vec();
+        labels.push(label);
+        actors.insert(address, actor.labeled(labels));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use alloy_primitives::{Bytes, U256};
-    use domain::eth::{AddressLabel, EthReceipt, EthTx};
+    use domain::eth::{ActorKind, EthReceipt, EthTx};
 
     use crate::{
         BoxStream,
@@ -1273,6 +1333,53 @@ mod tests {
             .build();
 
         MinedTx::new(tx, EthReceipt::new(true, None, Vec::new()))
+    }
+
+    #[test]
+    fn a_verified_pool_is_named_after_its_protocol_and_tokens() {
+        use domain::eth::{ContractKind, PoolKey, Swap, TagSource};
+
+        let pool = PoolInfo::new(
+            PoolKey::new(address(7), None),
+            SwapFamily::UniswapV3,
+            "SunSwap V3".to_owned(),
+            vec![address(8), address(9)],
+            Some(500),
+            Some(address(6)),
+            TagSource::heuristic("pool_registry.uniswap_v3", 1),
+        );
+        let swap = Swap::new(pool, address(8), U256::from(1), address(9), U256::from(2));
+        let mined = transfer(1, 1, 2);
+        let interaction = Interaction::new(
+            EthReceipt::new(true, None, Vec::new()),
+            InteractionKind::ContractInteraction {
+                contract_address: address(7),
+                interactor: address(1),
+                contract_interaction_type: ContractAction::Swap(swap),
+            },
+        );
+        let edges = [InteractionEdge::new(
+            TxMeta::from(mined.tx()),
+            0,
+            interaction,
+        )];
+        let token = |id: u8, symbol: &str| {
+            let kind = ActorKind::Contract(ContractKind::Erc20 {
+                symbol: symbol.to_owned(),
+                decimals: Some(6),
+            });
+            (address(id), Actor::new(address(id), kind, Vec::new()))
+        };
+
+        let mut bare = HashMap::new();
+        name_pools(&edges, &mut bare);
+        assert_eq!(bare[&address(7)].labels()[0].value(), "SunSwap V3 pool");
+
+        let mut actors = HashMap::from([token(8, "WTRX"), token(9, "USDT")]);
+        name_pools(&edges, &mut actors);
+        let label = &actors[&address(7)].labels()[0];
+        assert_eq!(label.value(), "SunSwap V3: WTRX/USDT");
+        assert_eq!(label.source(), "pool_registry.uniswap_v3");
     }
 
     struct Blocks;

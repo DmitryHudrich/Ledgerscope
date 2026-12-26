@@ -47,6 +47,7 @@ const KEYWORDS: &[(&str, &[&str])] = &[
         &[
             "uniswap",
             "sushiswap",
+            "sunswap",
             "curve",
             "1inch",
             "0x protocol",
@@ -76,13 +77,17 @@ impl Heuristic for LabelKeywords {
 
         for actor in flows.actors() {
             for (key, words) in KEYWORDS {
-                let hit = actor.labels().iter().find_map(|label| {
-                    let value = label.value().to_lowercase();
-                    words
-                        .iter()
-                        .find(|word| value.contains(*word))
-                        .map(|word| (label, *word))
-                });
+                let hit = actor
+                    .labels()
+                    .iter()
+                    .filter(|label| !label.is_warning())
+                    .find_map(|label| {
+                        let value = label.value().to_lowercase();
+                        words
+                            .iter()
+                            .find(|word| value.contains(*word))
+                            .map(|word| (label, *word))
+                    });
                 let Some((label, word)) = hit else {
                     continue;
                 };
@@ -124,5 +129,18 @@ mod tests {
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].key(), "entity.exchange");
         assert!(tags[0].note().contains("etherscan-json"));
+    }
+
+    #[test]
+    fn a_warning_does_not_name_the_entity() {
+        let actors = vec![Actor::new(
+            address(1),
+            ActorKind::Eoa,
+            vec![AddressLabel::warning(
+                "Fake Binance".to_owned(),
+                "tronscan".to_owned(),
+            )],
+        )];
+        assert!(LabelKeywords.tag(&Flows::new(&[], &actors)).is_empty());
     }
 }

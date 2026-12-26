@@ -390,7 +390,7 @@ function ProvidedRow({ label, dimmed, marks, evidence, history, versionCount }: 
   return (
     <div className={cx('grid gap-0.5 pl-5', dimmed && 'opacity-50')}>
       <div className="flex items-center gap-1.5">
-      <span className="min-w-0 flex-1 truncate font-medium" data-no-i18n>{label.value}</span>
+      <span className={cx('min-w-0 flex-1 truncate font-medium', label.warning && 'text-critical')} title={label.warning ? 'A warning of the provider, not a name' : undefined} data-no-i18n>{label.warning ? `⚠ ${label.value}` : label.value}</span>
       <span className="max-w-[180px] flex-none truncate text-[11px] text-text-secondary" title={label.source} data-no-i18n>{label.source}</span>
       <span className="flex-none text-[11px] text-text-muted">{label.fetched_at === null ? '—' : formatRelative(label.fetched_at)}</span>
       <VersionsButton count={versionCount} open={versions} onClick={() => setVersions((current) => !current)} />

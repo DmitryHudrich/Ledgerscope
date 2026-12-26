@@ -33,7 +33,9 @@ export interface VizPalette {
   focus: string;
   token: string;
   swap: string;
+  bridge: string;
   taint: string;
+  approval: string;
   edge: string;
 }
 
@@ -49,7 +51,9 @@ const ROLES: Record<keyof VizPalette, string> = {
   focus: '--series-focus',
   token: '--series-token',
   swap: '--series-swap',
+  bridge: '--series-bridge',
   taint: '--series-taint',
+  approval: '--series-approval',
   edge: '--edge',
 };
 

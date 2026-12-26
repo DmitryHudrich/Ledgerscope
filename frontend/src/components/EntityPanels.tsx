@@ -21,7 +21,7 @@ import { formatCount, formatTimestamp, formatUnits, shortAddress } from '../lib/
 import type { GraphEntitiesState } from '../lib/useGraphEntities';
 import { CopyAddress } from './CopyAddress';
 import { errorText } from './Modal';
-import { Badge, Button, Input, PanelSection, PanelTitle, cx } from './ui';
+import { Badge, Button, Checkbox, Input, PanelSection, PanelTitle, cx } from './ui';
 import { addressName } from '../lib/labelDisplay';
 import { oneOf, useStored, useStoredSet } from '../lib/stored';
 
@@ -67,6 +67,8 @@ interface EntitiesProps {
   onToggleOutlines: () => void;
   outlinedEntities: Set<string>;
   onToggleEntityOutline: (entityId: string) => void;
+  plainEntities: Set<string>;
+  onTogglePlain: (entityId: string) => void;
   hiddenEntities: Set<string>;
   onToggleHidden: (entityId: string) => void;
   onCanvas: Set<string>;
@@ -79,7 +81,7 @@ interface EntitiesProps {
   onCenter: (id: string) => void;
 }
 
-export function EntitiesPanel({ state, edges, outlines, onToggleOutlines, outlinedEntities, onToggleEntityOutline, hiddenEntities, onToggleHidden, onCanvas, signedIn, onHighlight, onUnhighlight, isHighlighted, valueAddresses, onOpen, onCenter }: EntitiesProps) {
+export function EntitiesPanel({ state, edges, outlines, onToggleOutlines, outlinedEntities, onToggleEntityOutline, plainEntities, onTogglePlain, hiddenEntities, onToggleHidden, onCanvas, signedIn, onHighlight, onUnhighlight, isHighlighted, valueAddresses, onOpen, onCenter }: EntitiesProps) {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useStoredSet('entities.expanded');
   const entities = state.data?.entities ?? [];
@@ -136,7 +138,9 @@ export function EntitiesPanel({ state, edges, outlines, onToggleOutlines, outlin
             onUnhighlight={onUnhighlight}
             isHighlighted={isHighlighted}
             valueAddresses={valueAddresses}
-            outlined={outlines || outlinedEntities.has(graph.entity.id)}
+            plain={plainEntities.has(graph.entity.id)}
+            onTogglePlain={() => onTogglePlain(graph.entity.id)}
+            outlined={!plainEntities.has(graph.entity.id) && (outlines || outlinedEntities.has(graph.entity.id))}
             onToggleOutline={() => onToggleEntityOutline(graph.entity.id)}
             onToggleHidden={() => onToggleHidden(graph.entity.id)}
             onToggle={() => toggle(graph.entity.id)}
@@ -271,6 +275,8 @@ interface CardProps {
   onUnhighlight: (ids: string[]) => void;
   isHighlighted: (ids: string[]) => boolean;
   valueAddresses: (field: string, value: string) => string[];
+  plain: boolean;
+  onTogglePlain: () => void;
   outlined: boolean;
   onToggleOutline: () => void;
   onToggleHidden: () => void;
@@ -280,7 +286,7 @@ interface CardProps {
   onCenter: (id: string) => void;
 }
 
-function EntityCard({ graph, open, onCanvas, edges, hidden, highlighted, onUnhighlight, isHighlighted, valueAddresses, outlined, onToggleOutline, onToggleHidden, onToggle, onHighlight, onOpen, onCenter }: CardProps) {
+function EntityCard({ graph, open, onCanvas, edges, hidden, highlighted, onUnhighlight, isHighlighted, valueAddresses, plain, onTogglePlain, outlined, onToggleOutline, onToggleHidden, onToggle, onHighlight, onOpen, onCenter }: CardProps) {
   const { entity } = graph;
   const risk = entity.risk_override ?? entity.risk;
   const members = graph.members.map((member) => ({ ...member, id: addressId(member.address) }));
@@ -339,7 +345,7 @@ function EntityCard({ graph, open, onCanvas, edges, hidden, highlighted, onUnhig
             className="size-5"
             aria-label="Outline"
             aria-pressed={outlined}
-            disabled={visible.length === 0}
+            disabled={plain || visible.length === 0}
             title="Draw an outline around the addresses of this entity"
             onClick={onToggleOutline}
           >
@@ -402,6 +408,15 @@ function EntityCard({ graph, open, onCanvas, edges, hidden, highlighted, onUnhig
       </div>
       {open && (
         <div className="grid gap-0 pb-1">
+          <PanelSection className="py-1">
+            <Checkbox
+              checked={plain}
+              title="Its addresses keep their usual colour and get no outline, whatever the view settings say"
+              onChange={onTogglePlain}
+            >
+              Do not colour or outline on the canvas
+            </Checkbox>
+          </PanelSection>
           {numbers && numbers.txs > 0 && (
             <PanelSection>
               <PanelTitle>On the canvas</PanelTitle>
@@ -457,7 +472,7 @@ function EntityCard({ graph, open, onCanvas, edges, hidden, highlighted, onUnhig
 
 interface AssetInfo {
   symbol: string;
-  decimals: number;
+  decimals: number | null;
 }
 
 export function interplayTransfers(edges: GraphEdge[]): { transfers: InterplayTransfer[]; assets: Map<string, AssetInfo>; truncated: boolean } {
@@ -540,7 +555,7 @@ export function InterplayPanel({ chainId, edges, signedIn, entityMembers, onHigh
     } catch {
       return raw;
     }
-    return `${formatUnits(value, info?.decimals ?? 18)} ${info?.symbol ?? shortAddress(asset)}`;
+    return `${formatUnits(value, info?.decimals ?? null)} ${info?.symbol ?? shortAddress(asset)}`;
   };
   const involved = (finding: InterplayFinding) => [
     ...(entityMembers.get(finding.from) ?? []),

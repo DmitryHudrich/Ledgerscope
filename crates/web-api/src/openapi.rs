@@ -178,6 +178,8 @@ impl utoipa::Modify for ObserverAuth {
         routes::tasks::tasks,
         routes::tasks::stop_task,
         routes::info::usage,
+        routes::valuations::value,
+        routes::valuations::currencies,
     ),
     tags(
         (name = "chains", description = "Chains the server explores"),
@@ -196,6 +198,7 @@ impl utoipa::Modify for ObserverAuth {
         (name = "rpc-nodes", description = "Your own rpc nodes, asked first on your requests"),
         (name = "monitor", description = "Live rpc calls, node health and block scans"),
         (name = "info", description = "Disk and rpc traffic the server takes"),
+        (name = "valuations", description = "What amounts were worth in a currency at the moment they moved"),
         (name = "tls", description = "Passive tls traffic analysis of rpc clients and ip to wallet links"),
     ),
 )]
@@ -226,6 +229,8 @@ mod tests {
         assert!(spec["paths"]["/label-sources/fetch"]["post"].is_object());
         assert!(spec["paths"]["/monitor/stream"]["get"].is_object());
         assert!(spec["paths"]["/rpc-nodes/{node_id}"]["delete"].is_object());
+        assert!(spec["paths"]["/valuations"]["post"].is_object());
+        assert!(spec["paths"]["/valuations/currencies"]["get"].is_object());
         assert!(spec["paths"]["/info/usage"]["get"].is_object());
         assert!(spec["components"]["schemas"]["GraphResponse"].is_object());
         assert!(spec["paths"]["/addresses/{chain}/{address}"]["get"].is_object());

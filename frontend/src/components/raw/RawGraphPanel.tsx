@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 
+import { edgeLabel } from '../../api/edges';
 import { fetchRawPage, type RawRow } from '../../api/raw';
 import type { ChainInfo, GraphEdge, GraphResponse } from '../../api/types';
 import { GraphCanvas, type GraphHandle } from '../../graph/GraphCanvas';
@@ -19,6 +20,7 @@ import { ExternalLinks } from '../ExternalLinks';
 import { FormError, errorText } from '../Modal';
 import { BlockHash } from './BlockHash';
 import { Badge, Button, cx, focusRing } from '../ui';
+import { WARNING_TONE } from '../WarningTags';
 import { native, summarize, type Summary } from './fields';
 import { readLayout, restoredPositions, useLayoutWriter } from '../../lib/layoutStore';
 
@@ -147,18 +149,20 @@ interface Reading {
   via: string | null;
 }
 
-function units(amount: string, decimals: number, symbol: string): string {
+function units(amount: string, decimals: number | null, symbol: string): string {
   return `${formatUnits(BigInt(amount), decimals)} ${symbol}`;
 }
 
 function reading(edge: GraphEdge): Reading {
   switch (edge.kind) {
     case 'native_transfer':
-      return { title: 'Native transfer', from: edge.from, to: edge.to, amount: native(BigInt(edge.amount)), via: null };
+      return { title: edge.inner ? edgeLabel(edge) : 'Native transfer', from: edge.from, to: edge.to, amount: native(BigInt(edge.amount)), via: null };
     case 'asset_transfer':
       return { title: 'Asset transfer', from: edge.from, to: edge.to, amount: units(edge.amount, edge.decimals, edge.symbol), via: null };
     case 'system_action':
-      return { title: edge.action, from: edge.from, to: edge.to, amount: native(BigInt(edge.amount)), via: null };
+      return { title: edgeLabel(edge), from: edge.from, to: edge.to, amount: native(BigInt(edge.amount)), via: null };
+    case 'swap_leg':
+      return { title: 'Swap', from: edge.from, to: edge.to, amount: units(edge.amount, edge.decimals, edge.symbol), via: null };
     case 'contract_deployment':
       return { title: 'Contract deployment', from: edge.deployer, to: edge.contract_address, amount: null, via: null };
     case 'contract_interaction': {
@@ -174,6 +178,10 @@ function reading(edge: GraphEdge): Reading {
           amount: `${units(action.amount_in, action.decimals_in, action.symbol_in)} → ${units(action.amount_out, action.decimals_out, action.symbol_out)}`,
           via: edge.contract_address,
         };
+      }
+      if (action.kind === 'approval') {
+        const amount = action.unlimited ? null : units(action.amount, action.decimals, action.token_name);
+        return { title: edgeLabel(edge), from: action.owner, to: action.spender, amount, via: action.token };
       }
       return { title: 'Contract call', from: edge.interactor, to: edge.contract_address, amount: null, via: null };
     }
@@ -398,7 +406,7 @@ export function RawGraphPanel({ chainId, palette, labelMode, showFlow, showTrans
               {known && (
                 <div className="flex flex-wrap items-center gap-1">
                   <Badge>{known.kind === 'contract' ? 'Contract' : 'Wallet'}</Badge>
-                  {known.systemLabels.map((label) => <Badge key={`${label.source}:${label.value}`}>{`${label.value} · ${label.source}`}</Badge>)}
+                  {known.systemLabels.map((label) => <Badge key={`${label.source}:${label.value}`} className={label.warning ? WARNING_TONE : undefined}>{`${label.value} · ${label.source}`}</Badge>)}
                   {known.tags.map((tag) => <Badge key={`${tag.key}:${tag.source.kind}:${tag.source.name}`}>{`${tag.key} · ${tag.source.kind} ${tag.source.name}`}</Badge>)}
                 </div>
               )}

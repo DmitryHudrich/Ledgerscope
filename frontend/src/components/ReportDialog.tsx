@@ -4,7 +4,7 @@ import { registryApi, type EntityLink, type Field, type GraphEntity } from '../a
 import type { ChainInfo } from '../api/types';
 import type { GraphModel } from '../graph/model';
 import type { GraphGroup } from '../lib/groups';
-import { buildReport, factKeysOf, type ReportInput } from '../report/build';
+import { buildReport, factKeysOf, type ReportFiat, type ReportInput } from '../report/build';
 import { localize, translate } from '../report/i18n';
 import {
   ADDRESS_COLUMNS,
@@ -18,6 +18,9 @@ import {
   type ReportOptions,
 } from '../report/options';
 import { downloadText, fileStem, printHtml, renderCsv, renderHtml, renderJson, renderMarkdown, tablesOf } from '../report/render';
+import { edgeTransfer } from '../api/edges';
+import { fiatBook, settleValues, useFiat, valueOf, type FiatSettings } from '../lib/fiat';
+import { CurrencySelect } from './Fiat';
 import { Modal, errorText } from './Modal';
 import { Select } from './registry/common';
 import { Button, Checkbox, Input, cx, focusRing } from './ui';
@@ -97,6 +100,7 @@ export function ReportDialog(props: Props) {
   const [done, setDone] = useState<string | null>(null);
   const set = <K extends keyof ReportOptions>(key: K, value: ReportOptions[K]) => setOptions((current) => ({ ...current, [key]: value }));
   const ru = options.language === 'ru';
+  const fiat = useFiat();
 
   useEffect(() => {
     let alive = true;
@@ -115,6 +119,7 @@ export function ReportDialog(props: Props) {
     fields,
     groups: props.groups,
     links: props.links,
+    fiat: null,
     snapshot: null,
   }), [fields, model, props.canvasTitle, props.chain, props.entities, props.groups, props.links, props.owner, props.selected, props.span]);
 
@@ -138,6 +143,25 @@ export function ReportDialog(props: Props) {
   const selectedCount = props.selected.length;
   const entityCount = props.entities.length;
 
+  const currency = options.fiatCurrency || fiat.settings.currency || 'USD';
+  const freezeValues = async (): Promise<ReportFiat | null> => {
+    if (!options.fiat) return null;
+    const customRate = currency === fiat.settings.currency ? fiat.settings.customRate : '';
+    const then: FiatSettings = { currency, basis: 'transaction', customRate };
+    const book = fiatBook(then);
+    if (!book) return null;
+    const edges = model.links.flatMap((link) => link.txs).filter((edge) => edge.succeeded && edgeTransfer(edge) !== null);
+    const todayBook = options.fiatToday ? fiatBook({ ...then, basis: 'now' }) : null;
+    await Promise.all([settleValues(book, edges), todayBook ? settleValues(todayBook, edges) : null]);
+    return {
+      currency,
+      customRate,
+      at: Math.floor(Date.now() / 1000),
+      of: (edge) => valueOf(book, edge),
+      today: todayBook ? (edge) => valueOf(todayBook, edge) : null,
+    };
+  };
+
   const run = async () => {
     setBusy(true);
     setError(null);
@@ -145,7 +169,8 @@ export function ReportDialog(props: Props) {
     try {
       saveOptions(options);
       const snapshot = options.snapshot && (options.format === 'pdf' || options.format === 'html') ? props.snapshot : null;
-      const doc = localize(buildReport({ ...input, snapshot }, {
+      const values = await freezeValues();
+      const doc = localize(buildReport({ ...input, snapshot, fiat: values }, {
         ...options,
         title: options.title === defaultOptions().title ? translate('Investigation report', options.language) : options.title,
       }), options.language);
@@ -524,8 +549,20 @@ export function ReportDialog(props: Props) {
             </>
           )}
 
+          {tab === 'aggregation' && fiat.offered?.enabled && (
+            <Group title="Amounts in money" hint="An estimate next to token amounts. Values, prices, rates and their sources are fixed in the report.">
+              <Checkbox checked={options.fiat} onChange={(event) => set('fiat', event.target.checked)}>Add estimated values</Checkbox>
+              {options.fiat && (
+                <>
+                  <Row label="Currency"><CurrencySelect off={false} value={currency} onChange={(code) => set('fiatCurrency', code)} /></Row>
+                  <Checkbox checked={options.fiatToday} onChange={(event) => set('fiatToday', event.target.checked)}>Also at today&apos;s price, in the transfer list and the loss estimate</Checkbox>
+                </>
+              )}
+            </Group>
+          )}
           {tab === 'aggregation' && (
             <Group title="Aggregation">
+              <Checkbox checked={options.loss} onChange={(event) => set('loss', event.target.checked)}>Loss estimate: net outflow from the chosen addresses, taken as the victims</Checkbox>
               <Checkbox checked={options.totals} onChange={(event) => set('totals', event.target.checked)}>Totals per asset: into, out of and within the set</Checkbox>
               <Checkbox checked={options.byEntity} onChange={(event) => set('byEntity', event.target.checked)}>Received and sent per entity</Checkbox>
               <Checkbox checked={options.entityFlows} onChange={(event) => set('entityFlows', event.target.checked)}>Flows between entities</Checkbox>

@@ -6,11 +6,15 @@ export interface LabelledAddress {
   systemLabels: readonly AddressLabel[];
 }
 
-/** The backend orders labels; the first non-empty value is the display identity. */
+/** The backend orders labels; the first non-empty value that is not a warning is the display identity. */
 export function getPrimarySystemLabel(
   labels: readonly AddressLabel[] | null | undefined,
 ): AddressLabel | null {
-  return labels?.find((label) => label.value.trim().length > 0) ?? null;
+  return labels?.find((label) => !label.warning && label.value.trim().length > 0) ?? null;
+}
+
+export function warningLabels(labels: readonly AddressLabel[]): AddressLabel[] {
+  return labels.filter((label) => label.warning && label.value.trim().length > 0);
 }
 
 export function getNodeDisplayName(node: LabelledAddress): string {

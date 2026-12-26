@@ -11,8 +11,9 @@ import {
   shortAddress,
   weiToEth,
 } from '../lib/format';
-import { assetLabel, sortedAssets, type GraphModel, type GraphNode, type TaintRole } from '../graph/model';
+import { assetLabel, edgesOf, sortedAssets, type GraphModel, type GraphNode, type TaintRole } from '../graph/model';
 import { getPrimarySystemLabel } from '../graph/labels';
+import { WarningTags } from './WarningTags';
 import { IconArkham, IconChevron, IconCopy, IconExternal, IconFlow, IconTable, IconTarget } from './Icons';
 import { TagList } from './TagList';
 import { BlockSpanText } from './BlockSpanText';
@@ -27,7 +28,9 @@ import {
   focusRing,
 } from './ui';
 import { arkhamLink, displayAddress, explorerLink, nativeSymbol } from '../lib/chain';
+import type { BridgeMark } from '../lib/bridges';
 import { addressName } from '../lib/labelDisplay';
+import { Fiat, FiatTotal } from './Fiat';
 import { flag, useStored } from '../lib/stored';
 
 interface Props {
@@ -45,6 +48,7 @@ interface Props {
   tracing?: boolean;
   chain?: { chain_id: number; family: ChainFamily; network: string; slug?: string; name?: string } | null;
   labelsSlot?: ReactNode;
+  bridge?: BridgeMark;
   actionsSlot?: ReactNode;
   onPickTag?: (key: string) => void;
 }
@@ -70,6 +74,7 @@ const TAINT_HINT: Record<TaintRole, string> = {
 const KIND_LABEL: Record<GraphNode['kind'], string> = {
   contract: 'Contract',
   eoa: 'Wallet (EOA)',
+  swap: 'Swap',
 };
 
 interface Peer {
@@ -99,6 +104,7 @@ export function DetailsDrawer({
   tracing = false,
   chain = null,
   labelsSlot,
+  bridge,
   onPickTag,
   actionsSlot,
 }: Props) {
@@ -115,7 +121,7 @@ export function DetailsDrawer({
       return {
         key,
         symbol: flow ? assetLabel(flow) : shortAddress(key),
-        decimals: flow?.decimals ?? 18,
+        decimals: flow?.decimals ?? null,
         received: node.taintIn.get(key) ?? 0n,
         held: node.taintHeld.get(key) ?? 0n,
         funded: node.taintFunded.get(key) ?? 0n,
@@ -123,6 +129,7 @@ export function DetailsDrawer({
     });
   }, [node, model]);
 
+  const moved = useMemo(() => edgesOf(model, node.id), [model, node.id]);
   const primaryLabel = getPrimarySystemLabel(node.systemLabels);
 
   const peers = useMemo<Peer[]>(() => {
@@ -192,7 +199,7 @@ export function DetailsDrawer({
       <header className="flex items-start gap-3 border-b border-hairline px-3 py-2">
         <div className="min-w-0 flex-1">
           <span className="inline-flex items-center gap-[6px] text-[10px] uppercase tracking-[0.07em] text-text-secondary">
-            <Dot tone={node.kind} />
+            <Dot tone={bridge ? 'bridge' : node.kind} />
             {KIND_LABEL[node.kind]}{node.root && ' · investigation root'}
           </span>
           {primaryLabel && (
@@ -200,6 +207,12 @@ export function DetailsDrawer({
               {primaryLabel.value}
             </div>
           )}
+          {bridge && (
+            <div className="mt-1.5 text-xs font-semibold text-series-bridge" title={bridge.source}>
+              <span>Bridge to other chains</span>{bridge.name && <span data-no-i18n> · {bridge.name}</span>}
+            </div>
+          )}
+          <WarningTags labels={node.systemLabels} className="mt-1.5" />
           <div className={primaryLabel ? 'mt-1 break-all font-mono-ui text-[11px] leading-relaxed text-text-secondary' : 'mt-1.5 break-all font-mono-ui text-[12.5px] leading-relaxed'}>
             {displayAddress(node.id)} <CopyAddress address={node.id} />
             {explorer && (
@@ -299,12 +312,14 @@ export function DetailsDrawer({
                           {assetLabel(flow)}
                         </span>
                       </td>
-                      <td className="num">{formatUnits(flow.received, flow.decimals)}</td>
-                      <td className="num">{formatUnits(flow.sent, flow.decimals)}</td>
+                      <td className="num"><div>{formatUnits(flow.received, flow.decimals)}</div>{flow.received > 0n && <Fiat edges={moved.incoming} asset={flow.key} />}</td>
+                      <td className="num"><div>{formatUnits(flow.sent, flow.decimals)}</div>{flow.sent > 0n && <Fiat edges={moved.outgoing} asset={flow.key} />}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              <FiatTotal label="Received, estimate" edges={moved.incoming} />
+              <FiatTotal label="Sent, estimate" edges={moved.outgoing} />
               {assets.length > ASSET_PREVIEW && (
                 <Button variant="ghost" className="mt-2" onClick={() => setShowAllAssets((value) => !value)}>
                   {showAllAssets ? `Show top ${ASSET_PREVIEW}` : `Show all ${formatCount(assets.length)}`}

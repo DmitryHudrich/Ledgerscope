@@ -1,11 +1,13 @@
 import { isUserLabelSource } from '../api/account';
 import { edgeEndpoints, edgeFlavor, edgeTransfer, type EdgeFlavor } from '../api/edges';
 import { KIND_TITLE, RELATION_TITLE, type EntityLink, type Fact, type Field, type GraphEntity } from '../api/registry';
-import type { ChainInfo } from '../api/types';
+import type { Quote } from '../api/valuations';
+import type { AddressLabel, ChainInfo, GraphEdge } from '../api/types';
 import type { GraphModel, GraphNode } from '../graph/model';
 import { displayAddress } from '../lib/chain';
+import { GAP_TEXT, sourceTitle, type FiatEntry } from '../lib/fiat';
 import type { GraphGroup } from '../lib/groups';
-import { ADDRESS_COLUMNS, ENTITY_FIELDS, TRANSFER_COLUMNS, type ReportOptions } from './options';
+import { ADDRESS_COLUMNS, ENTITY_FIELDS, FIAT_COLUMNS, TRANSFER_COLUMNS, type ReportOptions } from './options';
 
 export interface Table {
   id: string;
@@ -42,6 +44,14 @@ export interface ReportDoc {
   options: ReportOptions;
 }
 
+export interface ReportFiat {
+  currency: string;
+  customRate: string;
+  at: number;
+  of: (edge: GraphEdge) => FiatEntry | null;
+  today: ((edge: GraphEdge) => FiatEntry | null) | null;
+}
+
 export interface ReportInput {
   model: GraphModel;
   chain: ChainInfo | null;
@@ -53,6 +63,7 @@ export interface ReportInput {
   fields: Field[];
   groups: GraphGroup[];
   links: EntityLink[];
+  fiat: ReportFiat | null;
   snapshot: ((addresses: Set<string>, entities: Set<string>) => string | null) | null;
 }
 
@@ -66,13 +77,27 @@ interface Transfer {
   to: string;
   asset: string | null;
   symbol: string;
-  decimals: number;
+  decimals: number | null;
   amount: bigint | null;
+  edge: GraphEdge;
+}
+
+interface Worth {
+  total: bigint;
+  valued: number;
+  left: number;
+}
+
+const NOTHING: Worth = { total: 0n, valued: 0, left: 0 };
+
+function addWorth(sum: Worth, entry: FiatEntry | null): Worth {
+  if (entry?.state !== 'valued' || entry.low) return { ...sum, left: sum.left + 1 };
+  return { ...sum, total: sum.total + entry.value, valued: sum.valued + 1 };
 }
 
 interface Sum {
   symbol: string;
-  decimals: number;
+  decimals: number | null;
   amount: bigint;
   count: number;
 }
@@ -89,7 +114,8 @@ const CLASSIFICATION: Record<ReportOptions['classification'], string> = {
   restricted: 'RESTRICTED',
 };
 
-export function exactUnits(raw: bigint, decimals: number, precision: number, thousands: boolean): string {
+export function exactUnits(raw: bigint, decimals: number | null, precision: number, thousands: boolean): string {
+  if (decimals === null) return `${raw} base units`;
   const negative = raw < 0n;
   const value = negative ? -raw : raw;
   const base = decimals > 0 ? 10n ** BigInt(decimals) : 1n;
@@ -103,7 +129,8 @@ export function exactUnits(raw: bigint, decimals: number, precision: number, tho
   return `${negative ? '-' : ''}${shown}`;
 }
 
-export function parseUnits(text: string, decimals: number): bigint | null {
+export function parseUnits(text: string, decimals: number | null): bigint | null {
+  if (decimals === null) return null;
   const clean = text.trim().replace(/,/g, '');
   if (!/^\d+(\.\d+)?$/.test(clean)) return null;
   const [whole, fraction = ''] = clean.split('.');
@@ -134,12 +161,13 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
     const shown = displayAddress(id);
     return o.addressStyle === 'short' && shown.length > 14 ? `${shown.slice(0, 8)}…${shown.slice(-6)}` : shown;
   };
-  const amount = (raw: bigint, decimals: number) => exactUnits(raw, decimals, o.precision, o.thousands);
+  const amount = (raw: bigint, decimals: number | null) => exactUnits(raw, decimals, o.precision, o.thousands);
   const sums = (flows: Iterable<Sum>) => [...flows]
     .filter((flow) => flow.amount !== 0n || flow.count > 0)
     .map((flow) => `${amount(flow.amount, flow.decimals)} ${flow.symbol}`)
     .join('; ');
   const assetMeta = new Map(model.stats.assets.map((asset) => [asset.key, asset] as const));
+  const labelText = (label: AddressLabel) => (label.warning ? `! ${label.value}` : label.value);
   const labelsOf = (node: GraphNode) => node.systemLabels.filter((label) => {
     if (label.source === 'entity') return false;
     if (o.labelSources === 'user') return isUserLabelSource(label.source);
@@ -209,7 +237,7 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
   chosen = chosen.filter((node) => (node.kind === 'contract' ? o.includeContracts : o.includeWallets)
     && node.inCount + node.outCount >= o.minTxCount);
   const volumeOf = (node: GraphNode) => node.valueIn + node.valueOut;
-  const label = (node: GraphNode) => labelsOf(node)[0]?.value ?? entityName(node.id) ?? '';
+  const label = (node: GraphNode) => labelsOf(node).find((item) => !item.warning)?.value ?? entityName(node.id) ?? '';
   chosen.sort((a, b) => {
     switch (o.sortAddresses) {
       case 'txs': return b.inCount + b.outCount - (a.inCount + a.outCount);
@@ -253,8 +281,9 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
         to,
         asset: moved?.key ?? null,
         symbol: moved?.symbol ?? '',
-        decimals: moved?.decimals ?? 0,
+        decimals: moved ? moved.decimals : 0,
         amount: moved?.amount ?? null,
+        edge: tx,
       });
     }
   }
@@ -262,7 +291,7 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
     if (!transfer.ok && !o.includeFailed) return false;
     if (transfer.flavor === 'protocol') return false;
     if (transfer.flavor === 'swap' && !o.includeSwaps) return false;
-    if (transfer.flavor === 'call' && !o.includeCalls) return false;
+    if (['call', 'approval', 'system'].includes(transfer.flavor) && !o.includeCalls) return false;
     if (transfer.flavor === 'deployment' && !o.includeDeployments) return false;
     if (o.assetFilter === 'native' && transfer.flavor !== 'native') return false;
     if (o.assetFilter === 'tokens' && transfer.flavor !== 'token') return false;
@@ -281,6 +310,35 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
     ? touching.filter((transfer) => inSet.has(transfer.from) && inSet.has(transfer.to))
     : touching;
   const valued = scoped.filter((transfer) => transfer.amount !== null && transfer.asset !== null);
+
+  const fiat = o.fiat ? input.fiat : null;
+  const money = (raw: bigint) => exactUnits(raw, 6, 2, o.thousands);
+  const worth = (key: string, sum: Worth) => ({
+    [key]: sum.valued > 0 ? money(sum.total) : sum.left > 0 ? '—' : '',
+    [`raw:${key}`]: sum.valued > 0 ? exactUnits(sum.total, 6, 6, false) : null,
+  });
+  const valueColumn = (key: string, title: string): Array<[string, string, boolean?]> => (fiat ? [[key, `${title}, ${fiat.currency}`, true]] : []);
+  const leftColumn: Array<[string, string, boolean?]> = fiat ? [['left', 'Transfers not in the value', true]] : [];
+
+  const quoted = (transfer: Transfer): Record<string, unknown> => {
+    const entry = fiat?.of(transfer.edge) ?? null;
+    if (!fiat || !entry || entry.state === 'pending') return {};
+    if (entry.state === 'gap') return { valueNote: GAP_TEXT[entry.gap] ?? entry.gap };
+    const { quote } = entry;
+    const today = fiat.today?.(transfer.edge) ?? null;
+    return {
+      value: money(entry.value),
+      'raw:value': exactUnits(entry.value, 6, 6, false),
+      valueToday: today?.state === 'valued' && !today.low ? money(today.value) : '',
+      'raw:valueToday': today?.state === 'valued' && !today.low ? exactUnits(today.value, 6, 6, false) : null,
+      priceUsd: quote?.price_usd ?? '',
+      rateUsd: quote?.rate_per_usd ?? '',
+      quoteSource: quote
+        ? `${sourceTitle(quote.price_source)} ${new Date(quote.priced_at * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC; ${sourceTitle(quote.rate_source)} ${new Date(quote.rate_published_at * 1000).toISOString().slice(0, 10)}`
+        : '',
+      valueNote: entry.low ? 'low confidence, not in totals' : '',
+    };
+  };
 
   const sections: Section[] = [];
   const table = (id: string, title: string, columns: Array<[string, string, boolean?]>, rows: Array<Record<string, unknown>>, note?: string): Table => ({
@@ -324,16 +382,24 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
   }
 
   if (o.totals && valued.length > 0) {
-    const flows = new Map<string, { symbol: string; decimals: number; inflow: bigint; outflow: bigint; internal: bigint; count: number }>();
+    const flows = new Map<string, { symbol: string; decimals: number | null; inflow: bigint; outflow: bigint; internal: bigint; count: number; worthIn: Worth; worthOut: Worth; worthInside: Worth }>();
     for (const transfer of valued) {
       const key = transfer.asset as string;
-      const flow = flows.get(key) ?? { symbol: transfer.symbol, decimals: transfer.decimals, inflow: 0n, outflow: 0n, internal: 0n, count: 0 };
+      const flow = flows.get(key) ?? { symbol: transfer.symbol, decimals: transfer.decimals, inflow: 0n, outflow: 0n, internal: 0n, count: 0, worthIn: NOTHING, worthOut: NOTHING, worthInside: NOTHING };
       const amountOf = transfer.amount as bigint;
       const fromIn = inSet.has(transfer.from);
       const toIn = inSet.has(transfer.to);
-      if (fromIn && toIn) flow.internal += amountOf;
-      else if (toIn) flow.inflow += amountOf;
-      else flow.outflow += amountOf;
+      const entry = fiat?.of(transfer.edge) ?? null;
+      if (fromIn && toIn) {
+        flow.internal += amountOf;
+        flow.worthInside = addWorth(flow.worthInside, entry);
+      } else if (toIn) {
+        flow.inflow += amountOf;
+        flow.worthIn = addWorth(flow.worthIn, entry);
+      } else {
+        flow.outflow += amountOf;
+        flow.worthOut = addWorth(flow.worthOut, entry);
+      }
       flow.count += 1;
       flows.set(key, flow);
     }
@@ -347,6 +413,10 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
       'raw:outflow': flow.outflow.toString(),
       internal: amount(flow.internal, flow.decimals),
       'raw:internal': flow.internal.toString(),
+      ...worth('valueIn', flow.worthIn),
+      ...worth('valueOut', flow.worthOut),
+      ...worth('valueInside', flow.worthInside),
+      left: flow.worthIn.left + flow.worthOut.left + flow.worthInside.left,
     }));
     sections.push({
       id: 'totals',
@@ -354,7 +424,7 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
       level: 1,
       blocks: [{
         kind: 'table',
-        table: table('totals', 'Totals per asset', [['asset', 'Asset'], ['contract', 'Asset id'], ['count', 'Transfers', true], ['inflow', 'Into the set', true], ['outflow', 'Out of the set', true], ['internal', 'Within the set', true]], rows,
+        table: table('totals', 'Totals per asset', [['asset', 'Asset'], ['contract', 'Asset id'], ['count', 'Transfers', true], ['inflow', 'Into the set', true], ['outflow', 'Out of the set', true], ['internal', 'Within the set', true], ...valueColumn('valueIn', 'Value in'), ...valueColumn('valueOut', 'Value out'), ...valueColumn('valueInside', 'Value within'), ...leftColumn], rows,
           o.transferScope === 'between' ? 'Only transfers between the chosen addresses are counted, so every amount is internal.' : undefined),
       }],
     });
@@ -395,7 +465,7 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
       return {
         address: addr(node.id),
         'raw:address': node.id,
-        labels: labelsOf(node).map((item) => item.value).join('; '),
+        labels: labelsOf(node).map(labelText).join('; '),
         entity: who?.name ?? '',
         role: member ? `${member.role}${member.path !== 'direct' ? ` via ${member.path}` : ''}` : '',
         kind: node.kind === 'contract' ? 'contract' : 'wallet',
@@ -423,12 +493,89 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
     });
   }
 
+  if (o.loss) {
+    const outside = touching.filter((transfer) => transfer.amount !== null && transfer.asset !== null && transfer.ok && inSet.has(transfer.from) !== inSet.has(transfer.to));
+    const paidAt = new Map<string, number>();
+    for (const transfer of outside) {
+      if (inSet.has(transfer.from)) paidAt.set(transfer.to, Math.min(paidAt.get(transfer.to) ?? Infinity, transfer.time));
+    }
+    const perAsset = new Map<string, { symbol: string; decimals: number | null; sent: bigint; back: bigint; worthSent: Worth; worthBack: Worth; todaySent: Worth; todayBack: Worth }>();
+    const perAddress = new Map<string, { sent: Worth; back: Worth; out: number; returned: number }>();
+    for (const transfer of outside) {
+      const leaving = inSet.has(transfer.from);
+      if (!leaving && transfer.time < (paidAt.get(transfer.from) ?? Infinity)) continue;
+      const victim = leaving ? transfer.from : transfer.to;
+      const asset = perAsset.get(transfer.asset as string) ?? { symbol: transfer.symbol, decimals: transfer.decimals, sent: 0n, back: 0n, worthSent: NOTHING, worthBack: NOTHING, todaySent: NOTHING, todayBack: NOTHING };
+      const person = perAddress.get(victim) ?? { sent: NOTHING, back: NOTHING, out: 0, returned: 0 };
+      const entry = fiat?.of(transfer.edge) ?? null;
+      const today = fiat?.today?.(transfer.edge) ?? null;
+      if (leaving) {
+        asset.sent += transfer.amount as bigint;
+        asset.worthSent = addWorth(asset.worthSent, entry);
+        asset.todaySent = addWorth(asset.todaySent, today);
+        person.sent = addWorth(person.sent, entry);
+        person.out += 1;
+      } else {
+        asset.back += transfer.amount as bigint;
+        asset.worthBack = addWorth(asset.worthBack, entry);
+        asset.todayBack = addWorth(asset.todayBack, today);
+        person.back = addWorth(person.back, entry);
+        person.returned += 1;
+      }
+      perAsset.set(transfer.asset as string, asset);
+      perAddress.set(victim, person);
+    }
+    const minus = (sent: Worth, back: Worth): Worth => ({ total: sent.total - back.total, valued: sent.valued + back.valued, left: sent.left + back.left });
+    const plus = (a: Worth, b: Worth): Worth => ({ total: a.total + b.total, valued: a.valued + b.valued, left: a.left + b.left });
+    if (perAsset.size > 0) {
+      const blocks: Block[] = [{ kind: 'text', text: 'The chosen addresses are treated as the victims. Counted: what left them for outside addresses, less what those same recipients sent back afterwards. Transfers between the chosen addresses are not counted, so nothing is counted twice. Payments for goods, exchange deposits and swaps look the same on chain: check the list before calling the result a loss.' }];
+      const flows = [...perAsset.values()];
+      if (fiat) {
+        const net = flows.reduce((sum, flow) => plus(sum, minus(flow.worthSent, flow.worthBack)), NOTHING);
+        const today = flows.reduce((sum, flow) => plus(sum, minus(flow.todaySent, flow.todayBack)), NOTHING);
+        const rows: Array<[string, string]> = [['Net outflow at the time of the transactions', net.valued > 0 ? `${money(net.total)} ${fiat.currency}` : '—']];
+        if (fiat.today) rows.push(['Net outflow at today\'s price', today.valued > 0 ? `${money(today.total)} ${fiat.currency}` : '—']);
+        rows.push(['Transfers not in the value', String(net.left)]);
+        blocks.push({ kind: 'kv', rows });
+      }
+      blocks.push({
+        kind: 'table',
+        table: table('loss', 'Net outflow per asset', [['asset', 'Asset'], ['sent', 'Sent outside', true], ['back', 'Returned by recipients', true], ['net', 'Net', true], ...valueColumn('value', 'Net value'), ...(fiat?.today ? valueColumn('valueToday', 'Net value at today\'s price') : []), ...leftColumn], flows.map((flow) => ({
+          asset: flow.symbol,
+          sent: amount(flow.sent, flow.decimals),
+          'raw:sent': flow.sent.toString(),
+          back: amount(flow.back, flow.decimals),
+          'raw:back': flow.back.toString(),
+          net: amount(flow.sent - flow.back, flow.decimals),
+          'raw:net': (flow.sent - flow.back).toString(),
+          ...worth('value', minus(flow.worthSent, flow.worthBack)),
+          ...worth('valueToday', minus(flow.todaySent, flow.todayBack)),
+          left: flow.worthSent.left + flow.worthBack.left,
+        }))),
+      });
+      blocks.push({
+        kind: 'table',
+        table: table('loss_addresses', 'Net outflow per address', [['address', 'Address'], ['out', 'Transfers out', true], ['returned', 'Transfers back', true], ...valueColumn('valueOut', 'Value out'), ...valueColumn('valueIn', 'Value back'), ...valueColumn('value', 'Net value'), ...leftColumn], [...perAddress.entries()].map(([id, person]) => ({
+          address: addr(id),
+          'raw:address': id,
+          out: person.out,
+          returned: person.returned,
+          ...worth('valueOut', person.sent),
+          ...worth('valueIn', person.back),
+          ...worth('value', minus(person.sent, person.back)),
+          left: person.sent.left + person.back.left,
+        }))),
+      });
+      sections.push({ id: 'loss', title: 'Loss estimate', level: 1, blocks });
+    }
+  }
+
   if (o.byEntity) {
-    const per = new Map<string, { name: string; addresses: Set<string>; received: Map<string, Sum>; sent: Map<string, Sum>; count: number }>();
+    const per = new Map<string, { name: string; addresses: Set<string>; received: Map<string, Sum>; sent: Map<string, Sum>; count: number; worthIn: Worth; worthOut: Worth }>();
     for (const node of chosen) {
       const who = owner.get(node.id);
       if (!who || (o.entityIds !== null && !o.entityIds.includes(who.id))) continue;
-      const item = per.get(who.id) ?? { name: who.name, addresses: new Set(), received: new Map(), sent: new Map(), count: 0 };
+      const item = per.get(who.id) ?? { name: who.name, addresses: new Set(), received: new Map(), sent: new Map(), count: 0, worthIn: NOTHING, worthOut: NOTHING };
       item.addresses.add(node.id);
       per.set(who.id, item);
     }
@@ -442,8 +589,9 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
       if (from && from.id === to?.id) continue;
       const sender = from ? per.get(from.id) : undefined;
       const receiver = to ? per.get(to.id) : undefined;
-      if (sender) { add(sender.sent); sender.count += 1; }
-      if (receiver) { add(receiver.received); receiver.count += 1; }
+      const entry = fiat?.of(transfer.edge) ?? null;
+      if (sender) { add(sender.sent); sender.count += 1; sender.worthOut = addWorth(sender.worthOut, entry); }
+      if (receiver) { add(receiver.received); receiver.count += 1; receiver.worthIn = addWorth(receiver.worthIn, entry); }
     }
     if (per.size > 0) {
       const rows = [...per.entries()].map(([id, item]) => {
@@ -456,19 +604,22 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
           transfers: item.count,
           received: sums(item.received.values()),
           sent: sums(item.sent.values()),
+          ...worth('valueIn', item.worthIn),
+          ...worth('valueOut', item.worthOut),
+          left: item.worthIn.left + item.worthOut.left,
         };
       });
       sections.push({
         id: 'by-entity',
         title: 'Aggregated by entity',
         level: 1,
-        blocks: [{ kind: 'table', table: table('by_entity', 'Aggregated by entity', [['entity', 'Entity'], ['kind', 'Kind'], ['risk', 'Risk'], ['addresses', 'Addresses', true], ['transfers', 'Transfers', true], ['received', 'Received'], ['sent', 'Sent']], rows, 'Transfers inside one entity are left out.') }],
+        blocks: [{ kind: 'table', table: table('by_entity', 'Aggregated by entity', [['entity', 'Entity'], ['kind', 'Kind'], ['risk', 'Risk'], ['addresses', 'Addresses', true], ['transfers', 'Transfers', true], ['received', 'Received'], ['sent', 'Sent'], ...valueColumn('valueIn', 'Value in'), ...valueColumn('valueOut', 'Value out'), ...leftColumn], rows, 'Transfers inside one entity are left out.') }],
       });
     }
   }
 
   if (o.entityFlows) {
-    const flows = new Map<string, { from: string; to: string; symbol: string; decimals: number; amount: bigint; count: number; first: number; last: number }>();
+    const flows = new Map<string, { from: string; to: string; symbol: string; decimals: number | null; amount: bigint; count: number; first: number; last: number }>();
     for (const transfer of valued) {
       const from = owner.get(transfer.from);
       const to = owner.get(transfer.to);
@@ -522,7 +673,7 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
         return {
           address: addr(id),
           'raw:address': id,
-          label: node ? labelsOf(node).map((entry) => entry.value).join('; ') : '',
+          label: node ? labelsOf(node).map(labelText).join('; ') : '',
           entity: entityName(id),
           transfers: item.count,
           volume: sums(item.sums.values()),
@@ -547,7 +698,7 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
       }
       return date.toISOString().slice(0, 10);
     };
-    const buckets = new Map<string, { period: string; symbol: string; decimals: number; amount: bigint; count: number }>();
+    const buckets = new Map<string, { period: string; symbol: string; decimals: number | null; amount: bigint; count: number }>();
     for (const transfer of valued) {
       const period = bucket(transfer.time);
       const key = `${period}|${transfer.asset}`;
@@ -573,11 +724,12 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
   }
 
   if (o.transfers === 'aggregated' || o.transfers === 'both') {
-    const pairs = new Map<string, { from: string; to: string; symbol: string; decimals: number; amount: bigint; count: number; first: number; last: number }>();
+    const pairs = new Map<string, { from: string; to: string; symbol: string; decimals: number | null; amount: bigint; count: number; first: number; last: number; worth: Worth }>();
     for (const transfer of valued) {
       const key = `${transfer.from}|${transfer.to}|${transfer.asset}`;
-      const pair = pairs.get(key) ?? { from: transfer.from, to: transfer.to, symbol: transfer.symbol, decimals: transfer.decimals, amount: 0n, count: 0, first: Infinity, last: 0 };
+      const pair = pairs.get(key) ?? { from: transfer.from, to: transfer.to, symbol: transfer.symbol, decimals: transfer.decimals, amount: 0n, count: 0, first: Infinity, last: 0, worth: NOTHING };
       pair.amount += transfer.amount as bigint;
+      pair.worth = addWorth(pair.worth, fiat?.of(transfer.edge) ?? null);
       pair.count += 1;
       pair.first = Math.min(pair.first, transfer.time);
       pair.last = Math.max(pair.last, transfer.time);
@@ -593,6 +745,8 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
       asset: pair.symbol,
       amount: amount(pair.amount, pair.decimals),
       'raw:amount': pair.amount.toString(),
+      ...worth('value', pair.worth),
+      left: pair.worth.left,
       count: pair.count,
       period: `${time(pair.first)} – ${time(pair.last)}`,
     }));
@@ -601,7 +755,7 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
         id: 'pairs',
         title: 'Transfers aggregated per pair',
         level: 1,
-        blocks: [{ kind: 'table', table: table('pairs', 'Transfers per pair', [['from', 'From'], ['fromEntity', 'From entity'], ['to', 'To'], ['toEntity', 'To entity'], ['asset', 'Asset'], ['amount', 'Amount', true], ['count', 'Transfers', true], ['period', 'Period']], rows) }],
+        blocks: [{ kind: 'table', table: table('pairs', 'Transfers per pair', [['from', 'From'], ['fromEntity', 'From entity'], ['to', 'To'], ['toEntity', 'To entity'], ['asset', 'Asset'], ['amount', 'Amount', true], ...valueColumn('value', 'Estimated value'), ['count', 'Transfers', true], ...leftColumn, ['period', 'Period']], rows) }],
       });
     }
   }
@@ -614,8 +768,12 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
     const cut = o.maxTransfers > 0 ? list.slice(0, o.maxTransfers) : list;
     const cols = o.transferColumns;
     const columns: Array<[string, string, boolean?]> = (Object.keys(TRANSFER_COLUMNS) as Array<keyof typeof TRANSFER_COLUMNS>)
-      .filter((key) => cols[key])
-      .map((key) => [key, TRANSFER_COLUMNS[key], key === 'amount' || key === 'block']);
+      .filter((key) => cols[key] && (!FIAT_COLUMNS.has(key) || (fiat !== null && (key !== 'valueToday' || fiat.today !== null))))
+      .map((key) => [
+        key,
+        key === 'value' || key === 'valueToday' || key === 'rateUsd' ? `${TRANSFER_COLUMNS[key]}, ${fiat?.currency}` : TRANSFER_COLUMNS[key],
+        ['amount', 'block', 'value', 'valueToday', 'priceUsd', 'rateUsd'].includes(key),
+      ]);
     const rows = cut.map((transfer) => ({
       time: time(transfer.time),
       'raw:time': transfer.time,
@@ -630,6 +788,7 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
       asset: transfer.symbol,
       amount: transfer.amount === null ? '' : amount(transfer.amount, transfer.decimals),
       'raw:amount': transfer.amount?.toString() ?? null,
+      ...quoted(transfer),
       type: transfer.flavor,
       status: transfer.ok ? 'ok' : 'failed',
     }));
@@ -816,9 +975,9 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
     const rows = chosen.flatMap((node) => labelsOf(node).map((item) => ({
       address: addr(node.id),
       'raw:address': node.id,
-      label: item.value,
+      label: labelText(item),
       source: item.source,
-      kind: isUserLabelSource(item.source) ? 'analyst' : 'provider',
+      kind: item.warning ? 'warning' : isUserLabelSource(item.source) ? 'analyst' : 'provider',
     })));
     if (rows.length > 0) {
       sections.push({
@@ -836,7 +995,7 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
       const money = (values: Map<string, bigint>) => [...values.entries()]
         .map(([key, raw]) => {
           const meta = assetMeta.get(key);
-          return `${amount(raw, meta?.decimals ?? 0)} ${meta?.symbol ?? key}`;
+          return `${amount(raw, meta?.decimals ?? null)} ${meta?.symbol ?? key}`;
         })
         .join('; ');
       const rows = tainted.map((node) => ({
@@ -874,6 +1033,10 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
   }
 
   if (o.methodology) {
+    const sourcesOf = (pick: (quote: Quote) => string) => [...new Set(touching.flatMap((transfer) => {
+      const entry = fiat?.of(transfer.edge);
+      return entry?.state === 'valued' && entry.quote ? [sourceTitle(pick(entry.quote))] : [];
+    }))].sort().join(', ') || 'none';
     const sources = [...new Set(chosen.flatMap((node) => labelsOf(node).map((item) => item.source)))].sort();
     const heuristics = [...new Set(chosen.flatMap((node) => node.tags.map((tag) => `${tag.source.name} v${tag.source.version}`)))].sort();
     sections.push({
@@ -882,6 +1045,15 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
       level: 1,
       blocks: [
         { kind: 'text', text: `Transactions come from ${input.chain?.name ?? 'the chain'} blocks ${input.span.from}–${input.span.to} as loaded on the canvas. Amounts are exact on-chain values in each asset's own units, rounded to ${o.precision < 0 ? 'full precision' : `${o.precision} decimals`} for display. Times are ${o.timezone === 'utc' ? 'in UTC' : 'in the viewer\'s local time zone'}.` },
+        ...(fiat ? [
+          { kind: 'text' as const, text: `Values in ${fiat.currency} are estimates: the amount times the market price in USD closest to the transaction, times the exchange rate of that day; on days without a published rate the last earlier one is used. Prices are aggregated from exchanges and may differ from the price of a particular deal. Transfers without a price or with a low-confidence price are counted separately and are not in the totals.` },
+          { kind: 'kv' as const, rows: [
+            ['Price sources', sourcesOf((quote) => quote.price_source)],
+            ['Rate sources', sourcesOf((quote) => quote.rate_source)],
+            ...(fiat.customRate ? [['Rate set by the author', `1 USD = ${fiat.customRate} ${fiat.currency}`] as [string, string]] : []),
+            ['Values fixed at', time(fiat.at)],
+          ] as Array<[string, string]> },
+        ] : []),
         { kind: 'text', text: 'Entity attribution comes from the registry: direct attributions, cluster attributions and propagation along clusters. Each attribution and fact carries its own method, source and confidence.' },
         { kind: 'kv', rows: [['Label sources', sources.join(', ') || 'none'], ['Heuristics', heuristics.join(', ') || 'none'], ['Sensitive data', o.sensitive ? 'included' : 'left out (sensitive and unregistered facts, evidence behind attributions and facts)']] },
       ],

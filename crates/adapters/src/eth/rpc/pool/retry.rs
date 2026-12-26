@@ -40,6 +40,14 @@ impl Retry {
         }
     }
 
+    pub fn unsupported(reason: String) -> Self {
+        Self {
+            reason,
+            after: None,
+            kind: RetryKind::Unsupported,
+        }
+    }
+
     fn of(error: &ErrorPayload) -> Option<Self> {
         let kind = if unsupported(error) {
             RetryKind::Unsupported
@@ -85,7 +93,30 @@ pub fn failed_response(response: &ResponsePacket, requests: usize, method: &str)
     response.iter_errors().find_map(Retry::of)
 }
 
-pub fn retryable(error: TransportError) -> Result<Retry, TransportError> {
+fn traces(method: &str) -> bool {
+    method.starts_with("debug_") || method.starts_with("trace_")
+}
+
+fn refused_trace(error: &TransportError) -> Option<Retry> {
+    match error {
+        RpcError::Transport(kind) => {
+            let answer = kind.as_http_error()?;
+            ((400..500).contains(&answer.status) && ![429, CLIENT_CLOSED].contains(&answer.status))
+                .then(|| Retry::unsupported(format!("answers traces with http {}", answer.status)))
+        }
+        RpcError::ErrorResp(payload) => Some(
+            Retry::of(payload).unwrap_or_else(|| Retry::busy(format!("did not trace: {payload}"))),
+        ),
+        _ => None,
+    }
+}
+
+pub fn retryable(error: TransportError, method: &str) -> Result<Retry, TransportError> {
+    if traces(method)
+        && let Some(retry) = refused_trace(&error)
+    {
+        return Ok(retry);
+    }
     let retry = match &error {
         RpcError::Transport(kind) => retryable_transport(kind),
         RpcError::ErrorResp(payload) => Retry::of(payload),

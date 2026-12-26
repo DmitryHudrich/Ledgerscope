@@ -15,8 +15,6 @@ const SYMBOL_SELECTOR: [u8; 4] = [0x95, 0xd8, 0x9b, 0x41];
 
 const DECIMALS_SELECTOR: [u8; 4] = [0x31, 0x3c, 0xe5, 0x67];
 
-const DEFAULT_DECIMALS: u8 = 18;
-
 const ASKING_CONCURRENCY: usize = 20;
 
 pub struct CachingActorResolver {
@@ -102,67 +100,87 @@ impl CachingActorResolver {
         }
     }
 
-    async fn ask_chain(&self, address: EthAddress, hint: Option<ActorHint>) -> Actor {
-        let kind = match hint {
-            Some(ActorHint::Erc20) => ActorKind::Contract(self.ask_token(&address).await),
+    async fn ask_chain(&self, address: EthAddress, hint: Option<ActorHint>) -> Asked {
+        let (kind, settled) = match hint {
+            Some(ActorHint::Erc20) => {
+                let (token, settled) = self.ask_token(&address).await;
+                (ActorKind::Contract(token), settled)
+            }
             _ => match self.rpc.code(&address, BlockRef::Latest).await {
-                Ok(code) if code.is_empty() => ActorKind::Eoa,
-                Ok(_) => ActorKind::Contract(ContractKind::Plain),
+                Ok(code) if code.is_empty() => (ActorKind::Eoa, true),
+                Ok(_) => (ActorKind::Contract(ContractKind::Plain), true),
                 Err(error) => {
                     tracing::warn!("eth_getCode on {address} failed, leaving it unknown: {error}");
-                    ActorKind::Unknown
+                    (ActorKind::Unknown, false)
                 }
             },
         };
 
-        Actor::new(address, kind, Vec::new())
+        Asked {
+            actor: Actor::new(address, kind, Vec::new()),
+            settled,
+        }
     }
 
-    async fn ask_token(&self, token: &EthAddress) -> ContractKind {
+    async fn ask_token(&self, token: &EthAddress) -> (ContractKind, bool) {
         let (symbol, decimals) = tokio::join!(self.ask_symbol(token), self.ask_decimals(token));
+        let settled = symbol.is_ok() && decimals.is_ok();
+        let symbol = match symbol {
+            Ok(Some(symbol)) => symbol,
+            Ok(None) | Err(_) => token.to_string(),
+        };
 
-        ContractKind::Erc20 { symbol, decimals }
+        (
+            ContractKind::Erc20 {
+                symbol,
+                decimals: decimals.ok().flatten(),
+            },
+            settled,
+        )
     }
 
-    async fn ask_symbol(&self, token: &EthAddress) -> String {
+    async fn ask_symbol(&self, token: &EthAddress) -> Result<Option<String>, io::Error> {
         match self
             .rpc
             .call(token, &SYMBOL_SELECTOR, BlockRef::Latest)
             .await
         {
-            Ok(returned) => decode_symbol(&returned).unwrap_or_else(|| token.to_string()),
+            Ok(returned) => Ok(decode_symbol(&returned)),
             Err(error) if answered_with_revert(&error) => {
                 tracing::warn!("{token} has no symbol(), naming it by address from now on");
-                token.to_string()
+                Ok(None)
             }
             Err(error) => {
-                tracing::warn!("symbol() on {token} failed, naming it by address: {error}");
-                token.to_string()
+                tracing::warn!("symbol() on {token} failed, naming it by address for now: {error}");
+                Err(error)
             }
         }
     }
 
-    async fn ask_decimals(&self, token: &EthAddress) -> u8 {
+    async fn ask_decimals(&self, token: &EthAddress) -> Result<Option<u8>, io::Error> {
         match self
             .rpc
             .call(token, &DECIMALS_SELECTOR, BlockRef::Latest)
             .await
         {
-            Ok(returned) => decode_decimals(&returned).unwrap_or(DEFAULT_DECIMALS),
+            Ok(returned) => Ok(decode_decimals(&returned)),
             Err(error) if answered_with_revert(&error) => {
-                tracing::warn!(
-                    "{token} has no decimals(), assuming {DEFAULT_DECIMALS} from now on"
-                );
-                DEFAULT_DECIMALS
+                tracing::warn!("{token} has no decimals(), its amounts stay raw from now on");
+                Ok(None)
             }
             Err(error) => {
                 tracing::warn!(
-                    "decimals() on {token} failed, assuming {DEFAULT_DECIMALS}: {error}"
+                    "decimals() on {token} failed, its amounts stay raw for now: {error}"
                 );
-                DEFAULT_DECIMALS
+                Err(error)
             }
         }
     }
+}
+
+struct Asked {
+    actor: Actor,
+    settled: bool,
 }
 
 fn settled(hint: Option<ActorHint>) -> Option<ActorKind> {
@@ -215,7 +233,7 @@ impl ActorResolver for CachingActorResolver {
             .filter(|address| !resolved.contains_key(address))
             .collect();
 
-        let asked: Vec<Actor> = futures::stream::iter(missing)
+        let asked: Vec<Asked> = futures::stream::iter(missing)
             .map(|address| {
                 let hint = wanted.get(&address).copied().flatten();
                 async move { self.ask_chain(address, hint).await }
@@ -226,14 +244,14 @@ impl ActorResolver for CachingActorResolver {
 
         let fresh: Vec<Actor> = asked
             .iter()
-            .filter(|actor| !matches!(actor.kind(), ActorKind::Unknown))
-            .cloned()
+            .filter(|asked| asked.settled)
+            .map(|asked| asked.actor.clone())
             .collect();
 
         self.remember(&fresh);
         self.store(&fresh).await;
 
-        for actor in asked {
+        for Asked { actor, .. } in asked {
             resolved.insert(*actor.address(), actor);
         }
 
@@ -434,7 +452,7 @@ mod tests {
             .resolve(hinted(address(9), ActorHint::Erc20))
             .await;
 
-        assert_eq!(resolved[&address(9)].erc20(), Some(("USDC", 6)));
+        assert_eq!(resolved[&address(9)].erc20(), Some(("USDC", Some(6))));
     }
 
     #[tokio::test]
@@ -446,7 +464,7 @@ mod tests {
         let before = rpc.asked().len();
         let again = resolver.resolve(hinted(address(9), ActorHint::Erc20)).await;
 
-        assert_eq!(again[&address(9)].erc20(), Some(("USDC", 6)));
+        assert_eq!(again[&address(9)].erc20(), Some(("USDC", Some(6))));
         assert_eq!(rpc.asked().len(), before);
     }
 
@@ -480,7 +498,7 @@ mod tests {
         resolver.resolve(HashMap::from([(address(9), None)])).await;
         let resolved = resolver.resolve(hinted(address(9), ActorHint::Erc20)).await;
 
-        assert_eq!(resolved[&address(9)].erc20(), Some(("USDC", 6)));
+        assert_eq!(resolved[&address(9)].erc20(), Some(("USDC", Some(6))));
     }
 
     #[tokio::test]
@@ -498,7 +516,7 @@ mod tests {
             .resolve(hinted(address(9), ActorHint::Erc20))
             .await;
 
-        assert_eq!(resolved[&address(9)].erc20(), Some(("USDC", 6)));
+        assert_eq!(resolved[&address(9)].erc20(), Some(("USDC", Some(6))));
         assert_eq!(rpc.asked().len(), after_first);
     }
 
@@ -538,8 +556,13 @@ mod tests {
         let resolver =
             CachingActorResolver::new(Arc::new(MuteRpc), Some(storage.clone()), Arc::new(NoLabels));
         let resolved = resolver.resolve(HashMap::from([(address(7), None)])).await;
+        let token = resolver.resolve(hinted(address(8), ActorHint::Erc20)).await;
 
         assert_eq!(resolved[&address(7)].kind(), &ActorKind::Unknown);
+        assert_eq!(
+            token[&address(8)].erc20(),
+            Some((address(8).to_string().as_str(), None))
+        );
         assert!(storage.rows.lock().unwrap().is_empty());
     }
 }

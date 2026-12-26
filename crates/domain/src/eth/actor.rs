@@ -4,7 +4,10 @@ use crate::eth::{AddressLabel, EthAddress};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContractKind {
-    Erc20 { symbol: String, decimals: u8 },
+    Erc20 {
+        symbol: String,
+        decimals: Option<u8>,
+    },
     Plain,
 }
 
@@ -62,7 +65,7 @@ impl Actor {
         matches!(self.kind, ActorKind::Contract(_))
     }
 
-    pub fn erc20(&self) -> Option<(&str, u8)> {
+    pub fn erc20(&self) -> Option<(&str, Option<u8>)> {
         match &self.kind {
             ActorKind::Contract(ContractKind::Erc20 { symbol, decimals }) => {
                 Some((symbol.as_str(), *decimals))

@@ -41,6 +41,7 @@ const DEFAULT_MAX_API_KEYS: usize = 10;
 const DEFAULT_EVM_DEVNET_RPC: &str = "http://127.0.0.1:8545";
 const DEFAULT_TRON_DEVNET_RPC: &str = "http://127.0.0.1:9090";
 const DEFAULT_SCREENER_MAX_EVENTS: usize = 2_000;
+const DEFAULT_MIN_CONFIDENCE_PERCENT: u16 = 80;
 const MAX_SCREENER_EVENTS: usize = 20_000;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -58,6 +59,7 @@ pub struct Config {
     pub indexer: IndexerConfig,
     pub accounts: AccountsConfig,
     pub screener: ScreenerConfig,
+    pub prices: PricesConfig,
 }
 
 impl Default for Config {
@@ -75,7 +77,36 @@ impl Default for Config {
             indexer: IndexerConfig::default(),
             accounts: AccountsConfig::default(),
             screener: ScreenerConfig::default(),
+            prices: PricesConfig::default(),
         }
+    }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PricesConfig {
+    pub enabled: bool,
+    pub coingecko_api_key: String,
+    pub min_confidence_percent: u16,
+}
+
+impl Default for PricesConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            coingecko_api_key: String::new(),
+            min_confidence_percent: DEFAULT_MIN_CONFIDENCE_PERCENT,
+        }
+    }
+}
+
+impl std::fmt::Debug for PricesConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PricesConfig")
+            .field("enabled", &self.enabled)
+            .field("coingecko_api_key", &(!self.coingecko_api_key.is_empty()))
+            .field("min_confidence_percent", &self.min_confidence_percent)
+            .finish()
     }
 }
 
@@ -322,6 +353,7 @@ pub struct GraphConfig {
     pub max_nodes: usize,
     pub max_edges: usize,
     pub max_blocks: Option<u64>,
+    pub inner_transfers: bool,
 }
 
 impl Default for GraphConfig {
@@ -332,6 +364,7 @@ impl Default for GraphConfig {
             max_nodes: DEFAULT_MAX_NODES,
             max_edges: DEFAULT_MAX_EDGES,
             max_blocks: None,
+            inner_transfers: true,
         }
     }
 }
@@ -821,6 +854,13 @@ impl Config {
                 .parse()
                 .context("SCREENER_MAX_EVENTS must be a number")?;
         }
+        if let Some(enabled) = env_set("PRICES_ENABLED") {
+            self.prices.enabled = parse_bool(&enabled)
+                .with_context(|| format!("PRICES_ENABLED must be a boolean, got {enabled}"))?;
+        }
+        if let Some(key) = env_set("COINGECKO_API_KEY") {
+            self.prices.coingecko_api_key = key;
+        }
         if let Some(blocks) = env_set("GRAPH_MAX_BLOCKS") {
             self.graph.max_blocks = Some(
                 blocks
@@ -894,6 +934,11 @@ impl Config {
         anyhow::ensure!(
             (1..=MAX_SCREENER_EVENTS).contains(&self.screener.max_events),
             "screener.max_events must be between 1 and {MAX_SCREENER_EVENTS}"
+        );
+
+        anyhow::ensure!(
+            self.prices.min_confidence_percent <= 100,
+            "prices.min_confidence_percent must be between 0 and 100"
         );
 
         if self.accounts.enabled {
@@ -989,6 +1034,8 @@ mod tests {
         assert_eq!(config.indexer.window_blocks, 96);
         assert_eq!(config.indexer.aws_public.chains, [1]);
         assert_eq!(config.indexer.aws_public.prefix, "v1.0/eth");
+        assert!(config.prices.enabled);
+        assert_eq!(config.prices.min_confidence_percent, 80);
     }
 
     const YAML: &str = "

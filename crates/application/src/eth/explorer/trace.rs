@@ -341,7 +341,7 @@ impl EthExplorer {
         for address in reached {
             if labels
                 .get(&address)
-                .is_some_and(|labels| !labels.is_empty())
+                .is_some_and(|labels| labels.iter().any(|label| !label.is_warning()))
             {
                 sinks.insert(address);
                 continue;

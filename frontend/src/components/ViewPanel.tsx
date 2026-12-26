@@ -32,8 +32,10 @@ interface Props {
   toggles: Toggle[];
   ownToggles?: Toggle[];
   ownSlot?: ReactNode;
+  trailSlot?: ReactNode;
   panelToggles: Toggle[];
   sharedToggles: Toggle[];
+  fiatSlot?: ReactNode;
   addressForm?: { hex: boolean; onChange: (hex: boolean) => void };
 }
 
@@ -85,7 +87,7 @@ function Heading({ children }: { children: ReactNode }) {
   return <h4 className="m-0 text-[10px] uppercase tracking-[0.07em] text-text-muted">{children}</h4>;
 }
 
-export function ViewPanel({ display, labels, labelMode, onLabelModeChange, toggles, ownToggles, ownSlot, panelToggles, sharedToggles, addressForm }: Props) {
+export function ViewPanel({ display, labels, labelMode, onLabelModeChange, toggles, ownToggles, ownSlot, trailSlot, panelToggles, sharedToggles, fiatSlot, addressForm }: Props) {
   return (
     <div className="h-full overflow-y-auto overscroll-contain">
       <PanelSection className="grid gap-4 border-b-0 px-3 py-4">
@@ -122,6 +124,7 @@ export function ViewPanel({ display, labels, labelMode, onLabelModeChange, toggl
           </section>
         )}
         {ownSlot}
+        {trailSlot}
         <section className="grid gap-1.5">
           <Heading>Labels</Heading>
           <Segmented items={labels} value={labelMode} onChange={onLabelModeChange} />
@@ -144,6 +147,12 @@ export function ViewPanel({ display, labels, labelMode, onLabelModeChange, toggl
             </>
           )}
         </section>
+        {fiatSlot && (
+          <section className="grid gap-1.5 border-t border-hairline pt-3">
+            <Heading>Amounts in money</Heading>
+            {fiatSlot}
+          </section>
+        )}
         <section className="grid gap-1.5 border-t border-hairline pt-3">
           <Heading>Panels</Heading>
           <ToggleList toggles={panelToggles} />

@@ -46,7 +46,7 @@ export function withoutTxs(response: GraphResponse, txs: Set<string>): GraphResp
 export interface AssetFlowStats {
   key: string;
   symbol: string;
-  decimals: number;
+  decimals: number | null;
   inflow: bigint;
   outflow: bigint;
   internal: bigint;
@@ -63,6 +63,16 @@ export interface GroupStats {
   firstTime: number | null;
   lastTime: number | null;
   flows: AssetFlowStats[];
+}
+
+export function groupEdges(group: GraphGroup, edges: GraphEdge[]): GraphEdge[] {
+  const members = new Set(group.nodes);
+  const chosen = new Set(group.txs);
+  return edges.filter((edge) => {
+    const ends = edgeEndpoints(edge);
+    return chosen.has(edge.tx_hash.toLowerCase())
+      || (ends !== null && (members.has(ends.from.toLowerCase()) || members.has(ends.to.toLowerCase())));
+  });
 }
 
 export function groupStats(group: GraphGroup, edges: GraphEdge[]): GroupStats {

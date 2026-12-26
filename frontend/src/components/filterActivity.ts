@@ -18,6 +18,7 @@ export function getFilterActivity(
   if (filters.minEth !== DEFAULT_FILTERS.minEth) {
     labels.push(`Min flow ≥ ${formatCompact(filters.minEth)} ${nativeSymbol()}`);
   }
+  if (filters.minFiat) labels.push(`Transfers ≥ ${filters.minFiat.value} ${filters.minFiat.currency}`);
   if (filters.showNative !== DEFAULT_FILTERS.showNative) {
     labels.push(`${nativeSymbol()} transfers ${filters.showNative ? 'shown' : 'hidden'}`);
   }
@@ -36,6 +37,8 @@ export function getFilterActivity(
           : 'Contract calls hidden',
     );
   }
+  if (!filters.showApprovals) labels.push('Approvals hidden');
+  if (!filters.showSystem) labels.push('Network operations hidden');
   if (!filters.showDeployments) labels.push('Deployments hidden');
   if (!filters.showFailed) labels.push('Reverted hidden');
   if (filters.hideSelfLoops) labels.push('Self transfers hidden');

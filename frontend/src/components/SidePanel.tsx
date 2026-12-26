@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 
 import type { GraphRoot } from '../api/types';
 import type { IpWalletLink } from '../api/tls';
@@ -33,6 +33,8 @@ import { displayAddress, nativeSymbol } from '../lib/chain';
 import { BlockSpanText } from './BlockSpanText';
 import { CopyAddress } from './CopyAddress';
 import { addressName } from '../lib/labelDisplay';
+import { parseFloor, useFiat } from '../lib/fiat';
+import { CurrencySelect, Fiat, FiatTotal } from './Fiat';
 
 export interface LabelFetchAction {
   selected: number;
@@ -68,6 +70,7 @@ export const WORKSPACE_TITLES: Record<WorkspacePanel, string> = {
 interface Props {
   panel: WorkspacePanel;
   model: GraphModel;
+  innerUnknown?: number;
   roots: GraphRoot[];
   maxDepth: number;
   filters: GraphFilters;
@@ -113,6 +116,7 @@ function ethToSlider(eth: number): number {
 export function WorkspacePanelBody({
   panel,
   model,
+  innerUnknown = 0,
   roots,
   maxDepth,
   filters,
@@ -179,7 +183,7 @@ export function WorkspacePanelBody({
         />
       );
     case 'legend': {
-      const counts = { eoa: 0, contract: 0, root: 0 };
+      const counts = { eoa: 0, contract: 0, swap: 0, root: 0 };
       for (const node of model.nodes) {
         counts[node.kind] += 1;
         if (node.root) counts.root += 1;
@@ -193,7 +197,7 @@ export function WorkspacePanelBody({
       );
     }
     case 'stats':
-      return <StatsPanel model={model} />;
+      return <StatsPanel model={model} innerUnknown={innerUnknown} />;
     case 'tls':
       return (
         <TlsPanel
@@ -382,7 +386,9 @@ function FiltersPanel({ filters, onFiltersChange, model, search, onSearchChange,
         <Checkbox checked={filters.showTokens} onChange={(event) => patch({ showTokens: event.target.checked })}>Token transfers</Checkbox>
         <Checkbox checked={filters.showSwaps} onChange={(event) => patch({ showSwaps: event.target.checked })}>Swaps</Checkbox>
         <Checkbox checked={filters.showCalls} onChange={(event) => patch({ showCalls: event.target.checked })}>Contract calls</Checkbox>
-        <Checkbox checked={filters.showDeployments} onChange={(event) => patch({ showDeployments: event.target.checked })}>Deployments</Checkbox>
+        <Checkbox checked={filters.showApprovals} onChange={(event) => patch({ showApprovals: event.target.checked })}>Approvals to spend tokens</Checkbox>
+        <Checkbox checked={filters.showDeployments} onChange={(event) => patch({ showDeployments: event.target.checked })}>Contract creation</Checkbox>
+        <Checkbox checked={filters.showSystem} onChange={(event) => patch({ showSystem: event.target.checked })}>Network operations: energy, staking</Checkbox>
         <Checkbox checked={filters.showFailed} onChange={(event) => patch({ showFailed: event.target.checked })}>Reverted transactions</Checkbox>
         <Checkbox checked={!filters.hideSelfLoops} onChange={(event) => patch({ hideSelfLoops: !event.target.checked })}>Self transfers</Checkbox>
       </FilterGroup>
@@ -395,6 +401,7 @@ function FiltersPanel({ filters, onFiltersChange, model, search, onSearchChange,
           </div>
           <RangeInput id="f-min" min={0} max={100} step={1} value={ethToSlider(filters.minEth)} onChange={(event) => patch({ minEth: sliderToEth(Number(event.target.value)) })} />
         </div>
+        <FiatFloorFilter filters={filters} model={model} onChange={(minFiat) => patch({ minFiat })} />
         <div className="mt-2 grid gap-[6px]">
           <label className="text-xs text-text-secondary" htmlFor="f-asset">Only this asset</label>
           <Input id="f-asset" list="f-asset-list" className="w-full font-mono-ui text-xs" value={filters.asset} spellCheck={false} autoComplete="off" placeholder="USDT, 0x… or empty for all" onChange={(event) => patch({ asset: event.target.value })} />
@@ -447,10 +454,44 @@ function FiltersPanel({ filters, onFiltersChange, model, search, onSearchChange,
       </FilterGroup>
 
       <div className="mt-4 flex flex-wrap items-center gap-1">
-        <Button variant="ghost" onClick={() => patch({ showNative: true, showTokens: true, showSwaps: false, showCalls: false, showDeployments: false, minEth: 0 })}>Transfers only</Button>
+        <Button variant="ghost" onClick={() => patch({ showNative: true, showTokens: true, showSwaps: false, showCalls: false, showApprovals: false, showSystem: false, showDeployments: false, minEth: 0, minFiat: null })}>Transfers only</Button>
         <Button variant="ghost" onClick={onResetFilters}>Reset filters</Button>
       </div>
     </PanelSection>
+  );
+}
+
+function FiatFloorFilter({ filters, model, onChange }: { filters: GraphFilters; model: GraphModel; onChange: (next: GraphFilters['minFiat']) => void }) {
+  const { offered, settings } = useFiat();
+  const [draft, setDraft] = useState(filters.minFiat?.value ?? '');
+  const [currency, setCurrency] = useState(filters.minFiat?.currency ?? (settings.currency || 'USD'));
+  const [applied, setApplied] = useState(filters.minFiat);
+  if (applied !== filters.minFiat) {
+    setApplied(filters.minFiat);
+    if (filters.minFiat?.value !== parseFloor({ value: draft, currency })?.value) setDraft(filters.minFiat?.value ?? '');
+    if (filters.minFiat) setCurrency(filters.minFiat.currency);
+  }
+  if (!offered?.enabled && !filters.minFiat) return null;
+  const change = (value: string, code: string) => {
+    setDraft(value);
+    setCurrency(code);
+    onChange(parseFloor({ value, currency: code }));
+  };
+  return (
+    <div className="mt-2 grid gap-[6px]">
+      <label className="text-xs text-text-secondary" htmlFor="f-fiat">Transfers worth at least</label>
+      <div className="grid grid-cols-[minmax(0,1fr)_84px] gap-1.5">
+        <Input id="f-fiat" className="h-8 text-xs" inputMode="decimal" autoComplete="off" placeholder="Any" value={draft} onChange={(event) => change(event.target.value.trim().replace(',', '.'), currency)} />
+        <CurrencySelect off={false} value={currency} onChange={(code) => change(draft, code)} />
+      </div>
+      {filters.minFiat && (
+        <p className="m-0 text-[11px] leading-snug text-text-muted">
+          {model.stats.unpricedTxs > 0
+            ? `${formatCount(model.stats.unpricedTxs)} transfers without a reliable price are kept on the graph`
+            : 'Valued at the time of the transaction. Swaps and contract calls are not affected.'}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -484,8 +525,9 @@ function Stepper({ id, label, value, min, max, format, onChange }: {
   );
 }
 
-function StatsPanel({ model }: { model: GraphModel }) {
+function StatsPanel({ model, innerUnknown }: { model: GraphModel; innerUnknown: number }) {
   const { stats } = model;
+  const edges = useMemo(() => model.links.flatMap((link) => link.txs), [model]);
   return (
     <PanelSection className="border-b-0 p-4">
       <StatGrid>
@@ -498,14 +540,20 @@ function StatsPanel({ model }: { model: GraphModel }) {
         <div><dt>Token transfers</dt><dd>{formatCount(stats.tokenTransfers)}</dd></div>
         <div><dt>Swaps</dt><dd>{formatCount(stats.swaps)}</dd></div>
         <div><dt>Contract calls</dt><dd>{formatCount(stats.calls)}</dd></div>
+        {stats.approvals > 0 && <div><dt>Approvals to spend tokens</dt><dd>{formatCount(stats.approvals)}</dd></div>}
+        {stats.deployments > 0 && <div><dt>Contract creation</dt><dd>{formatCount(stats.deployments)}</dd></div>}
+        {stats.systemActions > 0 && <div><dt>Network operations</dt><dd>{formatCount(stats.systemActions)}</dd></div>}
         <div><dt>Blocks</dt><dd>{stats.minBlock ? <BlockSpanText from={stats.minBlock} to={stats.maxBlock} /> : '—'}</dd></div>
         <div><dt>First tx</dt><dd>{formatTimestamp(stats.firstSeen)}</dd></div>
         <div><dt>Last tx</dt><dd>{formatTimestamp(stats.lastSeen)}</dd></div>
         {stats.failedTxs > 0 && <div><dt>Reverted</dt><dd>{formatCount(stats.failedTxs)} tx</dd></div>}
+        {innerUnknown > 0 && <div title="The nodes did not give the inner transfers of these transactions, so the graph may miss money contracts sent on. Build the graph again later"><dt>Inner transfers unknown</dt><dd className="text-critical">{formatCount(innerUnknown)} tx</dd></div>}
+        {stats.unpricedTxs > 0 && <div><dt>Kept without a price</dt><dd>{formatCount(stats.unpricedTxs)} tx</dd></div>}
         {stats.hiddenTxs > 0 && <div><dt>Filtered out</dt><dd>{formatCount(stats.hiddenTxs)} tx</dd></div>}
       </MetaList>
       <div className="mt-4 border-t border-hairline pt-4">
         <PanelTitle>Assets moved · {formatCount(stats.assets.length)}</PanelTitle>
+        <div className="mb-3"><FiatTotal label="Estimated value moved" edges={edges} /></div>
         {stats.assets.length === 0 ? (
           <p className="m-0 text-xs text-text-muted">No assets match the current filters.</p>
         ) : (
@@ -514,7 +562,10 @@ function StatsPanel({ model }: { model: GraphModel }) {
               <div className="flex items-center gap-2 text-xs" key={flow.key} title={flow.native ? nativeSymbol() : flow.key}>
                 <Dot tone={flow.native ? 'focus' : 'token'} />
                 <span className="max-w-[92px] overflow-hidden text-ellipsis whitespace-nowrap font-mono-ui">{assetLabel(flow)}</span>
-                <span className="ml-auto tabular-nums">{formatUnits(flow.amount, flow.decimals)}</span>
+                <span className="ml-auto grid text-right tabular-nums">
+                  {formatUnits(flow.amount, flow.decimals)}
+                  <Fiat edges={edges} asset={flow.key} />
+                </span>
                 <span className="min-w-14 text-right tabular-nums text-text-muted">{formatCount(flow.count)} tx</span>
               </div>
             ))}
@@ -526,7 +577,7 @@ function StatsPanel({ model }: { model: GraphModel }) {
 }
 
 function LegendPanel({ counts, showLabels, onShowLabelsChange }: {
-  counts: Record<'eoa' | 'contract' | 'root', number>;
+  counts: Record<'eoa' | 'contract' | 'swap' | 'root', number>;
   showLabels: boolean;
   onShowLabelsChange: (show: boolean) => void;
 }) {
@@ -537,13 +588,26 @@ function LegendPanel({ counts, showLabels, onShowLabelsChange }: {
         <LegendRow kind="eoa" label="Wallet (EOA)" count={counts.eoa} />
         <LegendRow kind="contract" label="Contract" count={counts.contract} square />
         <div className="flex items-center gap-[9px] text-xs text-text-secondary">
+          <span className="mx-[2px] size-2 flex-none rotate-45 bg-series-swap" aria-hidden="true" />
+          <span>Swap, one transaction</span><span className="ml-auto tabular-nums text-text-muted">{formatCount(counts.swap)}</span>
+        </div>
+        <div className="flex items-center gap-[9px] text-xs text-text-secondary">
+          <span className="size-3 flex-none bg-series-bridge [clip-path:polygon(25%_5%,75%_5%,100%_50%,75%_95%,25%_95%,0_50%)]" aria-hidden="true" />
+          <span>Bridge to other chains</span>
+        </div>
+        <div className="flex items-center gap-[9px] text-xs text-text-secondary">
           <span className="size-3 flex-none rounded-full border-[1.5px] border-text-muted" aria-hidden="true" />
           Investigation root<span className="ml-auto tabular-nums text-text-muted">{formatCount(counts.root)}</span>
         </div>
       </div>
       <div className="mt-4 grid gap-2.5 border-t border-hairline pt-4">
         <div className="flex items-center gap-[9px] text-xs text-text-secondary"><span className="h-[3px] w-[14px] flex-none rounded-[2px] bg-series-token" aria-hidden="true" />Token transfer edge</div>
+        <div className="flex items-center gap-[9px] text-xs text-text-secondary"><span className="h-[3px] w-[14px] flex-none rounded-[2px] bg-series-bridge" aria-hidden="true" />Transfer through a bridge</div>
         <div className="flex items-center gap-[9px] text-xs text-text-secondary"><span className="h-[3px] w-[14px] flex-none rounded-[2px] bg-[repeating-linear-gradient(90deg,var(--edge)_0_4px,transparent_4px_7px)]" aria-hidden="true" />Contract call edge</div>
+        <LegendLine tone="bg-series-contract" line={4} step={7}>Contract creation</LegendLine>
+        <LegendLine tone="bg-series-approval" line={4} step={7}>Approval to spend tokens</LegendLine>
+        <LegendLine tone="bg-edge" line={2} step={5}>Network operation: energy, staking</LegendLine>
+        <LegendLine tone="bg-edge" line={3} step={10}>Failed, no money moved</LegendLine>
       </div>
       <div className="mt-4 border-t border-hairline pt-3">
         <Checkbox checked={showLabels} onChange={(event) => onShowLabelsChange(event.target.checked)}>
@@ -552,6 +616,14 @@ function LegendPanel({ counts, showLabels, onShowLabelsChange }: {
       </div>
       <p className="mb-0 mt-4 text-[11px] leading-relaxed text-text-muted">Arrows point from sender to receiver. Node size represents turnover, counterparties and transaction count. Edge width represents flow and transaction count.</p>
     </PanelSection>
+  );
+}
+
+function LegendLine({ tone, line, step, children }: { tone: string; line: number; step: number; children: string }) {
+  return (
+    <div className="flex items-center gap-[9px] text-xs text-text-secondary">
+      <span className={cx('h-[3px] w-[14px] flex-none', tone)} style={{ maskImage: `repeating-linear-gradient(90deg, #000 0 ${line}px, transparent ${line}px ${step}px)` }} aria-hidden="true" />{children}
+    </div>
   );
 }
 

@@ -24,8 +24,23 @@ const FAILURES_BEFORE_GIVING_UP: usize = 3;
 const COOLDOWNS_BEFORE_GIVING_UP: usize = 3;
 const SAVE_EVERY: usize = 25;
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Found {
+    pub labels: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+impl From<Vec<String>> for Found {
+    fn from(labels: Vec<String>) -> Self {
+        Self {
+            labels,
+            warnings: Vec::new(),
+        }
+    }
+}
+
 pub enum Answer {
-    Labels(Vec<String>),
+    Labels(Found),
     Cooldown(Duration),
     Rejected,
     Failed,
@@ -49,9 +64,25 @@ pub trait LabelFetcher: Send + Sync {
 #[derive(Clone, Serialize, Deserialize)]
 struct Entry {
     labels: Vec<String>,
+    #[serde(default)]
+    warnings: Vec<String>,
     at: u64,
     #[serde(default)]
     revision: u32,
+}
+
+impl Entry {
+    fn labels(&self, source: &str) -> impl Iterator<Item = AddressLabel> {
+        let named = self
+            .labels
+            .iter()
+            .map(|value| AddressLabel::new(value.clone(), source.to_owned()));
+        let warned = self
+            .warnings
+            .iter()
+            .map(|value| AddressLabel::warning(value.clone(), source.to_owned()));
+        named.chain(warned)
+    }
 }
 
 #[derive(Default)]
@@ -87,7 +118,7 @@ fn now() -> u64 {
         .unwrap_or_default()
 }
 
-fn load(name: &str, revision: u32, path: &PathBuf) -> HashMap<EthAddress, Entry> {
+fn load(name: &str, path: &PathBuf) -> HashMap<EthAddress, Entry> {
     let raw = match std::fs::read_to_string(path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return HashMap::new(),
@@ -105,7 +136,6 @@ fn load(name: &str, revision: u32, path: &PathBuf) -> HashMap<EthAddress, Entry>
     };
     let stored: HashMap<EthAddress, Entry> = parsed
         .into_iter()
-        .filter(|(_, entry)| !entry.labels.is_empty() || entry.revision >= revision)
         .filter_map(|(address, entry)| Some((EthAddress::from_str(&address).ok()?, entry)))
         .collect();
     tracing::info!("loaded the {name} labels of {} addresses", stored.len());
@@ -141,7 +171,7 @@ impl OnlineLabels {
     ) -> Self {
         let store = path
             .as_ref()
-            .map(|path| load(fetcher.name(), fetcher.revision(), path))
+            .map(|path| load(fetcher.name(), path))
             .unwrap_or_default();
         Self {
             shared: Arc::new(Shared {
@@ -157,6 +187,22 @@ impl OnlineLabels {
                 progress: Mutex::new(RefetchProgress::default()),
             }),
         }
+    }
+
+    pub fn refresh_outdated(&self) -> usize {
+        let revision = self.shared.fetcher.revision();
+        let mut outdated: Vec<(bool, EthAddress)> = self
+            .shared
+            .entries()
+            .iter()
+            .filter(|(_, entry)| entry.revision < revision)
+            .map(|(address, entry)| (entry.labels.is_empty(), *address))
+            .collect();
+        outdated.sort_by_key(|(empty, _)| *empty);
+        let count = outdated.len();
+        let addresses = outdated.into_iter().map(|(_, address)| address).collect();
+        self.shared.enqueue(addresses, false);
+        count
     }
 }
 
@@ -177,9 +223,10 @@ impl Shared {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn remember(&self, address: EthAddress, labels: Vec<String>) {
+    fn remember(&self, address: EthAddress, found: Found) {
         let entry = Entry {
-            labels,
+            labels: found.labels,
+            warnings: found.warnings,
             at: now(),
             revision: self.fetcher.revision(),
         };
@@ -246,10 +293,16 @@ impl Shared {
     fn enqueue(self: &Arc<Self>, addresses: Vec<EthAddress>, force: bool) {
         let fresh: Vec<EthAddress> = {
             let store = self.entries();
+            let revision = self.fetcher.revision();
+            let answered = |address: &EthAddress| {
+                store
+                    .get(address)
+                    .is_some_and(|entry| entry.revision >= revision)
+            };
             let mut seen = HashSet::new();
             addresses
                 .into_iter()
-                .filter(|address| seen.insert(*address) && (force || !store.contains_key(address)))
+                .filter(|address| seen.insert(*address) && (force || !answered(address)))
                 .collect()
         };
 
@@ -485,8 +538,7 @@ impl LabelProvider for OnlineLabels {
                 continue;
             };
             let found = labels.entry(*address).or_default();
-            for tag in &entry.labels {
-                let label = AddressLabel::new(tag.clone(), shared.name().to_owned());
+            for label in entry.labels(shared.name()) {
                 if !found.contains(&label) {
                     found.push(label);
                 }
@@ -508,10 +560,11 @@ impl LabelProvider for OnlineLabels {
         let shared = &self.shared;
         let mut stored = shared.inner.stored();
         stored.extend(shared.entries().iter().flat_map(|(address, entry)| {
-            entry.labels.iter().map(|value| StoredLabel {
+            entry.labels(shared.name()).map(|label| StoredLabel {
                 address: *address,
-                value: value.clone(),
-                source: shared.name().to_owned(),
+                value: label.value().to_owned(),
+                source: label.source().to_owned(),
+                warning: label.is_warning(),
                 fetched_at: Some(entry.at),
             })
         }));
@@ -597,8 +650,8 @@ mod tests {
         async fn fetch(&self, _address: &EthAddress) -> Answer {
             self.asked.fetch_add(1, Ordering::Relaxed);
             match self.mood {
-                Mood::Labeled => Answer::Labels(vec!["Binance".to_owned()]),
-                Mood::Empty => Answer::Labels(Vec::new()),
+                Mood::Labeled => Answer::Labels(vec!["Binance".to_owned()].into()),
+                Mood::Empty => Answer::Labels(Found::default()),
                 Mood::Refused => Answer::Rejected,
                 Mood::Silent => Answer::Failed,
             }
@@ -810,14 +863,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_empty_answer_of_an_older_revision_is_asked_again() {
+    async fn answers_of_an_older_revision_are_shown_until_they_are_asked_again() {
         let directory = std::env::temp_dir().join(format!("online-revision-{}", now()));
         let path = directory.join("scripted.json");
         let wanted = addresses(2);
 
         let first = provider(scripted(Mood::Empty), Some(path.clone()));
-        first.shared.remember(wanted[0], Vec::new());
-        first.shared.remember(wanted[1], vec!["Binance".to_owned()]);
+        first.shared.remember(wanted[0], Found::default());
+        first
+            .shared
+            .remember(wanted[1], vec!["Binance".to_owned()].into());
         first.shared.persist().await;
 
         let fetcher = scripted(Mood::Empty);
@@ -827,9 +882,40 @@ mod tests {
             Some(path),
             Arc::new(Nothing),
         );
+        assert_eq!(second.stored().len(), 1);
+        assert_eq!(second.refresh_outdated(), 2);
+        settle(&second).await;
+        assert_eq!(fetcher.asked.load(Ordering::Relaxed), 2);
+        assert!(second.stored().is_empty());
+        assert_eq!(second.refresh_outdated(), 0);
         second.fetch(request(wanted, false)).await.expect("started");
         settle(&second).await;
-        assert_eq!(fetcher.asked.load(Ordering::Relaxed), 1);
+        assert_eq!(fetcher.asked.load(Ordering::Relaxed), 2);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[tokio::test]
+    async fn a_warning_is_served_apart_from_the_names_and_survives_a_restart() {
+        let directory = std::env::temp_dir().join(format!("online-warnings-{}", now()));
+        let path = directory.join("scripted.json");
+        let address = EthAddress::from([9; 20]);
+
+        let first = provider(scripted(Mood::Labeled), Some(path.clone()));
+        let found = Found {
+            labels: vec!["Shop".to_owned()],
+            warnings: vec!["Suspicious".to_owned()],
+        };
+        first.shared.remember(address, found);
+        first.shared.persist().await;
+
+        let second = provider(scripted(Mood::Labeled), Some(path));
+        let labels = second.fetch_labels_for(&[address]).await.expect("labels");
+        let seen: Vec<(&str, bool)> = labels[&address]
+            .iter()
+            .map(|label| (label.value(), label.is_warning()))
+            .collect();
+        assert_eq!(seen, vec![("Shop", false), ("Suspicious", true)]);
+        assert!(second.stored().iter().any(|label| label.warning));
         let _ = std::fs::remove_dir_all(directory);
     }
 
@@ -840,7 +926,9 @@ mod tests {
         let address = EthAddress::from([7; 20]);
 
         let first = provider(scripted(Mood::Labeled), Some(path.clone()));
-        first.shared.remember(address, vec!["Binance".to_owned()]);
+        first
+            .shared
+            .remember(address, vec!["Binance".to_owned()].into());
         first.shared.persist().await;
 
         let fetcher = scripted(Mood::Labeled);

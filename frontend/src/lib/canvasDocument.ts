@@ -3,6 +3,8 @@ import type { Annotation } from '../graph/annotations';
 import type { LabelMode } from '../graph/draw';
 import { DEFAULT_FILTERS, type GraphFilters, type NodePosition } from '../graph/model';
 import type { BlockSpan } from './blockRange';
+import { parseFloor } from './fiat';
+import { MAX_STOPS } from './trail';
 import { parseGroups, type GraphGroup } from './groups';
 
 export const CANVAS_KIND = 'ledgerscope.canvas';
@@ -29,6 +31,7 @@ export interface CanvasDocument {
   hidden_txs: string[];
   groups: GraphGroup[];
   dimmed: string[];
+  path: string[];
   annotations: Annotation[];
   positions: Record<string, SavedPosition>;
   graph: GraphResponse | null;
@@ -48,6 +51,7 @@ export interface CanvasState {
   hiddenTxs: Set<string>;
   groups: GraphGroup[];
   dimmed: Set<string>;
+  path: string[];
   annotations: Annotation[];
   positions: Map<string, NodePosition>;
   graph: GraphResponse | null;
@@ -81,6 +85,7 @@ export function toDocument(state: CanvasState, withGraph = true): CanvasDocument
     hidden_txs: [...state.hiddenTxs],
     groups: state.groups,
     dimmed: [...state.dimmed],
+    path: state.path,
     annotations: state.annotations,
     positions,
     graph: withGraph ? state.graph : null,
@@ -102,6 +107,7 @@ export function fingerprint(state: CanvasState): string {
     hiddenTxs: [...state.hiddenTxs].sort(),
     groups: state.groups,
     dimmed: [...state.dimmed].sort(),
+    path: state.path,
     annotations: state.annotations,
     trace: state.trace
       ? [state.trace.nodes.length, state.trace.edges.length, state.trace.taint?.flows.length, state.trace.taint?.seeds, state.trace.taint?.direction]
@@ -216,13 +222,14 @@ export function parseDocument(raw: unknown): CanvasDocument {
     roots: raw.roots,
     selection: raw.selection,
     ranges: Array.isArray(raw.ranges) && raw.ranges.length > 0 && raw.ranges.every(isSpan) ? raw.ranges : [raw.selection],
-    filters: isObject(raw.filters) ? { ...DEFAULT_FILTERS, ...(raw.filters as Partial<GraphFilters>) } : DEFAULT_FILTERS,
+    filters: isObject(raw.filters) ? { ...DEFAULT_FILTERS, ...(raw.filters as Partial<GraphFilters>), minFiat: parseFloor(raw.filters.minFiat) } : DEFAULT_FILTERS,
     label_mode: (typeof raw.label_mode === 'string' ? raw.label_mode : 'auto') as LabelMode,
     show_flow: raw.show_flow !== false,
     removed: Array.isArray(raw.removed) ? raw.removed.filter((id): id is string => typeof id === 'string') : [],
     hidden_txs: Array.isArray(raw.hidden_txs) ? raw.hidden_txs.filter((hash): hash is string => typeof hash === 'string') : [],
     groups: parseGroups(raw.groups),
     dimmed: Array.isArray(raw.dimmed) ? raw.dimmed.filter((id): id is string => typeof id === 'string') : [],
+    path: Array.isArray(raw.path) ? raw.path.filter((id): id is string => typeof id === 'string' && id.length <= 64).slice(0, MAX_STOPS) : [],
     annotations: parseAnnotations(raw.annotations),
     positions,
     graph: isGraph(raw.graph) ? raw.graph : null,

@@ -4,6 +4,58 @@ EVM and Tron transaction analysis: address graph, labels and actor classificatio
 
 ![Entity view: registry entities, their wallets and money flows on a Tron investigation canvas](docs/images/entity-view.png)
 
+## External APIs
+
+Everything Ledgerscope talks to outside your own machine. All calls are made by `web-api`; the browser only calls `web-api`, and the explorer links open when you click them. Answers are treated as untrusted input. Outgoing requests go through `PROXY` when it is set.
+
+"Sends" is what the other side learns: anyone running one of these services can see which addresses, transactions or blocks you are looking at.
+
+### Blockchain nodes
+
+| Service | Used for | Calls | Sends | Key and limits |
+|---|---|---|---|---|
+| Ethereum and L2 RPC nodes: public ones from Chainlist, built-in `ethereum-rpc.publicnode.com`, `eth.drpc.org`, `eth.llamarpc.com`, `1rpc.io` and testnet nodes, plus your own | Blocks, transactions and logs, contract kind, token names, pool checks, inner ETH transfers, raw data archive | `eth_getBlockByNumber`, `eth_getBlockReceipts`, `eth_blockNumber`, `eth_chainId`, `eth_call`, `eth_getCode`, `eth_getTransactionReceipt`, `debug_traceTransaction`, `debug_traceBlockByNumber` (archive with traces); the node survey also tries `eth_getLogs`, `eth_getBalance`, `debug_traceCall`, `trace_call` | Block numbers, contract addresses, transaction hashes | No key for public nodes. `rpc.rps` (15 per second per node), nodes that fail or limit are slowed down and rotated |
+| Tron HTTP nodes: `api.trongrid.io`, `tron-rpc.publicnode.com`, `tron.publicnode.com`, `tron.api.pocket.network`, `api.tronstack.io`; testnets on `nile.trongrid.io` and `api.shasta.trongrid.io`; plus Chainlist and your own | The same for Tron, inner TRX transfers, TRC-10 names | `wallet/getblock`, `getblockbynum`, `gettransactioninfobyblocknum`, `gettransactioninfobyid`, `triggerconstantcontract`, `getcontract`, `getassetissuebyid` | Block numbers, contract addresses, transaction hashes | Optional `TRONGRID_RPC_API_KEY` (falls back to `TRONGRID_API_KEY`), sent only to the TronGrid host. Same `rpc.rps` |
+| [Chainlist](https://chainlist.org/rpcs.json) | List of networks and their public nodes | One GET of `rpcs.json`, kept in `cache/chainlist.json` | Nothing | No key. Off with `RPC_CHAINLIST=false` |
+| [AWS public blockchain data](https://registry.opendata.aws/aws-public-blockchain/) | Bulk history of Ethereum mainnet instead of thousands of RPC calls | S3 listing and ranged downloads of daily parquet files: transactions, logs, blocks, traces | Dates | No key. Needs the `aws-public` cargo feature; off with `AWS_PUBLIC=false`. Files stay in `cache/aws-public` for `keep_days` |
+
+Inner transfers of the native coin: logs do not say who a contract sent ETH or TRX to, so these transfers are read from the node, once per transaction, and stored in the ClickHouse table `native_moves`. On Tron they come as `internal_transactions` in `gettransactioninfobyid`; on Ethereum from `debug_traceTransaction` with `callTracer`. Every successful contract call is asked about, except plain token transfers and approvals. `GRAPH_INNER_TRANSFERS=false` limits this to swaps that unwrap WETH or WTRX, carry a native amount or go through a pool of the native coin; graphs then build faster but miss other inner transfers. Nodes that leave this data out are skipped: a Tron node is checked once with a transaction known to have inner calls. If none has it, nothing is guessed: the swap stays unfolded and the number of such transactions is shown in the graph statistics. After five failures in a row the chain is not asked again for a minute.
+
+### Address activity
+
+| Service | Used for | Calls | Sends | Key and limits |
+|---|---|---|---|---|
+| [TronGrid](https://developers.tron.network/) | When a Tron address was active, to pick a block range | `v1/accounts/{address}/transactions`, `.../transactions/trc20`, `wallet/getblock` | The address | Works without a key, `TRONGRID_API_KEY` raises the limits |
+| [Etherscan API v2](https://docs.etherscan.io/) | The same for EVM chains | `api.etherscan.io/v2/api`: `txlist`, `txlistinternal`, `tokentx`, `getblocknobytime` | The address | `ETHERSCAN_API_KEY` is required, without it the feature is off for EVM |
+
+Both are off with `SCREENER_ENABLED=false` and read at most `SCREENER_MAX_EVENTS` events.
+
+### Labels
+
+| Service | Used for | Calls | Sends | Key and limits |
+|---|---|---|---|---|
+| [Tronscan](https://docs.tronscan.org/) | Public names and warnings of Tron addresses | `apilist.tronscanapi.com`: `api/account/tag`, then `api/contract` if the first gave no name | The address | `TRONSCAN_API_KEY` is required, `TRONSCAN_RPS` (2) |
+| [CryptoLabel](https://cryptolabel.io/) | Names of Ethereum mainnet and Tron addresses | `cryptolabel.io/api/v1/address/{chain}/{address}` | The address | `CRYPTOLABEL_API_KEY` is required, `CRYPTOLABEL_RPS` (2) |
+
+Addresses are asked about when you start label loading, or for the whole canvas if automatic loading is on. Answers are cached in `cache/labels`; when the way Tronscan answers are read changes, the cached Tron addresses are asked about again at startup. Every label keeps the name of its source.
+
+### Prices and exchange rates
+
+For display and reports only; tracing never uses them.
+
+| Service | Used for | Calls | Sends | Key and limits |
+|---|---|---|---|---|
+| [DefiLlama](https://defillama.com/docs/api) | Token and coin prices in USD at transaction time | `coins.llama.fi/batchHistorical` | Token contracts and times | No key |
+| [CoinGecko](https://docs.coingecko.com/) | Fills in what DefiLlama does not have, last 364 days | `api/v3/coins/.../market_chart/range` | Token contracts and time ranges | `COINGECKO_API_KEY` (demo key) is required, otherwise unused |
+| [European Central Bank](https://data.ecb.europa.eu/help/api/overview) | Daily rates: USD, EUR, CHF, CNY and others | `data-api.ecb.europa.eu/service/data/EXR` | Currency and dates | No key |
+| [Bank of Russia](https://www.cbr.ru/development/SXML/) | Daily rates: RUB, KZT, UAH, AED and others | `cbr.ru/scripts/XML_dynamic.asp` | Currency and dates | No key |
+
+Prices and rates are stored in ClickHouse and not asked for twice. Everything here is off with `PRICES_ENABLED=false`.
+
+### Links only
+
+Etherscan and its sister explorers, Snowtrace, Tronscan and Arkham are opened from the menus as ordinary links. No Arkham API is used.
+
 ## TODO: tracer (swaps, DEX, labels)
 
 Context: analysis of a LedgerScope export (Ethereum, blocks 26306142–26323955). The export only contains ERC-20 transfers and failed calls, so swaps and protocols have to be reconstructed by us. The export is capped at 20,000 transactions (~55% of the range covered).
@@ -56,10 +108,10 @@ Context: analysis of a LedgerScope export (Ethereum, blocks 26306142–26323955)
 
 ### 1. Data (do this first)
 
-- [ ] Native ETH via traces (`trace_block` / `debug_traceTransaction`)
+- [ ] Native ETH via traces (`trace_block` / `debug_traceTransaction`) (partial: read per transaction and shown as separate transfers; the index does not find an address that only received inner transfers)
 - [ ] Transaction metadata: `tx.from`, `tx.to`, selector from input, gas, nonce, `logIndex`
 - [ ] WETH `Deposit` / `Withdrawal` (wrap/unwrap)
-- [ ] USD prices at block time
+- [x] Amounts in the currency each user picks, at transaction time: DefiLlama prices (CoinGecko as an optional second source), ECB and Bank of Russia rates; an estimate for display and reports, never used by tracing
 - [x] Source: own Erigon/Reth, RPC provider or BigQuery `crypto_ethereum.logs` / `traces` (currently: pool of public and own RPCs + AWS public dataset)
 
 ### 2. Swap decoders
@@ -69,6 +121,7 @@ Context: analysis of a LedgerScope export (Ethereum, blocks 26306142–26323955)
 - [x] Uniswap v2 + Sushi and forks (`Swap`, verify via `factory` / `getPair`)
 - [x] Uniswap v3 (`Swap`, `factory.getPool`)
 - [x] Uniswap v4 (PoolManager `0x000000000004444c5dc75cb358380d2e3de08a90`, `Swap`, pool by `id`, key read from the v4 PositionManager `poolKeys` and checked against the `id` hash)
+- [x] SunSwap v4 (PoolManager `TVjuTE3V5bMVdpfNhid8kD2v35T2k1u1Br`, `Swap` with a protocol fee, key read from the manager's `poolIdToPoolKey` and checked against the `id` hash)
 - [ ] Uniswap v4 pools unknown to the PositionManager (created directly or only touched by other routers): `poolKeys` returns nothing, so tokens and fee stay unknown and the pool is rechecked once a minute. `Initialize` logs are not an option on public RPCs (`eth_getLogs` ranges from the PoolManager deploy block are rejected, 1000 to 100000 blocks max); needs an archive or keyed RPC, our own index of `Initialize` events, or tokens inferred from the transfers in the swap tx. The PositionManager address (`0xbD216513d74C8cf14cf4747E6AaA6420FF64ee9e`) is not verified against a live node yet: a wrong address only leaves v4 pools unresolved
 - [ ] Curve (`TokenExchange`, `TokenExchangeUnderlying`, MetaRegistry for coin indices)
 - [ ] Balancer v2 (Vault, `Swap`, `poolId`)

@@ -137,6 +137,7 @@ impl LabelTableQuery {
 pub struct ProviderRowResponse {
     value: String,
     source: String,
+    warning: bool,
     fetched_at: Option<u64>,
     evidence: String,
 }
@@ -146,6 +147,7 @@ impl From<&ProviderLabel> for ProviderRowResponse {
         Self {
             value: label.value.clone(),
             source: label.source.clone(),
+            warning: label.warning,
             fetched_at: label.fetched_at,
             evidence: auto_evidence(SourceKind::Provider, &label.source, "", ""),
         }

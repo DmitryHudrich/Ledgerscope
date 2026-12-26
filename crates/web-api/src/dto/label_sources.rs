@@ -41,6 +41,7 @@ pub struct SourcedLabelResponse {
     address: String,
     value: String,
     source: String,
+    warning: bool,
     fetched_at: Option<u64>,
 }
 
@@ -50,6 +51,7 @@ impl SourcedLabelResponse {
             address: address.to_string(),
             value: label.value().to_owned(),
             source: label.source().to_owned(),
+            warning: label.is_warning(),
             fetched_at: None,
         }
     }
@@ -61,6 +63,7 @@ impl From<StoredLabel> for SourcedLabelResponse {
             address: label.address.to_string(),
             value: label.value,
             source: label.source,
+            warning: label.warning,
             fetched_at: label.fetched_at,
         }
     }

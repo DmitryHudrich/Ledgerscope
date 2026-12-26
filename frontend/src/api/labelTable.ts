@@ -21,6 +21,7 @@ export interface LabelTableQuery {
 export interface ProviderRow {
   value: string;
   source: string;
+  warning: boolean;
   fetched_at: number | null;
   evidence: string;
 }

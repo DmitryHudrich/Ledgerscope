@@ -72,6 +72,7 @@ pub(crate) async fn label_table(
                 address: label.address,
                 value: label.value,
                 source: label.source,
+                warning: label.warning,
                 fetched_at: label.fetched_at,
             })
         }));

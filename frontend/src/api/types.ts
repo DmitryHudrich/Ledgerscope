@@ -14,7 +14,7 @@ export type ContractAction =
 
       amount: string;
       token_name: string;
-      decimals: number;
+      decimals: number | null;
     }
   | {
       kind: 'swap';
@@ -25,15 +25,25 @@ export type ContractAction =
       fee: number | null;
       token_in: string;
       symbol_in: string;
-      decimals_in: number;
+      decimals_in: number | null;
       amount_in: string;
       token_out: string;
       symbol_out: string;
-      decimals_out: number;
+      decimals_out: number | null;
       amount_out: string;
       source: { kind: TagSourceKind; name: string; version: number };
     }
-  | { kind: 'other' };
+  | {
+      kind: 'approval';
+      token: string;
+      owner: string;
+      spender: string;
+      amount: string;
+      unlimited: boolean;
+      token_name: string;
+      decimals: number | null;
+    }
+  | { kind: 'other'; method?: string | null; selector?: string | null };
 
 export type Interaction =
   | { kind: 'protocol' }
@@ -43,6 +53,7 @@ export type Interaction =
       to: string;
 
       amount: string;
+      inner?: boolean;
     }
   | {
       kind: 'asset_transfer';
@@ -64,6 +75,16 @@ export type Interaction =
     }
   | { kind: 'contract_deployment'; deployer: string; contract_address: string }
   | {
+      kind: 'swap_leg';
+      from: string;
+      to: string;
+      token: string;
+      symbol: string;
+      decimals: number | null;
+      amount: string;
+      swap: SettledSwap;
+    }
+  | {
       kind: 'contract_interaction';
       interactor: string;
       contract_address: string;
@@ -82,6 +103,7 @@ export interface BlockRangeSpan {
 export interface AddressLabel {
   value: string;
   source: string;
+  warning?: boolean;
 }
 
 export interface GraphNode {
@@ -132,13 +154,38 @@ export interface GraphTag {
   note: string;
 }
 
+export interface SwapParty {
+  address: string;
+  labels: AddressLabel[];
+  contract: boolean;
+}
+
+export interface SettledSwap {
+  tx_hash: string;
+  block_number: number;
+  timestamp: number;
+  payer: SwapParty;
+  token_in: string;
+  symbol_in: string;
+  decimals_in: number | null;
+  amount_in: string;
+  token_out: string;
+  symbol_out: string;
+  decimals_out: number | null;
+  received: Array<{ recipient: SwapParty; amount: string }>;
+  extras?: Array<{ recipient: SwapParty; token: string; symbol: string; decimals: number | null; amount: string }>;
+  protocols: string[];
+}
+
 export interface GraphResponse {
+  swaps?: SettledSwap[];
   nodes: GraphNode[];
   edges: GraphEdge[];
   tags?: GraphTag[];
   span: BlockRangeSpan;
   filled_from_rpc: BlockRangeSpan[];
   truncated: boolean;
+  inner_unknown?: number;
   taint?: TaintInfo;
 }
 

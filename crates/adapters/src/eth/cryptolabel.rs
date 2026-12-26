@@ -5,7 +5,7 @@ use reqwest::{StatusCode, Url};
 use serde_json::Value;
 
 use crate::eth::{
-    online::{Answer, LabelFetcher},
+    online::{Answer, Found, LabelFetcher},
     tron::TRON_MAINNET,
     tronscan::{cooldown_of, shorten},
 };
@@ -95,7 +95,7 @@ impl LabelFetcher for CryptoLabelFetcher {
             StatusCode::OK => {}
             StatusCode::TOO_MANY_REQUESTS => return Answer::Cooldown(cooldown_of(&response)),
             StatusCode::UNAUTHORIZED => return Answer::Rejected,
-            StatusCode::BAD_REQUEST => return Answer::Labels(Vec::new()),
+            StatusCode::BAD_REQUEST => return Answer::Labels(Found::default()),
             status => {
                 tracing::debug!("cryptolabel answered {status}");
                 return Answer::Failed;
@@ -103,7 +103,7 @@ impl LabelFetcher for CryptoLabelFetcher {
         }
 
         match response.json::<Value>().await {
-            Ok(body) => Answer::Labels(labels(&body)),
+            Ok(body) => Answer::Labels(labels(&body).into()),
             Err(_) => Answer::Failed,
         }
     }

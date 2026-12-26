@@ -116,6 +116,25 @@ const RU: Record<string, string> = {
   'These entities carry the same value in an identity field. This is a lead, not a recorded relation.':
     'У этих entity совпадает значение в одном из полей идентификации. Это зацепка, а не записанная связь.',
   'Shared value': 'Совпадающее значение',
+  'Transfers not in the value': 'Переводов вне оценки',
+  'Loss estimate': 'Оценка ущерба',
+  'The chosen addresses are treated as the victims. Counted: what left them for outside addresses, less what those same recipients sent back afterwards. Transfers between the chosen addresses are not counted, so nothing is counted twice. Payments for goods, exchange deposits and swaps look the same on chain: check the list before calling the result a loss.':
+    'Выбранные адреса считаются пострадавшими. Учтено то, что ушло с них на внешние адреса, за вычетом того, что те же получатели потом вернули. Переводы между выбранными адресами не учитываются, поэтому двойного счёта нет. Оплата товаров, пополнение биржи и обмены в блокчейне выглядят так же: проверьте список, прежде чем называть результат ущербом.',
+  'Net outflow at the time of the transactions': 'Чистый отток по ценам на момент транзакций',
+  "Net outflow at today's price": 'Чистый отток по сегодняшней цене',
+  'Net outflow per asset': 'Чистый отток по активам',
+  'Net outflow per address': 'Чистый отток по адресам',
+  'Sent outside': 'Ушло наружу',
+  'Returned by recipients': 'Возвращено получателями',
+  'Transfers out': 'Исходящих',
+  'Transfers back': 'Возвратов',
+  'Price, USD': 'Цена, USD',
+  'Price and rate sources': 'Источники цены и курса',
+  'Estimate note': 'Примечание к оценке',
+  'Price sources': 'Источники цен',
+  'Rate sources': 'Источники курсов',
+  'Rate set by the author': 'Курс, заданный автором',
+  'Values fixed at': 'Оценка зафиксирована',
   none: 'нет',
   Case: 'Дело',
   'Prepared by': 'Подготовил',
@@ -135,8 +154,16 @@ const RU_VALUES: Record<string, string> = {
   ok: 'успешно',
   failed: 'ошибка',
   analyst: 'аналитик',
+  warning: 'предупреждение',
   provider: 'провайдер',
   unattributed: 'без entity',
+  'low confidence, not in totals': 'ненадёжная цена, не в итогах',
+  'no prices for this chain': 'для этой сети нет цен',
+  'no price': 'нет цены',
+  'token decimals unknown': 'неизвестно число знаков токена',
+  'no exchange rate': 'нет курса',
+  'price source did not answer': 'источник цен не ответил',
+  'amount too large': 'слишком большая сумма',
   'hidden from you': 'скрыто от вас',
   'hidden, sensitive': 'скрыто, чувствительные данные',
   'not rated': 'не оценён',
@@ -144,6 +171,8 @@ const RU_VALUES: Record<string, string> = {
   token: 'токен',
   swap: 'обмен',
   call: 'вызов',
+  approval: 'разрешение',
+  system: 'системная операция',
   deployment: 'деплой',
   Organization: 'Организация',
   Person: 'Человек',
@@ -189,7 +218,21 @@ const RU_VALUES: Record<string, string> = {
   touched: 'затронут',
 };
 
+const RU_VALUE_TITLES: Record<string, string> = {
+  'Estimated value': 'Оценка',
+  "Value at today's price": 'По сегодняшней цене',
+  'Rate per USD': 'Курс за 1 USD',
+  'Value in': 'Оценка входящих',
+  'Value out': 'Оценка исходящих',
+  'Value within': 'Оценка внутри набора',
+  'Value back': 'Оценка возвратов',
+  'Net value': 'Чистая оценка',
+  "Net value at today's price": 'Чистая оценка по сегодняшней цене',
+};
+
 const RU_PATTERNS: Array<[RegExp, (...parts: string[]) => string]> = [
+  [/^(.+), ([A-Z]{3})$/, (title, currency) => `${RU_VALUE_TITLES[title] ?? title}, ${currency}`],
+  [/^Values in ([A-Z]{3}) are estimates: .*$/, (currency) => `Суммы в ${currency} оценочные: количество умножено на рыночную цену в USD, ближайшую к моменту транзакции, и на курс того дня. Если в этот день курс не публиковался, взят последний предыдущий. Цены усреднены по биржам и могут отличаться от цены конкретной сделки. Переводы без цены или с ненадёжной ценой посчитаны отдельно и в итоги не входят.`],
   [/^(\d+) values of sensitive fields are hidden\.$/, (n) => `Скрыто значений чувствительных полей: ${n}.`],
   [/^(\d+) entities\.$/, (n) => `Entity в отчёте: ${n}.`],
   [/^Top (\d+) outside counterparties$/, (n) => `Топ-${n} внешних контрагентов`],
@@ -243,7 +286,7 @@ function translateValue(text: string, language: ReportLanguage): string {
   return text;
 }
 
-const VALUE_COLUMNS = new Set(['Facts it rests on', 'Matching data', 'Kind', 'Root', 'Status', 'Type', 'Relation', 'Risk', 'Role', 'Path', 'Method', 'Taint', 'Basis', 'Shared value']);
+const VALUE_COLUMNS = new Set(['Estimate note', 'Facts it rests on', 'Matching data', 'Kind', 'Root', 'Status', 'Type', 'Relation', 'Risk', 'Role', 'Path', 'Method', 'Taint', 'Basis', 'Shared value']);
 
 function localizeTable(table: Table, language: ReportLanguage): Table {
   const translatable = table.columns.map((column) => VALUE_COLUMNS.has(column));

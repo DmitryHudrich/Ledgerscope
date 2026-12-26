@@ -10,6 +10,7 @@ use application::account::{
 use application::registry::SharedTeam;
 use domain::{
     account::{CanvasOpening, LabelAccess, Owner, ShareAccess, TeamId, TeamRole},
+    eth::Currency,
     registry::Scope,
 };
 
@@ -189,7 +190,11 @@ pub struct LoginRequest {
 
 #[derive(Deserialize, ToSchema)]
 pub struct ProfileRequest {
-    pub name: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    #[schema(example = "CHF")]
+    pub currency: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -222,14 +227,22 @@ pub struct MeResponse {
     user: UserResponse,
     teams: Vec<TeamResponse>,
     registry_curator: bool,
+    #[schema(example = "CHF")]
+    currency: Option<String>,
 }
 
 impl MeResponse {
-    pub fn new(user: &User, teams: &[Membership], registry_curator: bool) -> Self {
+    pub fn new(
+        user: &User,
+        teams: &[Membership],
+        registry_curator: bool,
+        currency: Option<Currency>,
+    ) -> Self {
         Self {
             user: user.into(),
             teams: teams.iter().map(TeamResponse::from).collect(),
             registry_curator,
+            currency: currency.map(|currency| currency.to_string()),
         }
     }
 }

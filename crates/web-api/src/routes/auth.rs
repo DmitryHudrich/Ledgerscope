@@ -35,12 +35,14 @@ async fn signed_in(
     status: StatusCode,
 ) -> Result<Response, ApiError> {
     let teams = accounts.teams.list(&session.user).await?;
+    let currency = accounts.auth.currency(&session.user).await?;
     let mut response = (
         status,
         Json(MeResponse::new(
             &session.user,
             &teams,
             accounts.registry.gate.is_curator(&session.user),
+            currency,
         )),
     )
         .into_response();
@@ -194,7 +196,13 @@ pub(crate) async fn me(
     let accounts = accounts(&state)?;
     let teams = accounts.teams.list(&current.user).await?;
     let curator = accounts.registry.gate.is_curator(&current.user);
-    Ok(Json(MeResponse::new(&current.user, &teams, curator)))
+    let currency = accounts.auth.currency(&current.user).await?;
+    Ok(Json(MeResponse::new(
+        &current.user,
+        &teams,
+        curator,
+        currency,
+    )))
 }
 
 #[utoipa::path(
@@ -203,8 +211,8 @@ pub(crate) async fn me(
     tag = "auth",
     request_body = ProfileRequest,
     responses(
-        (status = OK, description = "The renamed account", body = MeResponse),
-        (status = BAD_REQUEST, description = "The name is not acceptable", body = ErrorResponse),
+        (status = OK, description = "The changed account; a field left out stays, an empty currency clears it", body = MeResponse),
+        (status = BAD_REQUEST, description = "The name or the currency is not acceptable", body = ErrorResponse),
     ),
 )]
 pub(crate) async fn update_me(
@@ -214,12 +222,20 @@ pub(crate) async fn update_me(
 ) -> Result<Json<MeResponse>, ApiError> {
     current.session_only()?;
     let accounts = accounts(&state)?;
-    let user = accounts.auth.rename(&current.user, &request.name).await?;
+    if let Some(currency) = &request.currency {
+        accounts.auth.set_currency(&current.user, currency).await?;
+    }
+    let user = match &request.name {
+        Some(name) => accounts.auth.rename(&current.user, name).await?,
+        None => current.user.clone(),
+    };
+    let currency = accounts.auth.currency(&user).await?;
     let teams = accounts.teams.list(&user).await?;
     Ok(Json(MeResponse::new(
         &user,
         &teams,
         accounts.registry.gate.is_curator(&user),
+        currency,
     )))
 }
 

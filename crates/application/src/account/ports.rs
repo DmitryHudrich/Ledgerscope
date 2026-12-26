@@ -8,7 +8,7 @@ use domain::{
         LabelVersionId, LinkId, RpcNodeId, ShareAccess, TeamId, TeamName, TeamRole, UserId,
         VersionKind,
     },
-    eth::EthAddress,
+    eth::{Currency, EthAddress},
     registry::Scope,
 };
 
@@ -35,6 +35,10 @@ pub trait UserStore: Send + Sync {
     async fn by_email(&self, email: &Email) -> Result<Option<User>, io::Error>;
 
     async fn rename(&self, id: UserId, name: &DisplayName) -> Result<(), io::Error>;
+
+    async fn currency(&self, id: UserId) -> Result<Option<Currency>, io::Error>;
+
+    async fn set_currency(&self, id: UserId, currency: Option<Currency>) -> Result<(), io::Error>;
 
     async fn set_password_hash(&self, id: UserId, password_hash: &str) -> Result<(), io::Error>;
 }

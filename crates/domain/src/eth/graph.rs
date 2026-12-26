@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use alloy_primitives::{TxHash, U256};
 
-use crate::eth::{ActorHint, EthAddress, EthReceipt, EthTx, IssuedAsset, Swap};
+use crate::eth::{ActorHint, EthAddress, EthReceipt, EthTx, IssuedAsset, Swap, SwapSettlement};
 
 #[derive(Clone, Debug)]
 pub enum ContractAction {
@@ -11,8 +13,17 @@ pub enum ContractAction {
 
         amount: U256,
     },
+    Approval {
+        token: EthAddress,
+        owner: EthAddress,
+        spender: EthAddress,
+
+        amount: U256,
+    },
     Swap(Swap),
-    Other,
+    Other {
+        selector: Option<[u8; 4]>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -21,11 +32,28 @@ pub struct NativeTransfer {
     to: EthAddress,
 
     amount: U256,
+    inner: bool,
 }
 
 impl NativeTransfer {
     pub fn new(from: EthAddress, to: EthAddress, amount: U256) -> Self {
-        Self { from, to, amount }
+        Self {
+            from,
+            to,
+            amount,
+            inner: false,
+        }
+    }
+
+    pub fn inner(from: EthAddress, to: EthAddress, amount: U256) -> Self {
+        Self {
+            inner: true,
+            ..Self::new(from, to, amount)
+        }
+    }
+
+    pub fn is_inner(&self) -> bool {
+        self.inner
     }
 
     pub fn from(&self) -> &EthAddress {
@@ -52,6 +80,7 @@ impl TryFrom<EthTx> for NativeTransfer {
             from: tx.from,
             to: tx.to.unwrap(),
             amount: tx.amount,
+            inner: false,
         })
     }
 }
@@ -138,8 +167,9 @@ impl InteractionKind {
                 contract_interaction_type,
             } => match contract_interaction_type {
                 ContractAction::Erc20Transfer { from, to, .. } => Some((from, to)),
+                ContractAction::Approval { owner, spender, .. } => Some((owner, spender)),
                 ContractAction::Swap(swap) => Some((interactor, swap.pool().address())),
-                ContractAction::Other => Some((interactor, contract_address)),
+                ContractAction::Other { .. } => Some((interactor, contract_address)),
             },
         }
     }
@@ -147,6 +177,9 @@ impl InteractionKind {
     pub fn actor_hints(&self) -> Vec<(EthAddress, ActorHint)> {
         match self {
             InteractionKind::Protocol => Vec::new(),
+            InteractionKind::NativeTransfer(NativeTransfer {
+                from, inner: true, ..
+            }) => vec![(*from, ActorHint::Contract)],
             InteractionKind::NativeTransfer(NativeTransfer { from, .. })
             | InteractionKind::AssetTransfer(AssetTransfer { from, .. })
             | InteractionKind::SystemAction { from, .. } => vec![(*from, ActorHint::Eoa)],
@@ -168,7 +201,8 @@ impl InteractionKind {
                 ];
 
                 match contract_interaction_type {
-                    ContractAction::Erc20Transfer { token, .. } => {
+                    ContractAction::Erc20Transfer { token, .. }
+                    | ContractAction::Approval { token, .. } => {
                         hints.push((*token, ActorHint::Erc20));
                     }
                     ContractAction::Swap(swap) => {
@@ -180,7 +214,7 @@ impl InteractionKind {
                                 .map(|token| (*token, ActorHint::Erc20)),
                         );
                     }
-                    ContractAction::Other => {}
+                    ContractAction::Other { .. } => {}
                 }
 
                 hints
@@ -193,11 +227,37 @@ impl InteractionKind {
 pub struct Interaction {
     receipt: EthReceipt,
     kind: InteractionKind,
+    settlement: Option<Arc<SwapSettlement>>,
+    inner_unknown: bool,
 }
 
 impl Interaction {
     pub fn new(receipt: EthReceipt, kind: InteractionKind) -> Self {
-        Self { receipt, kind }
+        Self {
+            receipt,
+            kind,
+            settlement: None,
+            inner_unknown: false,
+        }
+    }
+
+    pub fn with_inner_unknown(self, inner_unknown: bool) -> Self {
+        Self {
+            inner_unknown,
+            ..self
+        }
+    }
+
+    pub fn inner_unknown(&self) -> bool {
+        self.inner_unknown
+    }
+
+    pub fn settled(self, settlement: Option<Arc<SwapSettlement>>) -> Self {
+        Self { settlement, ..self }
+    }
+
+    pub fn settlement(&self) -> Option<&SwapSettlement> {
+        self.settlement.as_deref()
     }
 
     pub fn receipt(&self) -> &EthReceipt {

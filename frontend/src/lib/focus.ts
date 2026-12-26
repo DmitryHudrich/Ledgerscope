@@ -65,7 +65,7 @@ export function focusSets(model: GraphModel, settings: FocusSettings, context: F
       || (rules.has('connected') && neighbors.size >= settings.connectedMin)
       || (rules.has('shared') && !context.roots.has(id) && countIn(neighbors, context.roots) >= settings.sharedMin)
       || (rules.has('groups') && context.grouped.has(id))
-      || (rules.has('labeled') && node.systemLabels.some((label) => label.value.trim().length > 0))
+      || (rules.has('labeled') && node.systemLabels.some((label) => !label.warning && label.value.trim().length > 0))
       || (rules.has('search') && context.searchMatches.has(id));
     if (keep) bright.add(id);
   }

@@ -14,10 +14,15 @@ pub static V4_SWAP: LazyLock<B256> = LazyLock::new(|| {
     keccak256(b"Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)")
 });
 
+pub static SUN_V4_SWAP: LazyLock<B256> = LazyLock::new(|| {
+    keccak256(b"Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24,uint16)")
+});
+
 const WORD: usize = 32;
 const V2_DATA: usize = 4 * WORD;
 const V3_DATA: usize = 5 * WORD;
 const V4_DATA: usize = 6 * WORD;
+const SUN_V4_DATA: usize = 7 * WORD;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Flow {
@@ -125,7 +130,9 @@ pub fn decode_swap(log: &EthLog) -> Option<SwapLog> {
         });
     }
 
-    if signature == &*V4_SWAP && data.len() == V4_DATA {
+    if (signature == &*V4_SWAP && data.len() == V4_DATA)
+        || (signature == &*SUN_V4_SWAP && data.len() == SUN_V4_DATA)
+    {
         let (got0, gave0) = split(signed(data, 0)?);
         let (got1, gave1) = split(signed(data, 1)?);
 
@@ -306,6 +313,43 @@ mod tests {
                 amount_in: U256::from(100),
                 token_out: address(11),
                 amount_out: U256::from(40),
+            })
+        );
+    }
+
+    #[test]
+    fn a_sunswap_v4_swap_reads_like_a_uniswap_one_with_a_protocol_fee() {
+        assert_eq!(
+            format!("{:#x}", *SUN_V4_SWAP),
+            "0x04206ad2b7c0f463bff3dd4f33c5735b0f2957a351e4f79763a4fa9e775dd237"
+        );
+        let log = EthLog::new(
+            address(7),
+            vec![
+                *SUN_V4_SWAP,
+                B256::with_last_byte(0xaa),
+                address(1).address().into_word(),
+            ],
+            words(&[
+                int(-136_165_914),
+                int(38_961_703),
+                int(1),
+                int(2),
+                int(-3),
+                int(500),
+                int(0),
+            ]),
+        );
+        let decoded = decode_swap(&log).unwrap();
+
+        assert_eq!(decoded.candidate().family(), SwapFamily::UniswapV4);
+        assert_eq!(
+            decoded.flow().orient(&tokens()),
+            Some(Oriented {
+                token_in: address(10),
+                amount_in: U256::from(136_165_914),
+                token_out: address(11),
+                amount_out: U256::from(38_961_703),
             })
         );
     }

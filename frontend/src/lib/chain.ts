@@ -67,6 +67,7 @@ export function setActiveChain(chain: { native_symbol?: string; native_decimals?
 }
 
 export function displayAddress(address: string): string {
+  if (address.startsWith('swap:')) return address.slice(5);
   if (addressForm === 'hex') return address;
   if (family !== 'tron' || !EVM_ADDRESS_RE.test(address)) return address;
   return toTronBase58(address);
@@ -181,7 +182,7 @@ export function arkhamLink(
   return { url: `https://intel.arkm.com/explorer/address/${target}`, name: 'Arkham' };
 }
 
-function toTronBase58(address: string): string {
+export function toTronBase58(address: string): string {
   const payload = new Uint8Array(21);
   payload[0] = TRON_PREFIX;
   payload.set(hexToBytes(address.slice(2)), 1);

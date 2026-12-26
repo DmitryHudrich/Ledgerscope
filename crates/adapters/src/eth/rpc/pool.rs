@@ -258,6 +258,7 @@ pub struct RpcPool {
     halt: Notify,
     monitor: OnceLock<Arc<RpcMonitor>>,
     traffic: Traffic,
+    proven: Mutex<HashSet<String>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -331,6 +332,7 @@ impl RpcPool {
             halt: Notify::new(),
             monitor: OnceLock::new(),
             traffic: Traffic::default(),
+            proven: Mutex::new(HashSet::new()),
         })
     }
 
@@ -919,37 +921,83 @@ impl RpcPool {
     ) -> io::Result<Value> {
         let path = path.trim_start_matches('/');
         let useful = &useful;
-
         self.attempt(
             path,
             1,
-            |node| async move {
-                let url = format!("{}/{path}", node.url.as_str().trim_end_matches('/'));
-                let payload =
-                    serde_json::to_vec(body).map_err(|error| Failure::Fatal(error.into()))?;
-                let sent = payload.len();
-                let answer = self
-                    .http
-                    .post(url)
-                    .timeout(HTTP_TIMEOUT)
-                    .headers(self.headers_of(&node))
-                    .header(CONTENT_TYPE, "application/json")
-                    .body(payload)
-                    .send()
-                    .await;
+            |node| async move { self.post_to(&node, path, body, useful).await },
+            io::Error::other,
+        )
+        .await
+    }
 
-                match answer {
-                    Ok(response) => {
-                        let status = response.status();
-                        let text = response.text().await.unwrap_or_default();
-                        self.traffic.record(sent, text.len());
-                        http_answer(status, &text, useful)
-                    }
-                    Err(error) => {
-                        self.traffic.record(sent, 0);
-                        Err(Failure::Retry(http_unreachable(&error)))
-                    }
+    async fn post_to(
+        &self,
+        node: &Node,
+        path: &str,
+        body: &Value,
+        useful: &impl Fn(&Value) -> bool,
+    ) -> Result<Value, Failure<io::Error>> {
+        let url = format!("{}/{path}", node.url.as_str().trim_end_matches('/'));
+        let payload = serde_json::to_vec(body).map_err(|error| Failure::Fatal(error.into()))?;
+        let sent = payload.len();
+        let answer = self
+            .http
+            .post(url)
+            .timeout(HTTP_TIMEOUT)
+            .headers(self.headers_of(node))
+            .header(CONTENT_TYPE, "application/json")
+            .body(payload)
+            .send()
+            .await;
+
+        match answer {
+            Ok(response) => {
+                let status = response.status();
+                let text = response.text().await.unwrap_or_default();
+                self.traffic.record(sent, text.len());
+                http_answer(status, &text, useful)
+            }
+            Err(error) => {
+                self.traffic.record(sent, 0);
+                Err(Failure::Retry(http_unreachable(&error)))
+            }
+        }
+    }
+
+    pub async fn post_json_proven(
+        &self,
+        purpose: &str,
+        path: &str,
+        body: &Value,
+        probe: &Value,
+        useful: impl Fn(&Value) -> bool,
+        serves: impl Fn(&Value) -> bool,
+    ) -> io::Result<Value> {
+        let path = path.trim_start_matches('/');
+        let useful = &useful;
+        let serves = &serves;
+
+        self.attempt(
+            purpose,
+            1,
+            |node| async move {
+                let answer = self.post_to(&node, path, body, useful).await?;
+                let key = format!("{purpose} {}", node.url);
+                let known = || self.proven.lock().unwrap_or_else(PoisonError::into_inner);
+                if serves(&answer) {
+                    known().insert(key);
+                    return Ok(answer);
                 }
+                if known().contains(&key) {
+                    return Ok(answer);
+                }
+                if serves(&self.post_to(&node, path, probe, useful).await?) {
+                    known().insert(key);
+                    return Ok(answer);
+                }
+                Err(Failure::Retry(Retry::unsupported(
+                    "leaves the wanted part out of its answers".to_owned(),
+                )))
             },
             io::Error::other,
         )
@@ -976,7 +1024,7 @@ impl RpcPool {
                             Some(retry) => Err(Failure::Retry(retry)),
                             None => Ok(response),
                         },
-                        Err(error) => match retryable(error) {
+                        Err(error) => match retryable(error, &method) {
                             Ok(retry) => Err(Failure::Retry(retry)),
                             Err(error) => Err(Failure::Fatal(error)),
                         },

@@ -16,6 +16,10 @@ import { marqueeModeOf, modeOf, type SelectMode } from '../lib/selection';
 import { formatCount, formatEth, formatUnits, shortAddress } from '../lib/format';
 import type { VizPalette } from '../lib/theme';
 import { Dot } from '../components/ui';
+import { WarningTags } from '../components/WarningTags';
+import { Fiat } from '../components/Fiat';
+import { LinkActs } from '../components/LinkActs';
+import { toneLabel } from './toneLabel';
 import {
   contentBounds,
   drawScene,
@@ -32,7 +36,8 @@ import {
 } from './draw';
 import { slotKey, timeScale, type SlotInput, type TimeScale } from './timeScale';
 import type { GraphGroup } from '../lib/groups';
-import { assetLabel, netFlow, withoutNodes, type GraphLink, type GraphModel, type GraphNode } from './model';
+import { dockReach, docksOf, placeDocked } from './dock';
+import { assetLabel, edgesOf, netFlow, withoutNodes, type GraphLink, type GraphModel, type GraphNode } from './model';
 import { fontOf, newSeed, type Annotation, type AnnotationKind, type AnnotationStyle, type AnnotationTool } from './annotations';
 import { annotationExtent, drawAnnotations, fontSpec, loadAnnotationFonts } from './annotationDraw';
 import { bindAnnotation, boundNodes, resolveAnnotations } from './annotationAnchor';
@@ -40,10 +45,12 @@ import { annotationHit } from './annotationHit';
 import { getPrimarySystemLabel } from './labels';
 import { nativeSymbol } from '../lib/chain';
 import { edgeSwap, swapSummary } from '../api/edges';
+import { bridgeLinks as linksThroughBridges, type Bridges, type BridgeMark, type LinkBridge } from '../lib/bridges';
 import { useAddressForm } from '../lib/useAddressForm';
 import type { IpWalletLink } from '../api/tls';
 import { humanize, type GraphEntity } from '../api/registry';
 import { addressName } from '../lib/labelDisplay';
+import { isOwnSwap, swapsOf, swapTotals } from '../lib/swapNodes';
 
 export interface GraphHandle {
   fit(): void;
@@ -73,6 +80,7 @@ interface Props {
   annotationStyle: AnnotationStyle;
   searchMatches: Set<string>;
   deanon?: Map<string, number>;
+  bridges?: Bridges;
   ipLinks?: Map<string, IpWalletLink[]>;
   entityInfo?: Map<string, GraphEntity[]>;
   labelMode: LabelMode;
@@ -275,6 +283,7 @@ export function GraphCanvas({
   annotationStyle,
   searchMatches,
   deanon,
+  bridges = NO_BRIDGES,
   ipLinks,
   entityInfo,
   labelMode,
@@ -433,11 +442,12 @@ export function GraphCanvas({
     };
   }, [hoverBus, hoverOwner]);
 
-  const live = useRef({ nodeColors, model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull });
-  live.current = { nodeColors, model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull };
+  const bridgeLinks = useMemo(() => linksThroughBridges(model, bridges), [bridges, model]);
+  const live = useRef({ bridges, bridgeLinks, nodeColors, model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull });
+  live.current = { bridges, bridgeLinks, nodeColors, model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull };
   useEffect(() => {
     dirty.current = true;
-  }, [nodeColors, fade, sceneGroups, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull]);
+  }, [bridges, bridgeLinks, nodeColors, fade, sceneGroups, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull]);
 
   const addressForm = useAddressForm();
   useEffect(() => {
@@ -447,7 +457,7 @@ export function GraphCanvas({
   useEffect(() => {
     const nodes = model.nodes;
     const previous = renderedModel.current;
-    const fresh = previous ? nodes.filter((node) => !previous.byId.has(node.id)).length : nodes.length;
+    const fresh = previous ? nodes.filter((node) => !previous.byId.has(node.id) && !docksOf(model).homeOf.has(node.id)).length : nodes.length;
     const relaid = handledLayout.current !== layoutKey;
     handledLayout.current = layoutKey;
     const reshaped = !relaid && previous !== null && previous.nodes.length > 0 && fresh <= nodes.length * RESHAPE_SHARE;
@@ -528,25 +538,36 @@ export function GraphCanvas({
         ? forceX<GraphNode>((node) => (node.taintStep === null ? 0 : column(node)))
           .strength((node) => (node.taintStep === null ? 0.035 : 0.3))
         : forceX(0).strength(0.035);
-    const sim = forceSimulation<GraphNode, GraphLink>(nodes)
+    const docks = lanes ? null : docksOf(model);
+    const reach = new Map(docks?.byHome.map((dock) => [dock.home.id, dockReach(dock)] as const));
+    const roomOf = (node: GraphNode) => reach.get(node.id) ?? node.r;
+    const free = docks ? nodes.filter((node) => !docks.homeOf.has(node.id)) : nodes;
+    const pulls = docks && docks.homeOf.size > 0
+      ? model.links.filter((link) => !docks.links.has(link.id)).map((link) => {
+        const source = docks.homeOf.get(link.source.id) ?? link.source;
+        const target = docks.homeOf.get(link.target.id) ?? link.target;
+        return source === link.source && target === link.target ? link : { ...link, source, target };
+      })
+      : model.links;
+    const sim = forceSimulation<GraphNode, GraphLink>(free)
       .force('x', xForce)
       .force('y', lanes ? forceY<GraphNode>((node) => (lanes.get(node.id) ?? 0) * laneStretch.current).strength(1) : forceY(0).strength(0.035));
     if (!lanes) {
       sim
         .force(
           'link',
-          forceLink<GraphNode, GraphLink>(model.links).distance(
-            (link) => 46 + link.source.r + link.target.r + 26 / (1 + link.count),
+          forceLink<GraphNode, GraphLink>(pulls).distance(
+            (link) => 46 + roomOf(link.source) + roomOf(link.target) + 26 / (1 + link.count),
           ),
         )
         .force(
           'charge',
           forceManyBody<GraphNode>()
-            .strength((node) => -110 - node.r * 14)
+            .strength((node) => -110 - roomOf(node) * 14)
             .distanceMax(1200)
             .theta(huge ? 1.3 : 0.9),
         )
-        .force('collide', forceCollide<GraphNode>((node) => node.r + 7).iterations(huge ? 1 : 2));
+        .force('collide', forceCollide<GraphNode>((node) => roomOf(node) + 7).iterations(huge ? 1 : 2));
     }
     sim
       .velocityDecay(0.42)
@@ -576,6 +597,7 @@ export function GraphCanvas({
       node.fy = pin.fy;
     }
 
+    if (docks) placeDocked(model);
     simulation.current = sim;
     sim.on('tick', () => {
       if (lanes && timeline) {
@@ -589,6 +611,7 @@ export function GraphCanvas({
           node.vy = 0;
         }
       }
+      if (docks) placeDocked(model);
       announceMove(model);
       dirty.current = true;
     });
@@ -781,6 +804,8 @@ export function GraphCanvas({
         highlightLinks: sets ? sets.links : null,
         searchMatches: state.searchMatches,
         deanon: state.deanon,
+        bridges: state.bridges,
+        bridgeLinks: state.bridgeLinks,
         focusMix: focusMix.current,
         labelMode: state.labelMode,
         time,
@@ -882,6 +907,7 @@ export function GraphCanvas({
 
     let downAt: { x: number; y: number } | null = null;
     let dragNodes: GraphNode[] | null = null;
+    let pressed: GraphNode | null = null;
     let dragOrigin: { x: number; y: number } | null = null;
     let dragPositions: Array<{ node: GraphNode; x: number; y: number }> = [];
     let panning = false;
@@ -1022,9 +1048,11 @@ export function GraphCanvas({
       if (node) {
         probeRef.current?.(node.id, null, transform.current.k, true);
         const selected = live.current.selectedIds.has(node.id);
-        const base = selected
+        pressed = node;
+        const homes = layoutRef.current === 'timeline' ? null : docksOf(live.current.model).homeOf;
+        const base = [...new Set((selected
           ? live.current.model.nodes.filter((candidate) => live.current.selectedIds.has(candidate.id))
-          : [node];
+          : [node]).map((candidate) => homes?.get(candidate.id) ?? candidate))];
         if (event.shiftKey) {
           const members = new Set(base.map((candidate) => candidate.id));
           const extra: GraphNode[] = [];
@@ -1158,6 +1186,7 @@ export function GraphCanvas({
           node.vx = 0;
           node.vy = 0;
         }
+        if (layoutRef.current !== 'timeline') placeDocked(live.current.model);
         announceMove(live.current.model);
         moved += Math.abs(event.movementX) + Math.abs(event.movementY);
         placeTooltip(point);
@@ -1295,9 +1324,10 @@ export function GraphCanvas({
             node.fx = null;
             node.fy = null;
           }
-          onSelect(dragNodes[0].id, modeOf(event));
+          onSelect((pressed ?? dragNodes[0]).id, modeOf(event));
         }
         dragNodes = null;
+        pressed = null;
         dragOrigin = null;
         dragPositions = [];
       } else if (selecting) {
@@ -1540,32 +1570,20 @@ export function GraphCanvas({
         aria-hidden={hover === null}
         data-visible={hover !== null}
       >
-        {hover?.type === 'node' && <NodeTip node={hover.node} ips={ipLinks?.get(hover.node.id)} entities={entityInfo?.get(hover.node.id)} />}
-        {hover?.type === 'link' && <LinkTip link={hover.link} />}
+        {hover?.type === 'node' && hover.node.kind === 'swap' && <SwapTip node={hover.node} model={model} />}
+        {hover?.type === 'node' && hover.node.kind !== 'swap' && <NodeTip model={model} node={hover.node} ips={ipLinks?.get(hover.node.id)} entities={entityInfo?.get(hover.node.id)} bridge={bridges.get(hover.node.id)} />}
+        {hover?.type === 'link' && <LinkTip link={hover.link} bridge={bridgeLinks.get(hover.link.id)} />}
       </div>
     </div>
   );
 }
 
+const NO_BRIDGES: Bridges = new Map();
 const KIND_LABEL: Record<GraphNode['kind'], string> = {
   contract: 'Contract',
   eoa: 'Wallet',
+  swap: 'Swap',
 };
-
-function toneLabel(tone: GraphLink['tone']): string {
-  switch (tone) {
-    case 'eth':
-      return `${nativeSymbol()} transfers`;
-    case 'token':
-      return 'Token transfers';
-    case 'mixed':
-      return `${nativeSymbol()} + token transfers`;
-    case 'swap':
-      return 'Swaps';
-    case 'call':
-      return 'Contract interactions';
-  }
-}
 
 const TIP_ASSETS = 4;
 
@@ -1607,23 +1625,52 @@ function EntityTip({ graph }: { graph: GraphEntity }) {
   );
 }
 
-function NodeTip({ node, ips, entities }: { node: GraphNode; ips?: IpWalletLink[]; entities?: GraphEntity[] }) {
+function SwapTip({ node, model }: { node: GraphNode; model: GraphModel }) {
+  const swaps = swapsOf(model.linksByNode.get(node.id));
+  const totals = swapTotals(swaps);
+  const own = swaps.every(isOwnSwap);
+  return (
+    <>
+      <div className="flex items-center gap-[6px]">
+        <Dot tone="swap" />
+        <span className="text-[10px] uppercase tracking-[0.07em] text-text-muted">
+          <span>{own ? 'Swap to itself' : 'Swap'}</span>{swaps.length > 1 && <span data-no-i18n> ×{swaps.length}</span>}
+        </span>
+      </div>
+      <div className="mt-[5px] grid gap-[3px] text-xs tabular-nums" data-no-i18n>
+        {totals.slice(0, TIP_ASSETS).map((total) => (
+          <div key={total.key}>
+            <span className="text-text-secondary">{total.paid}</span> <span className="text-series-swap">→</span> <span className="font-semibold text-text-primary">{total.got}</span>
+            {total.count > 1 && <span className="text-text-muted"> ×{total.count}</span>}
+          </div>
+        ))}
+        {totals.length > TIP_ASSETS && <div className="text-text-muted">+{totals.length - TIP_ASSETS}</div>}
+      </div>
+      <div className="mt-[5px] text-[11px] text-text-muted" data-no-i18n>{[...new Set(swaps.flatMap((swap) => swap.protocols))].join(', ')}</div>
+    </>
+  );
+}
+
+function NodeTip({ node, model, ips, entities, bridge }: { node: GraphNode; model: GraphModel; ips?: IpWalletLink[]; entities?: GraphEntity[]; bridge?: BridgeMark }) {
   const tokens = netFlow(node).filter((flow) => !flow.native && flow.amount !== 0n);
   const systemLabel = getPrimarySystemLabel(node.systemLabels);
+  const moved = edgesOf(model, node.id);
 
   return (
     <>
       <div className="flex items-center gap-[6px]">
-        <Dot tone={node.kind} />
+        <Dot tone={bridge ? 'bridge' : node.kind} />
         <span className="text-[10px] uppercase tracking-[0.07em] text-text-muted">
           {KIND_LABEL[node.kind]}{node.root && ' · root'}
         </span>
       </div>
+      {bridge && <BridgeNote name={bridge.name} text="Bridge to other chains" />}
       {systemLabel && (
         <div className="mt-[3px] break-words text-[13px] font-semibold text-text-primary">
           {systemLabel.value}
         </div>
       )}
+      <WarningTags labels={node.systemLabels} className="mt-[3px]" />
       <div className="mb-[7px] mt-[3px] break-all font-mono-ui text-xs text-text-secondary">
         {shortAddress(node.id, 12, 8)}
       </div>
@@ -1631,13 +1678,13 @@ function NodeTip({ node, ips, entities }: { node: GraphNode; ips?: IpWalletLink[
         <div>
           <dt>In</dt>
           <dd>
-            {formatEth(node.valueIn)} {nativeSymbol()} · {formatCount(node.inCount)} tx
+            {formatEth(node.valueIn)} {nativeSymbol()} · {formatCount(node.inCount)} tx <Fiat edges={moved.incoming} />
           </dd>
         </div>
         <div>
           <dt>Out</dt>
           <dd>
-            {formatEth(node.valueOut)} {nativeSymbol()} · {formatCount(node.outCount)} tx
+            {formatEth(node.valueOut)} {nativeSymbol()} · {formatCount(node.outCount)} tx <Fiat edges={moved.outgoing} />
           </dd>
         </div>
         <div>
@@ -1692,12 +1739,20 @@ function NodeTip({ node, ips, entities }: { node: GraphNode; ips?: IpWalletLink[
   );
 }
 
-function LinkTip({ link }: { link: GraphLink }) {
+function BridgeNote({ name, text }: { name: string | null; text: string }) {
+  return (
+    <div className="mt-[3px] text-xs font-semibold text-series-bridge">
+      <span>{text}</span>{name && <span data-no-i18n> · {name}</span>}
+    </div>
+  );
+}
+
+function LinkTip({ link, bridge }: { link: GraphLink; bridge?: LinkBridge }) {
   const swaps = link.txs.flatMap((tx) => edgeSwap(tx) ?? []);
   return (
     <>
       <div className="flex items-center gap-[6px]">
-        <Dot tone={link.tone === 'call' ? 'eoa' : link.tone === 'swap' ? 'swap' : 'token'} />
+        <Dot tone={link.tone === 'approval' || link.tone === 'swap' ? link.tone : link.tone === 'deployment' ? 'contract' : link.tone === 'call' || link.tone === 'system' ? 'quiet' : link.tone === 'eth' ? 'eoa' : 'token'} />
         <span className="text-[10px] uppercase tracking-[0.07em] text-text-muted">
           {toneLabel(link.tone)}
         </span>
@@ -1705,6 +1760,7 @@ function LinkTip({ link }: { link: GraphLink }) {
       <div className="mb-[7px] mt-[3px] break-all font-mono-ui text-xs">
         {addressName(link.source.id, 8, 4)} → {addressName(link.target.id, 8, 4)}
       </div>
+      {bridge && <BridgeNote name={bridge.name} text={bridge.flow === 'out' ? 'Left the chain through a bridge' : 'Arrived through a bridge'} />}
       <dl className="m-0 grid gap-[3px] text-xs [&>div]:flex [&>div]:items-baseline [&>div]:justify-between [&>div]:gap-3 [&_dt]:min-w-0 [&_dt]:truncate [&_dd]:shrink-0 [&_dd]:whitespace-nowrap [&_dd]:m-0 [&_dd]:tabular-nums [&_dt]:text-text-muted">
         {swaps.slice(0, TIP_ASSETS).map((swap, index) => (
           <div key={index}>
@@ -1721,7 +1777,7 @@ function LinkTip({ link }: { link: GraphLink }) {
           <div key={flow.key}>
             <dt>{assetLabel(flow)}</dt>
             <dd>
-              {formatUnits(flow.amount, flow.decimals)} · {formatCount(flow.count)} tx
+              {formatUnits(flow.amount, flow.decimals)} · {formatCount(flow.count)} tx <Fiat edges={link.txs} asset={flow.key} />
             </dd>
           </div>
         ))}
@@ -1731,18 +1787,7 @@ function LinkTip({ link }: { link: GraphLink }) {
             <dd>+{formatCount(link.assets.length - TIP_ASSETS)} assets</dd>
           </div>
         )}
-        {link.calls > 0 && (
-          <div>
-            <dt>Calls</dt>
-            <dd>{formatCount(link.calls)}</dd>
-          </div>
-        )}
-        {link.failed > 0 && (
-          <div>
-            <dt>Reverted</dt>
-            <dd>{formatCount(link.failed)}</dd>
-          </div>
-        )}
+        <LinkActs edges={link.txs} limit={TIP_FACTS} />
       </dl>
     </>
   );

@@ -181,6 +181,20 @@ async fn accounts_teams_canvases_and_labels_hold_together() {
     assert!(h.auth.authenticate(&renewed.token).await.unwrap().is_some());
     let alice = renewed;
 
+    assert_eq!(h.auth.currency(&alice.user).await.unwrap(), None);
+    h.auth.set_currency(&alice.user, "chf").await.unwrap();
+    assert_eq!(
+        h.auth.currency(&alice.user).await.unwrap(),
+        "CHF".parse().ok()
+    );
+    assert_eq!(h.auth.currency(&bob.user).await.unwrap(), None);
+    assert!(matches!(
+        h.auth.set_currency(&alice.user, "francs").await,
+        Err(AccountError::Invalid(_))
+    ));
+    h.auth.set_currency(&alice.user, "").await.unwrap();
+    assert_eq!(h.auth.currency(&alice.user).await.unwrap(), None);
+
     let team = h.teams.create(&alice.user, "Investigations").await.unwrap();
     let team_id = team.team.id;
     h.teams

@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 
 const PREFIX = 'ledgerscope:ui:';
 
@@ -41,11 +41,19 @@ export function writeStored(key: string, value: unknown): void {
 }
 
 export function useStored<T>(key: string, fallback: T, parse: Parse<T>): [T, Dispatch<SetStateAction<T>>] {
-  const [value, setValue] = useState<T>(() => readStored(key, fallback, parse));
+  const [held, setHeld] = useState(() => ({ key, value: readStored(key, fallback, parse) }));
+  const current = held.key === key ? held : { key, value: readStored(key, fallback, parse) };
+  if (current !== held) setHeld(current);
   useEffect(() => {
-    writeStored(key, value);
-  }, [key, value]);
-  return [value, setValue];
+    writeStored(current.key, current.value);
+  }, [current.key, current.value]);
+  const setValue = useCallback<Dispatch<SetStateAction<T>>>((next) => {
+    setHeld((before) => ({
+      key: before.key,
+      value: typeof next === 'function' ? (next as (value: T) => T)(before.value) : next,
+    }));
+  }, []);
+  return [current.value, setValue];
 }
 
 export function useStoredSet<T extends string = string>(key: string, item: Parse<T> = text as Parse<T>): [Set<T>, Dispatch<SetStateAction<Set<T>>>] {

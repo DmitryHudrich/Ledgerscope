@@ -5,7 +5,7 @@ import type { AddressInfo } from '../../api/registry';
 import type { UserLabel } from '../../api/account';
 import { isUserLabelSource } from '../../api/account';
 import { getPrimarySystemLabel } from '../../graph/labels';
-import { assetLabel, sortedAssets, type GraphModel, type GraphNode } from '../../graph/model';
+import { assetLabel, edgesOf, sortedAssets, type GraphModel, type GraphNode } from '../../graph/model';
 import { displayAddress, nativeSymbol } from '../../lib/chain';
 import {
   formatCount,
@@ -23,10 +23,12 @@ import { GroupPicker } from '../GroupPicker';
 import { IconChevron, IconClose, IconEyeOff, IconFocus } from '../Icons';
 import { TagList } from '../TagList';
 import { Button, Dot, MetaList, PanelSection, PanelTitle, cx, focusRing } from '../ui';
+import { WARNING_TONE } from '../WarningTags';
 import { EntitySummary } from './EntitySummary';
 import { MultiLabels } from './MultiLabels';
 import { addressName } from '../../lib/labelDisplay';
 import { flag, useStored } from '../../lib/stored';
+import { Fiat, FiatTotal } from '../Fiat';
 
 interface Props {
   ids: Set<string>;
@@ -76,26 +78,27 @@ export function MultiInspector(props: Props) {
   const addresses = useMemo(() => nodes.map((node) => node.id), [nodes]);
 
   const systemLabels = useMemo(() => {
-    const byValue = new Map<string, { sources: Set<string>; wallets: string[] }>();
+    const byValue = new Map<string, { value: string; sources: Set<string>; wallets: string[]; warning: boolean }>();
     for (const node of nodes) {
       for (const label of node.systemLabels) {
         if (isUserLabelSource(label.source)) continue;
-        let entry = byValue.get(label.value);
+        const key = `${label.warning ? 'warning' : 'name'}:${label.value}`;
+        let entry = byValue.get(key);
         if (!entry) {
-          entry = { sources: new Set(), wallets: [] };
-          byValue.set(label.value, entry);
+          entry = { value: label.value, sources: new Set(), wallets: [], warning: label.warning === true };
+          byValue.set(key, entry);
         }
         if (label.source) entry.sources.add(label.source);
         if (!entry.wallets.includes(node.id)) entry.wallets.push(node.id);
       }
     }
-    return [...byValue.entries()].sort((a, b) => b[1].wallets.length - a[1].wallets.length);
+    return [...byValue.entries()].sort((a, b) => Number(b[1].warning) - Number(a[1].warning) || b[1].wallets.length - a[1].wallets.length);
   }, [nodes]);
 
   const tags = useMemo(() => nodes.flatMap((node) => node.tags).slice(0, TAG_LIMIT), [nodes]);
 
   const assets = useMemo(() => {
-    const totals = new Map<string, { key: string; symbol: string; decimals: number; native: boolean; received: bigint; sent: bigint; amount: bigint; count: number }>();
+    const totals = new Map<string, { key: string; symbol: string; decimals: number | null; native: boolean; received: bigint; sent: bigint; amount: bigint; count: number }>();
     for (const node of nodes) {
       for (const [direction, flows] of [['in', node.assetsIn], ['out', node.assetsOut]] as const) {
         for (const [key, flow] of flows) {
@@ -115,6 +118,11 @@ export function MultiInspector(props: Props) {
     const order = new Map(sortedAssets(rows).map((flow, index) => [flow.key, index]));
     return rows.sort((a, b) => (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0));
   }, [nodes]);
+
+  const moved = useMemo(() => {
+    const parts = addresses.map((id) => edgesOf(model, id));
+    return { incoming: parts.flatMap((part) => part.incoming), outgoing: parts.flatMap((part) => part.outgoing) };
+  }, [addresses, model]);
 
   const activity = useMemo(() => {
     let inCount = 0;
@@ -241,13 +249,13 @@ export function MultiInspector(props: Props) {
           <PanelSection>
             <PanelTitle>System labels · {formatCount(systemLabels.length)}</PanelTitle>
             <div className="flex flex-wrap gap-1.5">
-              {systemLabels.map(([value, entry]) => (
+              {systemLabels.map(([key, entry]) => (
                 <span
-                  key={value}
-                  className="inline-flex max-w-full items-center gap-1.5 rounded-ui-sm border border-hairline bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] px-2 py-1 text-[11px] text-text-primary"
+                  key={key}
+                  className={cx('inline-flex max-w-full items-center gap-1.5 rounded-ui-sm border px-2 py-1 text-[11px]', entry.warning ? WARNING_TONE : 'border-hairline bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] text-text-primary')}
                   title={[...entry.sources].length > 0 ? `Source: ${[...entry.sources].join(', ')}` : undefined}
                 >
-                  <span className="truncate">{value}</span>
+                  <span className="truncate">{entry.warning ? `⚠ ${entry.value}` : entry.value}</span>
                   {entry.wallets.length > 1 && <span className="text-text-muted">×{entry.wallets.length}</span>}
                 </span>
               ))}
@@ -270,12 +278,14 @@ export function MultiInspector(props: Props) {
                         <Dot tone={flow.native ? 'focus' : 'token'} className="mr-[6px] align-middle" />
                         <span className="inline-block max-w-[92px] overflow-hidden text-ellipsis whitespace-nowrap align-middle font-mono-ui">{assetLabel(flow)}</span>
                       </td>
-                      <td className="num">{formatUnits(flow.received, flow.decimals)}</td>
-                      <td className="num">{formatUnits(flow.sent, flow.decimals)}</td>
+                      <td className="num"><div>{formatUnits(flow.received, flow.decimals)}</div>{flow.received > 0n && <Fiat edges={moved.incoming} asset={flow.key} />}</td>
+                      <td className="num"><div>{formatUnits(flow.sent, flow.decimals)}</div>{flow.sent > 0n && <Fiat edges={moved.outgoing} asset={flow.key} />}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              <FiatTotal label="Received, estimate" edges={moved.incoming} />
+              <FiatTotal label="Sent, estimate" edges={moved.outgoing} />
               {activity.internal > 0 && (
                 <p className="mb-0 mt-2 text-[10px] text-text-muted">Transfers between selected wallets count on both sides.</p>
               )}

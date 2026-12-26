@@ -1,4 +1,5 @@
-import type { AssetFlow, GraphLink, GraphModel, GraphNode, LinkTone } from './model';
+import { isSwapNode } from '../lib/swapNodes';
+import { QUIET_TONES, isQuiet, type AssetFlow, type GraphLink, type GraphModel, type GraphNode, type LinkTone } from './model';
 
 export const ENTITY_PREFIX = 'entity:';
 
@@ -9,6 +10,10 @@ export interface Owner {
 
 export function entityNodeId(id: string): string {
   return `${ENTITY_PREFIX}${id}`;
+}
+
+export function isAddressNode(id: string): boolean {
+  return !isEntityNode(id) && !isSwapNode(id);
 }
 
 export function isEntityNode(id: string): boolean {
@@ -223,8 +228,9 @@ function superNode(owner: Owner, members: GraphNode[]): GraphNode {
 function toneOf(a: LinkTone, b: LinkTone): LinkTone {
   if (a === b) return a;
   if (a === 'swap' || b === 'swap') return 'swap';
-  if (a === 'call') return b;
-  if (b === 'call') return a;
+  if (isQuiet(a) && isQuiet(b)) return QUIET_TONES.find((tone) => tone === a || tone === b) ?? a;
+  if (isQuiet(a)) return b;
+  if (isQuiet(b)) return a;
   return 'mixed';
 }
 
@@ -281,6 +287,7 @@ export function collapseByEntity(model: GraphModel, owner: Map<string, Owner>): 
         target,
         txs: [...link.txs],
         tags: [...link.tags],
+        quiet: { ...link.quiet },
         assets: link.assets.map((flow) => ({ ...flow })),
         selfLoop: source === target,
         curve: 0,
@@ -298,7 +305,7 @@ export function collapseByEntity(model: GraphModel, owner: Map<string, Owner>): 
     known.taint = Math.max(known.taint, link.taint);
     known.transfers += link.transfers;
     known.swaps += link.swaps;
-    known.calls += link.calls;
+    for (const tone of QUIET_TONES) known.quiet[tone] += link.quiet[tone];
     known.failed += link.failed;
     known.tone = toneOf(known.tone, link.tone);
     known.width = Math.min(Math.max(known.width, link.width) + 0.5, 6);
@@ -334,7 +341,7 @@ export function collapseByEntity(model: GraphModel, owner: Map<string, Owner>): 
     const a = link.source.id;
     const b = link.target.id;
     const pair = a < b ? `${a}|${b}` : `${b}|${a}`;
-    link.curve = (pairs.get(pair) ?? 1) > 1 ? (a < b ? 0.17 : -0.17) : 0;
+    link.curve = (pairs.get(pair) ?? 1) > 1 ? 0.17 : 0;
   }
   for (const node of nodes) node.degree = neighbors.get(node.id)?.size ?? 0;
 

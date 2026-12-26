@@ -11,14 +11,17 @@ pub mod screener;
 pub mod taint;
 pub mod tasks;
 pub mod tls;
+pub mod valuation;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use alloy_primitives::{U256, hex};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use application::eth::{
     AddressGraph, ExploreLimits, GraphNode, LowLevelGraph, LowLevelNode, RpcPlan, SourceChoice,
+    methods::method_name,
 };
 use domain::eth::{
     Actor, ActorKind, AddressLabel, BlockBucket, BlockRange, BlockSource, ContractAction,
@@ -30,10 +33,9 @@ use crate::state::{AppState, ChainState};
 
 const DEFAULT_DEPTH: u32 = 1;
 
-const DEFAULT_DECIMALS: u8 = 18;
 const NATIVE_SYMBOL: &str = "native";
 
-type Tokens<'a> = HashMap<&'a EthAddress, (&'a str, u8)>;
+type Tokens<'a> = HashMap<&'a EthAddress, (&'a str, Option<u8>)>;
 
 pub type ExtraLabels = HashMap<EthAddress, Vec<AddressLabel>>;
 
@@ -163,9 +165,132 @@ pub struct GraphResponse {
     nodes: Vec<NodeResponse>,
     edges: Vec<EdgeResponse>,
     tags: Vec<TagResponse>,
+    swaps: Vec<SettledSwapResponse>,
     span: RangeResponse,
     filled_from_rpc: Vec<RangeResponse>,
     truncated: bool,
+    inner_unknown: usize,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SettledSwapResponse {
+    tx_hash: String,
+    block_number: u64,
+    timestamp: u64,
+    payer: SwapPartyResponse,
+    token_in: String,
+    symbol_in: String,
+    decimals_in: Option<u8>,
+    amount_in: String,
+    token_out: String,
+    symbol_out: String,
+    decimals_out: Option<u8>,
+    received: Vec<SwapReceiptResponse>,
+    extras: Vec<SwapExtraResponse>,
+    protocols: Vec<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SwapPartyResponse {
+    address: String,
+    labels: Vec<AddressLabelResponse>,
+    contract: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SwapReceiptResponse {
+    recipient: SwapPartyResponse,
+    amount: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SwapExtraResponse {
+    recipient: SwapPartyResponse,
+    token: String,
+    symbol: String,
+    decimals: Option<u8>,
+    amount: String,
+}
+
+fn token_of(address: &EthAddress, tokens: &Tokens<'_>) -> (String, Option<u8>) {
+    if *address == EthAddress::ZERO {
+        return (NATIVE_SYMBOL.to_owned(), None);
+    }
+    tokens
+        .get(address)
+        .map(|(symbol, decimals)| ((*symbol).to_owned(), *decimals))
+        .unwrap_or_else(|| (address.to_string(), None))
+}
+
+fn settled_swaps(
+    graph: &AddressGraph,
+    tokens: &Tokens<'_>,
+    extra: &ExtraLabels,
+) -> Vec<SettledSwapResponse> {
+    let actors: HashMap<&EthAddress, &Actor> = graph
+        .actors()
+        .iter()
+        .map(|actor| (actor.address(), actor))
+        .collect();
+    let party = |address: &EthAddress| {
+        let actor = actors.get(address);
+        SwapPartyResponse {
+            address: address.to_string(),
+            labels: labels_of(
+                address,
+                actor.map(|actor| actor.labels()).unwrap_or_default(),
+                extra,
+            ),
+            contract: actor.is_some_and(|actor| actor.is_contract()),
+        }
+    };
+    let mut seen = HashSet::new();
+    graph
+        .edges()
+        .iter()
+        .filter_map(|edge| Some((edge.meta(), edge.interaction().settlement()?)))
+        .filter(|(meta, _)| seen.insert(*meta.tx_hash()))
+        .map(|(meta, settlement)| {
+            let (symbol_in, decimals_in) = token_of(settlement.token_in(), tokens);
+            let (symbol_out, decimals_out) = token_of(settlement.token_out(), tokens);
+            SettledSwapResponse {
+                tx_hash: meta.tx_hash().to_string(),
+                block_number: meta.block_number(),
+                timestamp: meta.timestamp(),
+                payer: party(settlement.payer()),
+                token_in: settlement.token_in().to_string(),
+                symbol_in,
+                decimals_in,
+                amount_in: settlement.amount_in().to_string(),
+                token_out: settlement.token_out().to_string(),
+                symbol_out,
+                decimals_out,
+                received: settlement
+                    .received()
+                    .iter()
+                    .map(|(address, amount)| SwapReceiptResponse {
+                        recipient: party(address),
+                        amount: amount.to_string(),
+                    })
+                    .collect(),
+                extras: settlement
+                    .extras()
+                    .iter()
+                    .map(|extra| {
+                        let (symbol, decimals) = token_of(&extra.token, tokens);
+                        SwapExtraResponse {
+                            recipient: party(&extra.recipient),
+                            token: extra.token.to_string(),
+                            symbol,
+                            decimals,
+                            amount: extra.amount.to_string(),
+                        }
+                    })
+                    .collect(),
+                protocols: settlement.protocols().to_vec(),
+            }
+        })
+        .collect()
 }
 
 impl GraphResponse {
@@ -184,6 +309,7 @@ impl GraphResponse {
                 .map(|edge| EdgeResponse::new(edge, &tokens))
                 .collect(),
             tags: graph.tags().iter().map(TagResponse::from).collect(),
+            swaps: settled_swaps(graph, &tokens, extra),
             span: span.into(),
             filled_from_rpc: graph
                 .filled()
@@ -192,6 +318,13 @@ impl GraphResponse {
                 .map(RangeResponse::from)
                 .collect(),
             truncated: graph.truncated(),
+            inner_unknown: graph
+                .edges()
+                .iter()
+                .filter(|edge| edge.interaction().inner_unknown())
+                .map(|edge| *edge.meta().tx_hash())
+                .collect::<HashSet<_>>()
+                .len(),
         }
     }
 }
@@ -289,6 +422,7 @@ impl LowLevelGraphResponse {
 pub struct AddressLabelResponse {
     value: String,
     source: String,
+    warning: bool,
 }
 
 impl From<&AddressLabel> for AddressLabelResponse {
@@ -296,6 +430,7 @@ impl From<&AddressLabel> for AddressLabelResponse {
         Self {
             value: label.value().to_owned(),
             source: label.source().to_owned(),
+            warning: label.is_warning(),
         }
     }
 }
@@ -367,7 +502,10 @@ pub struct NodeResponse {
 pub enum ActorResponse {
     Eoa,
     Contract,
-    Erc20 { symbol: String, decimals: u8 },
+    Erc20 {
+        symbol: String,
+        decimals: Option<u8>,
+    },
     Unknown,
 }
 
@@ -630,6 +768,7 @@ pub enum InteractionResponse {
         from: String,
         to: String,
         amount: String,
+        inner: bool,
     },
     AssetTransfer {
         asset_id: String,
@@ -665,7 +804,7 @@ pub enum ContractActionResponse {
         to: String,
         amount: String,
         token_name: String,
-        decimals: u8,
+        decimals: Option<u8>,
     },
     Swap {
         protocol: String,
@@ -675,15 +814,27 @@ pub enum ContractActionResponse {
         fee: Option<u32>,
         token_in: String,
         symbol_in: String,
-        decimals_in: u8,
+        decimals_in: Option<u8>,
         amount_in: String,
         token_out: String,
         symbol_out: String,
-        decimals_out: u8,
+        decimals_out: Option<u8>,
         amount_out: String,
         source: TagSourceResponse,
     },
-    Other,
+    Approval {
+        token: String,
+        owner: String,
+        spender: String,
+        amount: String,
+        unlimited: bool,
+        token_name: String,
+        decimals: Option<u8>,
+    },
+    Other {
+        method: Option<String>,
+        selector: Option<String>,
+    },
 }
 
 impl EdgeResponse {
@@ -707,6 +858,7 @@ impl InteractionResponse {
                 from: transfer.from().to_string(),
                 to: transfer.to().to_string(),
                 amount: transfer.amount().to_string(),
+                inner: transfer.is_inner(),
             },
             InteractionKind::AssetTransfer(transfer) => Self::AssetTransfer {
                 asset_id: transfer.asset().id().to_owned(),
@@ -759,7 +911,7 @@ impl ContractActionResponse {
                 let (token_name, decimals) = tokens
                     .get(token)
                     .map(|(symbol, decimals)| ((*symbol).to_owned(), *decimals))
-                    .unwrap_or_else(|| (token.to_string(), DEFAULT_DECIMALS));
+                    .unwrap_or_else(|| (token.to_string(), None));
 
                 Self::Erc20Transfer {
                     token: token.to_string(),
@@ -771,17 +923,8 @@ impl ContractActionResponse {
                 }
             }
             ContractAction::Swap(swap) => {
-                let token = |address: &EthAddress| {
-                    if *address == EthAddress::ZERO {
-                        return (NATIVE_SYMBOL.to_owned(), DEFAULT_DECIMALS);
-                    }
-                    tokens
-                        .get(address)
-                        .map(|(symbol, decimals)| ((*symbol).to_owned(), *decimals))
-                        .unwrap_or_else(|| (address.to_string(), DEFAULT_DECIMALS))
-                };
-                let (symbol_in, decimals_in) = token(swap.token_in());
-                let (symbol_out, decimals_out) = token(swap.token_out());
+                let (symbol_in, decimals_in) = token_of(swap.token_in(), tokens);
+                let (symbol_out, decimals_out) = token_of(swap.token_out(), tokens);
                 let pool = swap.pool();
 
                 Self::Swap {
@@ -801,7 +944,27 @@ impl ContractActionResponse {
                     source: TagSourceResponse::from(pool.source()),
                 }
             }
-            ContractAction::Other => Self::Other,
+            ContractAction::Approval {
+                token,
+                owner,
+                spender,
+                amount,
+            } => {
+                let (token_name, decimals) = token_of(token, tokens);
+                Self::Approval {
+                    token: token.to_string(),
+                    owner: owner.to_string(),
+                    spender: spender.to_string(),
+                    amount: amount.to_string(),
+                    unlimited: *amount == U256::MAX,
+                    token_name,
+                    decimals,
+                }
+            }
+            ContractAction::Other { selector } => Self::Other {
+                method: selector.as_ref().and_then(method_name).map(str::to_owned),
+                selector: selector.map(|bytes| format!("0x{}", hex::encode(bytes))),
+            },
         }
     }
 }
@@ -813,7 +976,7 @@ pub fn parse_address(value: &str) -> Result<EthAddress, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloy_primitives::{Bytes, U256, b256};
+    use alloy_primitives::{Bytes, b256};
     use domain::eth::{EthReceipt, EthTx, TxMeta, graph::NativeTransfer};
     use serde_json::json;
 
@@ -880,7 +1043,7 @@ mod tests {
                 .unwrap(),
             ActorKind::Contract(ContractKind::Erc20 {
                 symbol: "USDC".to_owned(),
-                decimals: 6,
+                decimals: Some(6),
             }),
             Vec::new(),
         )]
@@ -1025,7 +1188,7 @@ mod tests {
             serde_json::to_value(LowLevelActorResponse::new(&node, &ExtraLabels::new())).unwrap(),
             json!({
                 "address": "0x1111111111111111111111111111111111111111",
-                "labels": [{"value": "Binance 7", "source": "etherscan.io"}],
+                "labels": [{"value": "Binance 7", "source": "etherscan.io", "warning": false}],
                 "depth": 2,
                 "root": false,
                 "expanded": true
@@ -1053,7 +1216,7 @@ mod tests {
             U256::from(300u64),
         );
         let usdc = address(10);
-        let tokens = Tokens::from([(&usdc, ("USDC", 6u8))]);
+        let tokens = Tokens::from([(&usdc, ("USDC", Some(6u8)))]);
 
         let encoded = serde_json::to_value(ContractActionResponse::new(
             &ContractAction::Swap(swap),
@@ -1101,8 +1264,8 @@ mod tests {
         assert_eq!(
             serde_json::to_value(LowLevelActorResponse::new(&node, &extra)).unwrap()["labels"],
             json!([
-                {"value": "Suspect", "source": "you"},
-                {"value": "Binance 7", "source": "etherscan.io"}
+                {"value": "Suspect", "source": "you", "warning": false},
+                {"value": "Binance 7", "source": "etherscan.io", "warning": false}
             ])
         );
     }
@@ -1136,7 +1299,7 @@ mod tests {
             encoded["action"]["token_name"],
             json!("0x3333333333333333333333333333333333333333")
         );
-        assert_eq!(encoded["action"]["decimals"], json!(18));
+        assert_eq!(encoded["action"]["decimals"], json!(null));
     }
 
     #[test]
@@ -1144,7 +1307,7 @@ mod tests {
         let encoded = serde_json::to_value(ActorResponse::from(&ActorKind::Contract(
             ContractKind::Erc20 {
                 symbol: "USDC".to_owned(),
-                decimals: 6,
+                decimals: Some(6),
             },
         )))
         .unwrap();

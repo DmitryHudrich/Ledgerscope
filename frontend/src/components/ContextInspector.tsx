@@ -1,4 +1,6 @@
 import { edgeLabel } from '../api/edges';
+import { toneLabel } from '../graph/toneLabel';
+import { LinkActs } from './LinkActs';
 import { formatCount, formatTimestamp, formatUnits } from '../lib/format';
 import type { GraphLink } from '../graph/model';
 import type { GraphGroup } from '../lib/groups';
@@ -7,10 +9,13 @@ import { TagList } from './TagList';
 import { CopyAddress } from './CopyAddress';
 import { IconEyeOff, IconTable } from './Icons';
 import { Button, MetaList, PanelSection, PanelTitle, Tag } from './ui';
+import { Fiat, FiatTotal } from './Fiat';
 import { addressName } from '../lib/labelDisplay';
+import type { LinkBridge } from '../lib/bridges';
 
-export function EdgeInspector({ link, onShowTransactions, groups, onGroup, onHide, onPickTag, onRaw }: {
+export function EdgeInspector({ link, bridge, onShowTransactions, groups, onGroup, onHide, onPickTag, onRaw }: {
   link: GraphLink;
+  bridge?: LinkBridge;
   onPickTag?: (key: string) => void;
   onShowTransactions: () => void;
   groups: GraphGroup[];
@@ -26,14 +31,21 @@ export function EdgeInspector({ link, onShowTransactions, groups, onGroup, onHid
       </header>
       <PanelSection>
         <PanelTitle>Interaction</PanelTitle>
+        {bridge && (
+          <p className="mb-2 mt-0 text-xs font-semibold text-series-bridge">
+            <span>{bridge.flow === 'out' ? 'Left the chain through a bridge' : 'Arrived through a bridge'}</span>{bridge.name && <span data-no-i18n> · {bridge.name}</span>}
+          </p>
+        )}
         <MetaList>
           <div><dt>From</dt><dd className="font-mono-ui">{addressName(link.source.id, 9, 6)} <CopyAddress address={link.source.id} /></dd></div>
           <div><dt>To</dt><dd className="font-mono-ui">{addressName(link.target.id, 9, 6)} <CopyAddress address={link.target.id} /></dd></div>
           <div><dt>Transactions</dt><dd>{formatCount(link.count)}</dd></div>
-          <div><dt>Type</dt><dd>{link.count === 1 && first ? edgeLabel(first) : 'Aggregated transfers'}</dd></div>
-          {link.assets.length > 0 && <div><dt>Assets</dt><dd>{link.assets.map((asset) => <Tag key={asset.key}>{formatUnits(asset.amount, asset.decimals)} {asset.symbol}</Tag>)}</dd></div>}
+          <div><dt>Type</dt><dd>{link.count === 1 && first ? edgeLabel(first) : toneLabel(link.tone)}</dd></div>
+          {link.assets.length > 0 && <div><dt>Assets</dt><dd>{link.assets.map((asset) => <Tag key={asset.key}>{formatUnits(asset.amount, asset.decimals)} {asset.symbol} <Fiat edges={link.txs} asset={asset.key} /></Tag>)}</dd></div>}
+          <LinkActs edges={link.txs} />
           {link.count === 1 && first && <><div><dt>Block</dt><dd>{formatCount(first.block_number)}</dd></div><div><dt>Timestamp</dt><dd title={formatTimestamp(first.timestamp)}>{formatTimestamp(first.timestamp)}</dd></div></>}
         </MetaList>
+        <FiatTotal label="Estimated value" edges={link.txs} />
         {link.count === 1 && first && <p className="mb-0 mt-3 break-all font-mono-ui text-[11px] text-text-muted">{first.tx_hash}</p>}
         {link.count === 1 && first && <Button className="mt-3 w-full" onClick={() => onRaw(first)}>Raw transaction</Button>}
         <Button variant="primary" className="mt-4 w-full" onClick={onShowTransactions}><IconTable /> View transactions ({formatCount(link.count)})</Button>

@@ -5,7 +5,7 @@ use reqwest::{StatusCode, Url, header::RETRY_AFTER};
 use serde_json::Value;
 
 use crate::eth::{
-    online::{Answer, LabelFetcher},
+    online::{Answer, Found, LabelFetcher},
     tron::TRON_MAINNET,
 };
 
@@ -17,7 +17,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_COOLDOWN: Duration = Duration::from_secs(30);
 const LONGEST_COOLDOWN: Duration = Duration::from_secs(300);
 const LONGEST_LABEL: usize = 120;
-const TAG_FIELDS: [&str; 3] = ["publicTag", "blueTag", "greyTag"];
+const NAME_FIELDS: [&str; 2] = ["publicTag", "greyTag"];
+const PROJECT_FIELD: &str = "blueTag";
+const WARNING_FIELD: &str = "redTag";
 
 pub fn serves(chain_id: u64) -> bool {
     chain_id == TRON_MAINNET
@@ -69,7 +71,7 @@ impl LabelFetcher for TronscanFetcher {
     }
 
     fn revision(&self) -> u32 {
-        1
+        2
     }
 
     async fn fetch(&self, address: &EthAddress) -> Answer {
@@ -80,17 +82,15 @@ impl LabelFetcher for TronscanFetcher {
                 &[("address", &text), ("type", BASIC_TAGS)],
             )
             .await;
-        match account {
-            Ok(body) => {
-                let found = tags(&body);
-                if !found.is_empty() {
-                    return Answer::Labels(found);
-                }
-            }
+        let account = match account {
+            Ok(body) => body,
             Err(answer) => return answer,
+        };
+        if !filled(&[&account], &NAME_FIELDS).is_empty() {
+            return Answer::Labels(found(&[&account]));
         }
         match self.ask("api/contract", &[("contract", &text)]).await {
-            Ok(body) => Answer::Labels(contract_tags(&body)),
+            Ok(body) => Answer::Labels(found(&[&account, contract_record(&body)])),
             Err(answer) => answer,
         }
     }
@@ -135,25 +135,37 @@ impl TronscanFetcher {
     }
 }
 
-fn contract_tags(body: &Value) -> Vec<String> {
+fn contract_record(body: &Value) -> &Value {
     body.get("data")
         .and_then(|data| data.get(0))
-        .map(tags)
-        .unwrap_or_default()
+        .unwrap_or(&Value::Null)
 }
 
-fn tags(body: &Value) -> Vec<String> {
-    let mut labels: Vec<String> = Vec::new();
-    for field in TAG_FIELDS {
-        let Some(value) = body.get(field).and_then(Value::as_str) else {
-            continue;
-        };
-        let value = shorten(value);
-        if !value.is_empty() && !labels.contains(&value) {
-            labels.push(value);
+fn filled(records: &[&Value], fields: &[&str]) -> Vec<String> {
+    let mut values: Vec<String> = Vec::new();
+    for field in fields {
+        for record in records {
+            let Some(value) = record.get(field).and_then(Value::as_str) else {
+                continue;
+            };
+            let value = shorten(value);
+            if !value.is_empty() && !values.contains(&value) {
+                values.push(value);
+            }
         }
     }
-    labels
+    values
+}
+
+fn found(records: &[&Value]) -> Found {
+    let mut labels = filled(records, &NAME_FIELDS);
+    if labels.is_empty() {
+        labels = filled(records, &[PROJECT_FIELD]);
+    }
+    Found {
+        labels,
+        warnings: filled(records, &[WARNING_FIELD]),
+    }
 }
 
 #[cfg(test)]
@@ -162,8 +174,12 @@ mod tests {
 
     use super::*;
 
+    fn names(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
     #[test]
-    fn every_filled_tag_becomes_one_label() {
+    fn the_project_tag_is_left_out_next_to_a_name() {
         let body = json!({
             "blueTag": "JustLend",
             "greyTag": "Exchange",
@@ -171,48 +187,61 @@ mod tests {
             "publicTag": "Binance Hot Wallet"
         });
         assert_eq!(
-            tags(&body),
-            vec!["Binance Hot Wallet", "JustLend", "Exchange"]
+            found(&[&body]),
+            names(&["Binance Hot Wallet", "Exchange"]).into()
         );
     }
 
     #[test]
-    fn a_red_tag_is_never_a_label() {
+    fn the_project_tag_names_an_address_without_a_better_one() {
+        let body = json!({"blueTag": "SUN", "publicTag": ""});
+        assert_eq!(found(&[&body]), names(&["SUN"]).into());
+    }
+
+    #[test]
+    fn a_red_tag_is_a_warning_and_never_a_label() {
         let body = json!({"redTag": "Scam", "publicTag": "Binance Hot Wallet"});
-        assert_eq!(tags(&body), vec!["Binance Hot Wallet"]);
-        assert!(tags(&json!({"redTag": "Phishing"})).is_empty());
+        let both = found(&[&body]);
+        assert_eq!(both.labels, names(&["Binance Hot Wallet"]));
+        assert_eq!(both.warnings, names(&["Scam"]));
+
+        let alone = found(&[&json!({"redTag": "Suspicious"})]);
+        assert!(alone.labels.is_empty());
+        assert_eq!(alone.warnings, names(&["Suspicious"]));
     }
 
     #[test]
     fn an_unrecorded_address_has_no_labels() {
-        assert!(tags(&json!({"blueTag": "", "greyTag": "", "redTag": ""})).is_empty());
-        assert!(tags(&json!({})).is_empty());
-        assert!(tags(&json!(null)).is_empty());
+        let empty = json!({"blueTag": "", "greyTag": "", "redTag": ""});
+        assert_eq!(found(&[&empty]), Found::default());
+        assert_eq!(found(&[&json!({})]), Found::default());
+        assert_eq!(found(&[&json!(null)]), Found::default());
     }
 
     #[test]
     fn repeated_and_oversized_tags_are_trimmed() {
         let long = "x".repeat(500);
-        let body = json!({"publicTag": "  Same ", "blueTag": "Same", "greyTag": long});
-        let found = tags(&body);
-        assert_eq!(found.len(), 2);
-        assert_eq!(found[0], "Same");
-        assert_eq!(found[1].chars().count(), LONGEST_LABEL);
+        let body = json!({"publicTag": "  Same ", "greyTag": long});
+        let labels = found(&[&body, &json!({"publicTag": "Same"})]).labels;
+        assert_eq!(labels.len(), 2);
+        assert_eq!(labels[0], "Same");
+        assert_eq!(labels[1].chars().count(), LONGEST_LABEL);
     }
 
     #[test]
-    fn a_contract_keeps_its_tags_in_the_first_record() {
-        let body = json!({"data": [{
+    fn a_contract_name_joins_the_warning_of_its_account() {
+        let account = json!({"blueTag": "SUN", "redTag": "Suspicious"});
+        let contract = json!({"data": [{
             "name": "UniversalRouter",
             "publicTag": "SUN: SunSwap UniversalRouter",
-            "blueTag": "SUN"
+            "blueTag": "SUN",
+            "redTag": "Suspicious"
         }]});
-        assert_eq!(
-            contract_tags(&body),
-            vec!["SUN: SunSwap UniversalRouter", "SUN"]
-        );
-        assert!(contract_tags(&json!({"data": []})).is_empty());
-        assert!(contract_tags(&json!(null)).is_empty());
+        let both = found(&[&account, contract_record(&contract)]);
+        assert_eq!(both.labels, names(&["SUN: SunSwap UniversalRouter"]));
+        assert_eq!(both.warnings, names(&["Suspicious"]));
+        assert!(contract_record(&json!({"data": []})).is_null());
+        assert!(contract_record(&json!(null)).is_null());
     }
 
     #[test]

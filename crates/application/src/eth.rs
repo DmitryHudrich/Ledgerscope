@@ -5,14 +5,18 @@ pub mod explorer;
 pub mod index;
 pub mod jobs;
 pub mod lowlevel;
+pub mod methods;
+pub mod native_moves;
 pub mod ports;
 pub mod registry;
 pub mod scan;
 pub mod screener;
+pub mod settlement;
 pub mod store;
 pub mod swaps;
 pub mod tags;
 pub mod taint;
+pub mod valuation;
 pub mod etherscan_json_labels {
     use std::{collections::HashMap, io, path::Path, str::FromStr};
 
@@ -142,6 +146,7 @@ pub mod etherscan_json_labels {
                         address: *address,
                         value: label.value().to_owned(),
                         source: label.source().to_owned(),
+                        warning: label.is_warning(),
                         fetched_at: None,
                     })
                 })
@@ -170,3 +175,8 @@ pub use registry::ChainPoolRegistry;
 pub use scan::{NoScans, ScanBoard, ScanJob, ScanObserver, Transfer, report_transfer};
 pub use screener::{ActivityReport, screen_activity};
 pub use store::StoringEthTxSource;
+pub use valuation::{
+    Appraisal, FxSource, FxStore, MemoryQuotes, PriceAnswer, PriceSource, PriceStore, Quote,
+    StoredPrice, ValuationError, ValuationService, ValueBasis, ValueGap, ValueItem, ValueRequest,
+    Valued,
+};

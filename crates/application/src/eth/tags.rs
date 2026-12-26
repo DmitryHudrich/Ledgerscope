@@ -1,4 +1,5 @@
 mod behavior;
+mod bridges;
 mod exchange;
 mod gas;
 mod labels;
@@ -13,6 +14,7 @@ use domain::eth::{
 };
 
 pub use behavior::FanPattern;
+pub use bridges::KnownBridges;
 pub use exchange::DepositSweep;
 pub use gas::{EnergyRental, GasTopUp};
 pub use labels::LabelKeywords;
@@ -192,6 +194,12 @@ impl TagEngine {
             Box::new(DepositSweep::default()),
             Box::new(LabelKeywords),
         ])
+    }
+
+    pub fn of_chain(chain_id: u64) -> Self {
+        let mut engine = Self::standard();
+        engine.heuristics.push(Box::new(KnownBridges::on(chain_id)));
+        engine
     }
 
     pub fn sources(&self) -> Vec<TagSource> {

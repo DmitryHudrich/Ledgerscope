@@ -2,7 +2,7 @@ use std::{fmt, str::FromStr};
 
 use alloy_primitives::{Address, B256};
 
-#[derive(Eq, Copy, Clone, Hash, PartialEq)]
+#[derive(Eq, Copy, Clone, Hash, PartialEq, Ord, PartialOrd)]
 pub struct EthAddress(Address);
 
 impl std::fmt::Debug for EthAddress {

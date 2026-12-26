@@ -4,13 +4,14 @@ use alloy_primitives::{B256, TxHash, U256, U512, b256};
 
 use domain::eth::{
     ContractAction, EthAddress, EthLog, Interaction, InteractionKind, MinedTx, TagSource, TxMeta,
+    graph::NativeTransfer,
 };
 
-const TRANSFER_TOPIC: B256 =
+pub(crate) const TRANSFER_TOPIC: B256 =
     b256!("0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef");
-const DEPOSIT_TOPIC: B256 =
+pub(crate) const DEPOSIT_TOPIC: B256 =
     b256!("0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c");
-const WITHDRAWAL_TOPIC: B256 =
+pub(crate) const WITHDRAWAL_TOPIC: B256 =
     b256!("0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65");
 
 pub const SYNTHETIC_SLOT: u32 = 1 << 31;
@@ -133,8 +134,17 @@ impl TxFlow {
             && !tx.amount().is_zero()
         {
             let plain = tx.to().is_some() && tx.data().is_empty() && to != EthAddress::ZERO;
+            let sent = (0u32..).zip(interactions).find_map(|(slot, interaction)| {
+                matches!(
+                    interaction.kind(),
+                    InteractionKind::NativeTransfer(native) if !native.is_inner()
+                )
+                .then_some(slot)
+            });
             flow.moves.push(Move {
-                slot: if plain { 0 } else { next_synthetic() },
+                slot: sent
+                    .or(plain.then_some(0))
+                    .unwrap_or_else(&mut next_synthetic),
                 kind: MoveKind::Value,
                 asset: Asset::Native,
                 from: sender,
@@ -142,6 +152,16 @@ impl TxFlow {
                 amount: tx.amount(),
             });
         }
+
+        let inner: Vec<(u32, &NativeTransfer)> = (0u32..)
+            .zip(interactions)
+            .filter_map(|(slot, interaction)| match interaction.kind() {
+                InteractionKind::NativeTransfer(native) if native.is_inner() => {
+                    Some((slot, native))
+                }
+                _ => None,
+            })
+            .collect();
 
         let mut transfers = 0u32;
         for log in receipt.logs() {
@@ -211,7 +231,7 @@ impl TxFlow {
                     asset_out: Asset::Native,
                     amount_out: amount,
                 });
-                if holder != sender && tx.to() == Some(&holder) {
+                if inner.is_empty() && holder != sender && tx.to() == Some(&holder) {
                     flow.moves.push(Move {
                         slot: next_synthetic(),
                         kind: MoveKind::Payout,
@@ -222,6 +242,22 @@ impl TxFlow {
                     });
                 }
             }
+        }
+
+        for (slot, native) in inner {
+            let wraps =
+                wrapped_native.is_some_and(|weth| weth == native.from() || weth == native.to());
+            if wraps {
+                continue;
+            }
+            flow.moves.push(Move {
+                slot,
+                kind: MoveKind::Value,
+                asset: Asset::Native,
+                from: *native.from(),
+                to: *native.to(),
+                amount: native.amount(),
+            });
         }
 
         for (slot, interaction) in (0u32..).zip(interactions) {
@@ -252,7 +288,7 @@ impl TxFlow {
     }
 }
 
-fn transfer_of(log: &EthLog) -> Option<(EthAddress, EthAddress, U256)> {
+pub(crate) fn transfer_of(log: &EthLog) -> Option<(EthAddress, EthAddress, U256)> {
     let topics = log.topics();
     if topics.first() != Some(&TRANSFER_TOPIC) || topics.len() != 3 || log.data().len() != 32 {
         return None;
@@ -264,7 +300,7 @@ fn transfer_of(log: &EthLog) -> Option<(EthAddress, EthAddress, U256)> {
     ))
 }
 
-fn wrapping_of(log: &EthLog, topic: B256) -> Option<(EthAddress, U256)> {
+pub(crate) fn wrapping_of(log: &EthLog, topic: B256) -> Option<(EthAddress, U256)> {
     let topics = log.topics();
     if topics.first() != Some(&topic) || topics.len() != 2 || log.data().len() != 32 {
         return None;
@@ -279,6 +315,7 @@ pub fn wrapped_native(chain_id: u64) -> Option<EthAddress> {
     let raw = match chain_id {
         1 => "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
         10 | 8453 => "0x4200000000000000000000000000000000000006",
+        728126428 => "0x891cdb91d149f23b1a45d9c5ca78a88d0cb44c18",
         _ => return None,
     };
     raw.parse().ok()
@@ -1554,6 +1591,44 @@ mod tests {
         assert_eq!(tainted_to(&trace, 0x0b), U256::from(1));
         assert_eq!(trace.swaps().len(), 1);
         assert_eq!(trace.swaps()[0].slot, 2);
+    }
+
+    #[test]
+    fn known_inner_moves_replace_the_guessed_payout() {
+        let router = 0x55;
+        let withdrawal = EthLog::new(
+            address(WETH),
+            vec![WITHDRAWAL_TOPIC, address(router).address().into_word()],
+            Bytes::from(U256::from(5).to_be_bytes::<32>().to_vec()),
+        );
+        let receipt = EthReceipt::new(true, None, vec![withdrawal]);
+        let native = |step: NativeTransfer| {
+            Interaction::new(receipt.clone(), InteractionKind::NativeTransfer(step))
+        };
+        let interactions = vec![
+            native(NativeTransfer::inner(
+                address(WETH),
+                address(router),
+                U256::from(5),
+            )),
+            native(NativeTransfer::inner(
+                address(router),
+                address(0x0b),
+                U256::from(5),
+            )),
+        ];
+        let mined = MinedTx::new(tx(1, 1, SEED, router, 0, &[1, 2, 3, 4]), receipt.clone());
+
+        let flow = TxFlow::read(&mined, &interactions, Some(&address(WETH))).unwrap();
+        assert!(!flow.moves.iter().any(|step| step.kind == MoveKind::Payout));
+        let natives: Vec<_> = flow
+            .moves
+            .iter()
+            .filter(|step| step.asset == Asset::Native)
+            .map(|step| (step.from, step.to, step.slot))
+            .collect();
+        assert_eq!(natives.len(), 2);
+        assert_eq!(natives[1], (address(router), address(0x0b), 1));
     }
 
     #[test]

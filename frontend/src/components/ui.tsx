@@ -208,7 +208,7 @@ export function MetaList({ className, ...props }: HTMLAttributes<HTMLDListElemen
   );
 }
 
-export type DotTone = 'eoa' | 'contract' | 'focus' | 'token' | 'swap';
+export type DotTone = 'eoa' | 'contract' | 'focus' | 'token' | 'swap' | 'bridge' | 'approval' | 'quiet';
 
 const dotTone: Record<DotTone, string> = {
   eoa: 'bg-series-eoa text-series-eoa',
@@ -216,6 +216,9 @@ const dotTone: Record<DotTone, string> = {
   focus: 'bg-series-focus text-series-focus',
   token: 'bg-series-token text-series-token',
   swap: 'bg-series-swap text-series-swap',
+  bridge: 'bg-series-bridge text-series-bridge',
+  approval: 'bg-series-approval text-series-approval',
+  quiet: 'bg-text-muted text-text-muted',
 };
 
 export function Dot({ tone, className }: { tone: DotTone; className?: string }) {

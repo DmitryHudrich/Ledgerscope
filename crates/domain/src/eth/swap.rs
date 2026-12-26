@@ -183,3 +183,90 @@ impl Swap {
         [&self.token_in, &self.token_out]
     }
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SwapExtra {
+    pub recipient: EthAddress,
+    pub token: EthAddress,
+    pub amount: U256,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SwapSettlement {
+    payer: EthAddress,
+    token_in: EthAddress,
+    amount_in: U256,
+    token_out: EthAddress,
+    received: Vec<(EthAddress, U256)>,
+    extras: Vec<SwapExtra>,
+    protocols: Vec<String>,
+}
+
+impl SwapSettlement {
+    pub fn new(
+        payer: EthAddress,
+        token_in: EthAddress,
+        amount_in: U256,
+        token_out: EthAddress,
+        received: Vec<(EthAddress, U256)>,
+        protocols: Vec<String>,
+    ) -> Self {
+        Self {
+            payer,
+            token_in,
+            amount_in,
+            token_out,
+            received,
+            extras: Vec::new(),
+            protocols,
+        }
+    }
+
+    pub fn with_extras(self, extras: Vec<SwapExtra>) -> Self {
+        Self { extras, ..self }
+    }
+
+    pub fn extras(&self) -> &[SwapExtra] {
+        &self.extras
+    }
+
+    pub fn payer(&self) -> &EthAddress {
+        &self.payer
+    }
+
+    pub fn token_in(&self) -> &EthAddress {
+        &self.token_in
+    }
+
+    pub fn amount_in(&self) -> U256 {
+        self.amount_in
+    }
+
+    pub fn token_out(&self) -> &EthAddress {
+        &self.token_out
+    }
+
+    pub fn received(&self) -> &[(EthAddress, U256)] {
+        &self.received
+    }
+
+    pub fn protocols(&self) -> &[String] {
+        &self.protocols
+    }
+
+    pub fn parties(&self) -> impl Iterator<Item = &EthAddress> {
+        let recipients = self
+            .received
+            .iter()
+            .map(|(address, _)| address)
+            .chain(self.extras.iter().map(|extra| &extra.recipient));
+        std::iter::once(&self.payer).chain(recipients.filter(|address| **address != self.payer))
+    }
+
+    pub fn tokens(&self) -> impl Iterator<Item = &EthAddress> {
+        [&self.token_in, &self.token_out]
+            .into_iter()
+            .chain(self.extras.iter().map(|extra| &extra.token))
+            .filter(|token| **token != EthAddress::ZERO)
+    }
+}

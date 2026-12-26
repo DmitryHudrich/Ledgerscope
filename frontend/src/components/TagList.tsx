@@ -1,5 +1,7 @@
 import type { GraphTag, TagSourceKind } from '../api/types';
+import { displayAddress } from '../lib/chain';
 import { shortAddress } from '../lib/format';
+import { useAddressForm } from '../lib/useAddressForm';
 import { PanelSection, PanelTitle, cx } from './ui';
 
 const SOURCE_TONE: Record<TagSourceKind, string> = {
@@ -29,6 +31,7 @@ export function TagList({ tags, title = 'Tags', onPickTag }: {
   title?: string;
   onPickTag?: (key: string) => void;
 }) {
+  useAddressForm();
   const shown = distinct(tags);
   if (shown.length === 0) return null;
 
@@ -51,7 +54,7 @@ export function TagList({ tags, title = 'Tags', onPickTag }: {
               <span className="text-[10px] uppercase tracking-[0.07em] text-text-muted">{tag.category}</span>
               <span className="ml-auto tabular-nums text-[11px] text-text-secondary" title="Confidence">{Math.round(tag.confidence * 100)}%</span>
             </div>
-            {tag.note && <p className="m-0 break-words text-[11px] leading-snug text-text-secondary">{tag.note}</p>}
+            {tag.note && <p className="m-0 break-words text-[11px] leading-snug text-text-secondary">{tag.note.replace(/\b0x[0-9a-f]{40}\b/gi, (address) => displayAddress(address))}</p>}
             <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-text-muted">
               <span className={cx('rounded-full px-1.5 py-px font-semibold uppercase tracking-wide', SOURCE_TONE[tag.source.kind])}>{tag.source.kind}</span>
               <span className="font-mono-ui">{tag.source.name} v{tag.source.version}</span>

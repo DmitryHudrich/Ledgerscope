@@ -39,7 +39,7 @@ export function graphExport(options: {
       address: node.id,
       display_address: displayAddress(node.id),
       kind: node.kind,
-      labels: node.systemLabels.map((label) => ({ value: label.value, source: label.source })),
+      labels: node.systemLabels.map((label) => ({ value: label.value, source: label.source, warning: label.warning === true })),
       groups: groupsOfNode.get(node.id) ?? [],
       depth: node.depth,
       transactions_in: node.inCount,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { fetchBackfill, fetchMissingRaw, fetchRawPage, startBlockBackfill, type Backfill, type RawPage } from '../../api/raw';
 import type { GraphGroup } from '../../lib/groups';
@@ -12,6 +12,9 @@ import { FormError, errorText } from '../Modal';
 import { Badge, Button, cx, focusRing } from '../ui';
 import { BackfillProgress } from './BackfillProgress';
 import { summarize } from './fields';
+import type { GraphEdge } from '../../api/types';
+import { requestValues, useFiat } from '../../lib/fiat';
+import { Fiat } from '../Fiat';
 import { flag, useStored } from '../../lib/stored';
 
 export interface RawFocus {
@@ -181,6 +184,15 @@ export function RawPanel({ chainId, curator, focus, onFocus, scope, onScopeClear
   const tron = chainFamily() === 'tron';
   const total = page?.total ?? 0;
   const rows = page?.rows ?? [];
+  const valued = useMemo(() => new Map((page?.rows ?? []).flatMap((row): Array<[string, GraphEdge]> => {
+    const { from, to, value, ok } = summarize(row.tx, row.receipt);
+    if (!from || !to || value === null || value <= 0n || ok === false) return [];
+    return [[row.tx_hash, { kind: 'native_transfer', tx_hash: row.tx_hash, block_number: row.block_number, timestamp: row.timestamp, succeeded: true, from, to, amount: value.toString() }]];
+  })), [page]);
+  const { book } = useFiat();
+  useEffect(() => {
+    if (book && book.chain === chainId) requestValues(book, valued.values());
+  }, [book, chainId, valued]);
   const shownHashes = rows.map((row) => row.tx_hash);
   const pickedShown = shownHashes.filter((hash) => ticked.has(hash));
   const allPicked = shownHashes.length > 0 && pickedShown.length === shownHashes.length;
@@ -286,7 +298,10 @@ export function RawPanel({ chainId, curator, focus, onFocus, scope, onScopeClear
                       {summary.asset ? (
                         <span title="TRC10 amount in the token's smallest units">{`${summary.asset.amount.toString()} · TRC10 ${summary.asset.id}`}</span>
                       ) : summary.value !== null ? (
-                        `${formatUnits(summary.value, nativeDecimals())} ${nativeSymbol()}`
+                        <>
+                          {`${formatUnits(summary.value, nativeDecimals())} ${nativeSymbol()}`}{' '}
+                          {summary.value > 0n && valued.has(row.tx_hash) && <Fiat edges={[valued.get(row.tx_hash)!]} />}
+                        </>
                       ) : summary.staked !== null ? (
                         <span className="text-text-muted" title="Staked or delegated, not transferred">{`(${formatUnits(summary.staked, nativeDecimals())} ${nativeSymbol()})`}</span>
                       ) : '—'}

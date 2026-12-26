@@ -1,3 +1,4 @@
+import type { FiatFloor, FloorVerdict } from '../lib/fiat';
 import {
   ETH_ASSET,
   contractAddressesOf,
@@ -9,17 +10,32 @@ import {
 import type { AddressLabel, GraphEdge, GraphResponse, GraphTag, TaintAsset } from '../api/types';
 import { shortAddress, weiToEth } from '../lib/format';
 import { nativeSymbol } from '../lib/chain';
+import { isSwapNode, tokenSymbol } from '../lib/swapNodes';
 
-export type NodeKind = 'contract' | 'eoa';
+export type NodeKind = 'contract' | 'eoa' | 'swap';
 
-export type LinkTone = 'eth' | 'token' | 'mixed' | 'swap' | 'call';
+export type QuietTone = 'approval' | 'call' | 'deployment' | 'system';
+
+export type LinkTone = 'eth' | 'token' | 'mixed' | 'swap' | QuietTone;
+
+export const QUIET_TONES: readonly QuietTone[] = ['approval', 'call', 'deployment', 'system'];
+
+export type QuietCounts = Record<QuietTone, number>;
+
+export function noQuiet(): QuietCounts {
+  return { approval: 0, call: 0, deployment: 0, system: 0 };
+}
+
+export function isQuiet(tone: LinkTone): tone is QuietTone {
+  return (QUIET_TONES as readonly string[]).includes(tone);
+}
 
 export type TaintRole = 'seed' | 'origin' | 'holder' | 'sink' | 'transit' | 'touched';
 
 export interface AssetFlow {
   key: string;
   symbol: string;
-  decimals: number;
+  decimals: number | null;
   native: boolean;
   amount: bigint;
   count: number;
@@ -80,7 +96,7 @@ export interface GraphLink {
 
   transfers: number;
   swaps: number;
-  calls: number;
+  quiet: QuietCounts;
   failed: number;
   tone: LinkTone;
   width: number;
@@ -100,6 +116,9 @@ export interface GraphStats {
   tokenTransfers: number;
   swaps: number;
   calls: number;
+  approvals: number;
+  deployments: number;
+  systemActions: number;
   minBlock: number;
   maxBlock: number;
   firstSeen: number;
@@ -108,6 +127,7 @@ export interface GraphStats {
   hiddenNodes: number;
   hiddenTxs: number;
   failedTxs: number;
+  unpricedTxs: number;
   tagKeys: string[];
 }
 
@@ -123,15 +143,21 @@ export interface GraphFilters {
 
   minEth: number;
 
+  minFiat: FiatFloor | null;
+
   showNative: boolean;
 
   showTokens: boolean;
 
   showSwaps: boolean;
 
+  showApprovals: boolean;
+
   showCalls: boolean;
 
   showDeployments: boolean;
+
+  showSystem: boolean;
 
   showFailed: boolean;
 
@@ -195,6 +221,9 @@ export const EMPTY_MODEL: GraphModel = {
     tokenTransfers: 0,
     swaps: 0,
     calls: 0,
+    approvals: 0,
+    deployments: 0,
+    systemActions: 0,
     minBlock: 0,
     maxBlock: 0,
     firstSeen: 0,
@@ -202,6 +231,7 @@ export const EMPTY_MODEL: GraphModel = {
     hiddenNodes: 0,
     hiddenTxs: 0,
     failedTxs: 0,
+    unpricedTxs: 0,
     tagKeys: [],
   },
 };
@@ -209,11 +239,14 @@ export const EMPTY_MODEL: GraphModel = {
 export const DEFAULT_FILTERS: GraphFilters = {
   focus: '',
   minEth: 0,
+  minFiat: null,
   showNative: true,
   showTokens: true,
   showSwaps: true,
+  showApprovals: true,
   showCalls: true,
   showDeployments: true,
+  showSystem: true,
   showFailed: true,
   showEoas: true,
   showContracts: true,
@@ -228,9 +261,20 @@ export const DEFAULT_FILTERS: GraphFilters = {
   window: null,
 };
 
+export interface Forced {
+  nodes: ReadonlySet<string>;
+  links: ReadonlyMap<string, GraphEdge[]>;
+}
+
 const NODE_MIN_R = 4.5;
+const SWAP_R = 6.5;
+const SWAP_MANY_R = 10;
 const NODE_MAX_GROWTH = 13;
 const FOCUS_BONUS = 3;
+
+function swapRadius(count: number): number {
+  return count > 1 ? SWAP_MANY_R + Math.min(4, Math.log2(count) * 0.6) : SWAP_R;
+}
 
 function blank(id: string, kind: NodeKind, root: boolean): GraphNode {
   return {
@@ -303,9 +347,12 @@ export function sortedAssets(flows: Iterable<AssetFlow>): AssetFlow[] {
   });
 }
 
-function toneOf(ethCount: number, tokenCount: number, transfers: number, swaps: number): LinkTone {
+function toneOf(ethCount: number, tokenCount: number, transfers: number, swaps: number, quiet: QuietCounts): LinkTone {
   if (swaps > 0) return 'swap';
-  if (transfers === 0) return 'call';
+  if (transfers === 0) {
+    const loudest = QUIET_TONES.find((tone) => quiet[tone] > 0);
+    if (loudest) return loudest;
+  }
   if (ethCount > 0 && tokenCount > 0) return 'mixed';
   return tokenCount > 0 ? 'token' : 'eth';
 }
@@ -314,6 +361,8 @@ export function buildGraph(
   response: GraphResponse,
   filters: GraphFilters,
   previous?: Map<string, NodePosition>,
+  judge?: ((edge: GraphEdge) => FloorVerdict | null) | null,
+  forced?: Forced | null,
 ): GraphModel {
   const focus = filters.focus.trim().toLowerCase();
   const walked = new Map(
@@ -331,8 +380,11 @@ export function buildGraph(
   for (const edge of response.edges) {
     for (const address of contractAddressesOf(edge)) contracts.add(address.toLowerCase());
   }
+  for (const edges of forced?.links.values() ?? []) {
+    for (const edge of edges) for (const address of contractAddressesOf(edge)) contracts.add(address.toLowerCase());
+  }
 
-  const kindOf = (id: string): NodeKind => (contracts.has(id) ? 'contract' : 'eoa');
+  const kindOf = (id: string): NodeKind => (isSwapNode(id) ? 'swap' : contracts.has(id) ? 'contract' : 'eoa');
   const isRoot = (id: string) => id === focus || roots.has(id);
   const asset = filters.asset.trim().toLowerCase();
   const span = filters.window;
@@ -351,7 +403,7 @@ export function buildGraph(
     tags?.some((tag) => tag.key === wantedTag || tag.key.startsWith(`${wantedTag}.`)) ?? false;
 
   const nodeAllowed = (id: string): boolean => {
-    if (isRoot(id)) return true;
+    if (isRoot(id) || isSwapNode(id)) return true;
     const kind = kindOf(id);
     if (kind === 'eoa' && !filters.showEoas) return false;
     if (kind === 'contract' && !filters.showContracts) return false;
@@ -366,6 +418,14 @@ export function buildGraph(
 
   const assetAllowed = (edge: GraphEdge): boolean => {
     if (asset === '') return true;
+    if (edge.kind === 'swap_leg') {
+      const { token_in, symbol_in, token_out, symbol_out, extras } = edge.swap;
+      const sides = [[token_in, symbol_in], [token_out, symbol_out], ...(extras ?? []).map(({ token, symbol }) => [token, symbol])];
+      return sides.some(([token, symbol]) => token.toLowerCase() === asset || tokenSymbol(token, symbol).toLowerCase().includes(asset));
+    }
+    if (edge.kind === 'contract_interaction' && edge.action.kind === 'approval') {
+      return edge.action.token.toLowerCase() === asset || edge.action.token_name.toLowerCase().includes(asset);
+    }
     const transfer = edgeTransfer(edge);
     if (!transfer) return false;
     return transfer.symbol.toLowerCase().includes(asset) || transfer.key.toLowerCase() === asset;
@@ -401,19 +461,22 @@ export function buildGraph(
   const bundleAssets = new Map<string, Map<string, AssetFlow>>();
   const ethCounts = new Map<string, number>();
   const tokenCounts = new Map<string, number>();
+  const failedTokens = new Set<string>();
   let hiddenTxs = 0;
+  let unpricedTxs = 0;
+  const rejected = new Set<GraphEdge>();
 
-  for (const edge of response.edges) {
+  const consider = (edge: GraphEdge, must: boolean) => {
     const endpoints = edgeEndpoints(edge);
     if (!endpoints) {
       hiddenTxs += 1;
-      continue;
+      return;
     }
 
     const flavor = edgeFlavor(edge);
     const from = endpoints.from.toLowerCase();
     const to = endpoints.to.toLowerCase();
-    const allowed =
+    const allowed = must ||
       (flavor === 'native'
         ? filters.showNative
         : flavor === 'token'
@@ -422,7 +485,11 @@ export function buildGraph(
             ? filters.showSwaps
             : flavor === 'deployment'
               ? filters.showDeployments
-              : filters.showCalls)
+              : flavor === 'approval'
+                ? filters.showApprovals
+                : flavor === 'system'
+                  ? filters.showSystem
+                  : filters.showCalls)
       && (edge.succeeded || filters.showFailed)
       && (!span || (edge.block_number >= span.from && edge.block_number <= span.to))
       && !(filters.hideSelfLoops && from === to)
@@ -433,10 +500,14 @@ export function buildGraph(
         || tagged(addressTags.get(to)))
       && nodeAllowed(from)
       && nodeAllowed(to);
-    if (!allowed) {
+    const verdict = allowed && !must && judge ? judge(edge) : null;
+    if (!allowed || verdict === 'below') {
       hiddenTxs += 1;
-      continue;
+      rejected.add(edge);
+      return;
     }
+    if (must && rejected.has(edge)) hiddenTxs -= 1;
+    if (verdict === 'unpriced') unpricedTxs += 1;
 
     const key = `${from}>${to}`;
     let bundle = bundles.get(key);
@@ -454,7 +525,7 @@ export function buildGraph(
         taint: 0,
         transfers: 0,
         swaps: 0,
-        calls: 0,
+        quiet: noQuiet(),
         failed: 0,
         tone: 'call',
         width: 1,
@@ -466,7 +537,7 @@ export function buildGraph(
     }
 
     bundle.txs.push(edge);
-    const share = taint?.shares.get(`${edge.tx_hash.toLowerCase()}|${from}>${to}`) ?? 0;
+    const share = taint?.shares.get(`${edge.tx_hash.toLowerCase()}|${isSwapNode(from) ? '' : from}>${isSwapNode(to) ? '' : to}`) ?? 0;
     if (share > bundle.taint) bundle.taint = share;
     bundle.tags.push(...(txTags.get(edge.tx_hash.toLowerCase()) ?? []));
     bundle.count += 1;
@@ -482,11 +553,19 @@ export function buildGraph(
         tokenCounts.set(key, (tokenCounts.get(key) ?? 0) + 1);
       }
       bump(bundleAssets.get(key)!, transfer);
+      if (flavor === 'swap' && isSwapNode(to)) bundle.swaps += 1;
     } else if (flavor === 'swap') {
       bundle.swaps += 1;
-    } else {
-      bundle.calls += 1;
+    } else if (flavor === 'token') {
+      failedTokens.add(key);
+    } else if (flavor !== 'native' && flavor !== 'protocol') {
+      bundle.quiet[flavor] += 1;
     }
+  };
+
+  for (const edge of response.edges) consider(edge, false);
+  for (const [id, edges] of forced?.links ?? []) {
+    if (!bundles.has(id)) for (const edge of edges) consider(edge, true);
   }
 
   let links: GraphLink[] = [];
@@ -494,19 +573,21 @@ export function buildGraph(
     const flows = bundleAssets.get(bundle.id)!;
     const carriesToken = [...flows.values()].some((flow) => !flow.native);
     if (
-      (minWei > 0n && !carriesToken && bundle.value < minWei)
-      || bundle.count < filters.minLinkTxs
+      !forced?.links.has(bundle.id)
+      && ((minWei > 0n && !carriesToken && bundle.value < minWei)
+        || bundle.count < filters.minLinkTxs)
     ) {
       hiddenTxs += bundle.count;
       continue;
     }
     bundle.weight = weiToEth(bundle.value);
     bundle.assets = sortedAssets(flows.values());
-    bundle.tone = toneOf(
+    bundle.tone = isSwapNode(bundle.source.id) ? 'swap' : toneOf(
       ethCounts.get(bundle.id) ?? 0,
-      tokenCounts.get(bundle.id) ?? 0,
+      tokenCounts.get(bundle.id) ?? (bundle.transfers === 0 && failedTokens.has(bundle.id) ? 1 : 0),
       bundle.transfers,
       bundle.swaps,
+      bundle.quiet,
     );
     links.push(bundle);
   }
@@ -523,7 +604,7 @@ export function buildGraph(
       meet(link.source.id, link.target.id);
       meet(link.target.id, link.source.id);
     }
-    const weak = (node: GraphNode) => !node.root && (peers.get(node.id)?.size ?? 0) < filters.minDegree;
+    const weak = (node: GraphNode) => !node.root && node.kind !== 'swap' && !forced?.nodes.has(node.id) && (peers.get(node.id)?.size ?? 0) < filters.minDegree;
     const kept = links.filter((link) => !weak(link.source) && !weak(link.target));
     hiddenTxs += links.reduce((sum, link) => sum + link.count, 0) - kept.reduce((sum, link) => sum + link.count, 0);
     for (const [id, node] of byId) if (weak(node)) byId.delete(id);
@@ -595,6 +676,8 @@ export function buildGraph(
       if (nodeAllowed(id)) touch(id);
     }
   }
+  for (const id of byId.keys()) if (isSwapNode(id) && !kept.has(id)) byId.delete(id);
+  for (const id of forced?.nodes ?? []) if (!isSwapNode(id)) touch(id);
 
   for (const id of roots) touch(id);
 
@@ -635,6 +718,7 @@ export function buildGraph(
       NODE_MIN_R +
       NODE_MAX_GROWTH * Math.max(byValue, byDegree * 0.7, byTxs * 0.55) +
       (node.root ? FOCUS_BONUS : 0);
+    if (node.kind === 'swap') node.r = swapRadius(node.inCount);
   }
   for (const link of links) {
     const byValue = maxLinkWeight > 0 ? Math.sqrt(link.weight / maxLinkWeight) : 0;
@@ -672,13 +756,17 @@ export function buildGraph(
       transfers,
       tokenTransfers,
       swaps: links.reduce((sum, link) => sum + link.swaps, 0),
-      calls: links.reduce((sum, link) => sum + link.calls, 0),
+      calls: links.reduce((sum, link) => sum + link.quiet.call, 0),
+      approvals: links.reduce((sum, link) => sum + link.quiet.approval, 0),
+      deployments: links.reduce((sum, link) => sum + link.quiet.deployment, 0),
+      systemActions: links.reduce((sum, link) => sum + link.quiet.system, 0),
       minBlock: Number.isFinite(minBlock) ? minBlock : 0,
       maxBlock,
       firstSeen: Number.isFinite(firstSeen) ? firstSeen : 0,
       lastSeen,
       hiddenNodes,
       hiddenTxs,
+      unpricedTxs,
       failedTxs: links.reduce((sum, link) => sum + link.failed, 0),
       tagKeys: [...new Set((response.tags ?? []).map((tag) => tag.key))].sort(),
     },
@@ -760,7 +848,8 @@ function taintIndex(response: GraphResponse): TaintIndex | null {
     const from = flow.from.toLowerCase();
     const to = flow.to.toLowerCase();
     const key = `${flow.tx_hash.toLowerCase()}|${from}>${to}`;
-    shares.set(key, Math.max(shares.get(key) ?? 0, flow.share_bps / 10_000));
+    const hash = flow.tx_hash.toLowerCase();
+    for (const id of [key, `${hash}|${from}>`, `${hash}|>${to}`]) shares.set(id, Math.max(shares.get(id) ?? 0, flow.share_bps / 10_000));
     if (flow.direction !== 'backward') addTo(received, to, taintAssetKey(flow.asset), parseAmount(flow.tainted));
   }
 
@@ -808,10 +897,11 @@ export function detachedModel(model: GraphModel, previous?: ReadonlyMap<string, 
   return { ...model, nodes, links, byId, linksByNode };
 }
 
-export function withoutNodes(model: GraphModel, removed: Set<string>): GraphModel {
+export function withoutNodes(model: GraphModel, removed: Set<string>, forced?: Forced | null): GraphModel {
   if (removed.size === 0) return model;
-  const nodes = model.nodes.filter((node) => !removed.has(node.id));
-  const links = model.links.filter((link) => !removed.has(link.source.id) && !removed.has(link.target.id));
+  const links = model.links.filter((link) => (!removed.has(link.source.id) && !removed.has(link.target.id)) || forced?.links.has(link.id));
+  const tied = new Set(links.flatMap((link) => [link.source.id, link.target.id]));
+  const nodes = model.nodes.filter((node) => (node.kind === 'swap' ? tied.has(node.id) : !removed.has(node.id) || forced?.nodes.has(node.id)));
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const linksByNode = new Map(nodes.map((node) => [node.id, [] as GraphLink[]]));
   const neighbors = new Map(nodes.map((node) => [node.id, new Set<string>()]));
@@ -830,6 +920,16 @@ export function withoutNodes(model: GraphModel, removed: Set<string>): GraphMode
     neighbors,
     stats: { ...model.stats, nodes: nodes.length, links: links.length, txs: links.reduce((sum, link) => sum + link.count, 0) },
   };
+}
+
+export function edgesOf(model: GraphModel, id: string): { incoming: GraphEdge[]; outgoing: GraphEdge[] } {
+  const incoming: GraphEdge[] = [];
+  const outgoing: GraphEdge[] = [];
+  for (const link of model.linksByNode.get(id) ?? []) {
+    if (link.target.id === id) incoming.push(...link.txs);
+    if (link.source.id === id) outgoing.push(...link.txs);
+  }
+  return { incoming, outgoing };
 }
 
 export function netFlow(node: GraphNode): AssetFlow[] {
@@ -870,7 +970,7 @@ function assignCurves(links: GraphLink[]): void {
     const a = link.source.id;
     const b = link.target.id;
     const key = a < b ? `${a}|${b}` : `${b}|${a}`;
-    link.curve = (pairs.get(key) ?? 1) > 1 ? (a < b ? 0.17 : -0.17) : 0;
+    link.curve = (pairs.get(key) ?? 1) > 1 ? 0.17 : 0;
   }
 }
 

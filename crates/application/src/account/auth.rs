@@ -2,7 +2,10 @@ use std::sync::{Arc, OnceLock};
 
 use time::{Duration, OffsetDateTime};
 
-use domain::account::{DisplayName, Email, Password, UserId};
+use domain::{
+    account::{DisplayName, Email, Password, UserId},
+    eth::Currency,
+};
 
 use crate::account::{
     AccountError,
@@ -149,6 +152,19 @@ impl AuthService {
             name,
             ..user.clone()
         })
+    }
+
+    pub async fn currency(&self, user: &User) -> Result<Option<Currency>, AccountError> {
+        Ok(self.users.currency(user.id).await?)
+    }
+
+    pub async fn set_currency(&self, user: &User, currency: &str) -> Result<(), AccountError> {
+        let currency = match currency.trim() {
+            "" => None,
+            code => Some(code.parse::<Currency>().map_err(AccountError::invalid)?),
+        };
+        self.users.set_currency(user.id, currency).await?;
+        Ok(())
     }
 
     pub async fn change_password(

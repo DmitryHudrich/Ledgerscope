@@ -1,11 +1,12 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { ApiError, RpcConfirmationRequired, canvasContext, fetchChains, fetchCoverage, fetchGraph, fetchHead, fetchHistogram, fetchTaint, setCanvasContext } from './api/client';
-import { canvasApi, isUserLabelSource, labelApi, type SourcedLabel, type CanvasInfo, type CanvasVersion, type Me, type OwnerRequest, type UserLabel } from './api/account';
+import { accountApi, canvasApi, isUserLabelSource, labelApi, type SourcedLabel, type CanvasInfo, type CanvasVersion, type Me, type OwnerRequest, type UserLabel } from './api/account';
 import type {
   AddressLabel,
   ChainInfo,
   CoverageResponse,
+  GraphEdge,
   GraphResponse,
   GraphRoot,
   GraphScope,
@@ -19,7 +20,7 @@ import { EntitiesPanel, InterplayPanel } from './components/EntityPanels';
 import { mergeGraphs, mergeTraces, withoutTaint } from './lib/mergeGraph';
 import { readTrace, writeTrace } from './lib/traceSettings';
 import { useGraphEntities } from './lib/useGraphEntities';
-import { collapseByEntity, entityIdOf, entityNodeId, isEntityNode, peekedIds, graftAround, placeRoute, ringAround, routeTo, strayed } from './graph/entityView';
+import { collapseByEntity, entityIdOf, entityNodeId, isAddressNode, isEntityNode, peekedIds, graftAround, placeRoute, ringAround, routeTo, strayed } from './graph/entityView';
 import { DetailsDrawer } from './components/DetailsDrawer';
 import { EdgeInspector } from './components/ContextInspector';
 import { MultiInspector } from './components/multi/MultiInspector';
@@ -46,6 +47,11 @@ import { getFilterActivity } from './components/filterActivity';
 import { RpcConfirm } from './components/RpcConfirm';
 import { CommandPalette, type Command } from './components/CommandPalette';
 import { ViewPanel, type Toggle } from './components/ViewPanel';
+import { TrailPanel } from './components/TrailPanel';
+import { SwapInspector } from './components/SwapInspector';
+import { bridgeLinks, bridgesOf } from './lib/bridges';
+import { MAX_STOPS, findTrail, placeTrail, trailMarks } from './lib/trail';
+import { foldSwaps, isSwapNode, swapsOf } from './lib/swapNodes';
 import { readViewSettings, writeViewSettings, type PerView, type ViewKind } from './lib/viewSettings';
 import { ShortcutsHelp } from './components/ShortcutsHelp';
 import { CanvasSearch } from './components/CanvasSearch';
@@ -81,6 +87,7 @@ import { ReportDialog, type ReportMode } from './components/ReportDialog';
 import { Modal, errorText } from './components/Modal';
 import { MonitorPanel } from './components/monitor/MonitorPanel';
 import { Button, Panel } from './components/ui';
+import { ExchangeDialog } from './components/registry/ExchangeDialog';
 import { KeptAddresses } from './components/KeptAddresses';
 import { useEntityViewSettings } from './lib/entityViewSettings';
 import { RawGraphPanel, type Mirror, type RawIds } from './components/raw/RawGraphPanel';
@@ -116,6 +123,8 @@ import {
 import { clearSession, readLastCanvas, readSession, writeLastCanvas, writeSession } from './lib/session';
 import { applySelection, component, grow, invert, neighborsOnly, shrink, type SelectMode } from './lib/selection';
 import { useAccount } from './lib/useAccount';
+import { setFiatChain, setFiatSettings, useFiatFloor, useFiatRequest } from './lib/fiat';
+import { FiatControls } from './components/Fiat';
 import { useTlsLinks } from './lib/useTlsLinks';
 import { addToGroup, hiddenSets, nextGroupColor, withoutTxs, type GraphGroup } from './lib/groups';
 import { registryChanged } from './lib/registryEvents';
@@ -128,12 +137,13 @@ import { formatRelative } from './lib/format';
 import { useMonitor, type Health } from './lib/useMonitor';
 import { readPalette, useTheme, type VizPalette } from './lib/theme';
 import { addressName, applyLabelDisplay, clearLabelMarks, mainLabel, reloadLabelMarks, setDisplayChain, useLabelDisplay } from './lib/labelDisplay';
-import { useStored, useStoredSet, type Parse } from './lib/stored';
+import { flag, useStored, useStoredSet, type Parse } from './lib/stored';
 import { clearLayout, readLayout, useLayoutWriter } from './lib/layoutStore';
 
 const INITIAL_SELECTION: BlockBounds = { from: 21_000_000, to: 21_000_010 };
 const FALLBACK_LIMITS = { maxDepth: 5, maxRoots: 64, maxBlocks: Number.POSITIVE_INFINITY };
 const HEAD_WINDOW = 100;
+const NO_EDGES: GraphEdge[] = [];
 const ANNOTATIONS_KEY = 'ledgerscope:annotations:v1';
 function readAnnotations(): Annotation[] {
   try { const stored = localStorage.getItem(ANNOTATIONS_KEY); return stored ? JSON.parse(stored) as Annotation[] : []; } catch { return []; }
@@ -302,7 +312,7 @@ function readMonitorOpen(): boolean {
   }
 }
 const selectPinned = (layout: DockLayout) => layout.pinned;
-type Dialog = 'auth' | 'profile' | 'teams' | 'canvases' | 'labels' | 'rpc' | 'tls' | 'info' | 'save' | 'snapshot' | 'share' | 'registry';
+type Dialog = 'auth' | 'profile' | 'teams' | 'canvases' | 'labels' | 'rpc' | 'tls' | 'info' | 'save' | 'snapshot' | 'share' | 'registry' | 'exchange';
 
 const SNAPSHOT_BUDGET = 7 * 1024 * 1024;
 const AUTOSAVE_MS = 60_000;
@@ -530,6 +540,7 @@ export default function App() {
     }
   }, [views.graph.outlines, outlinedEntityIds]);
   const [hiddenEntityIds, setHiddenEntityIds] = useStoredSet('hidden-entities');
+  const [plainEntityIds, setPlainEntityIds] = useStoredSet('plain-entities');
   const [displayMode, setDisplayMode] = useState<DisplayMode>(initialView.displayMode);
   const [timeline, setTimeline] = useState(initialView.timeline);
   const [entitiesView, setEntitiesView] = useState(initialView.entitiesView);
@@ -546,6 +557,11 @@ export default function App() {
   const [relating, setRelating] = useState<{ from: EntityRef; to: EntityRef } | null>(null);
   const [reportMode, setReportMode] = useState<ReportMode | null>(null);
   const [frozen, setFrozen] = useState(false);
+  const [stops, setStops] = useState<string[]>([]);
+  const [trailShown, setTrailShown] = useStored('trail.shown', true, flag);
+  const [trailDims, setTrailDims] = useStored('trail.dims', false, flag);
+  const [swapNodes, setSwapNodes] = useStored('swap-nodes.v3', true, flag);
+  const [mergeSwaps, setMergeSwaps] = useStored('swap-nodes.merge', true, flag);
   const [openPanels, setOpenPanels] = useState<WorkspacePanel[]>(readOpenPanels);
   const openPanelsRef = useRef(openPanels);
   openPanelsRef.current = openPanels;
@@ -796,23 +812,42 @@ export default function App() {
   );
   const labelDisplay = useLabelDisplay();
   setDisplayChain(chainId);
-  const visibleResponse = useMemo(
-    () => (shownResponse ? applyLabelDisplay(withoutTxs(shownResponse, hidden.txs), chainId) : null),
-    [chainId, hidden.txs, labelDisplay, shownResponse],
+  setFiatChain(chainId);
+  const plainResponse = useMemo(
+    () => (shownResponse ? applyLabelDisplay(shownResponse, chainId) : null),
+    [chainId, labelDisplay, shownResponse],
   );
+  const wholeResponse = useMemo(() => (plainResponse && swapNodes ? foldSwaps(plainResponse, mergeSwaps) : plainResponse), [mergeSwaps, plainResponse, swapNodes]);
+  const folding = wholeResponse !== plainResponse;
+  const trail = useMemo(() => findTrail(wholeResponse, stops), [stops, wholeResponse]);
+  const forced = trailShown ? trail : null;
+  const visibleResponse = useMemo(
+    () => (wholeResponse ? withoutTxs(wholeResponse, hidden.txs) : null),
+    [hidden.txs, wholeResponse],
+  );
+  const visibleEdges = useMemo(
+    () => (!visibleResponse ? NO_EDGES : folding && plainResponse ? [...visibleResponse.edges, ...plainResponse.edges] : visibleResponse.edges),
+    [folding, plainResponse, visibleResponse],
+  );
+  useFiatRequest(chainId, visibleEdges);
+  const judge = useFiatFloor(chainId, visibleEdges, filters.minFiat);
+  const profileCurrency = account.me?.currency ?? null;
+  useEffect(() => {
+    if (profileCurrency) setFiatSettings({ currency: profileCurrency });
+  }, [profileCurrency]);
   const rawModel = useMemo(() => {
     if (!visibleResponse) return EMPTY_MODEL;
     const previous = restored.current ?? (modelRef.current.nodes.length > 0 ? positionsOf(modelRef.current) : undefined);
-    return buildGraph(visibleResponse, filters, previous);
-  }, [visibleResponse, filters]);
+    return buildGraph(visibleResponse, filters, forced ? placeTrail(previous, forced.order) : previous, judge, forced);
+  }, [visibleResponse, filters, judge, forced]);
 
   useEffect(() => {
     if (rawModel.nodes.length > 0 && (response || roots.length === 0)) restored.current = null;
   }, [rawModel, response, roots.length]);
   const graphBlocks = useMemo(() => new Map(rawModel.links.flatMap((link) => link.txs.map((tx) => [tx.tx_hash, tx.block_number] as const))), [rawModel]);
   const graphHashes = useMemo(() => [...graphBlocks.keys()], [graphBlocks]);
-  const addressModel = useMemo(() => withoutNodes(rawModel, hidden.nodes), [rawModel, hidden.nodes]);
-  const entityAddresses = useMemo(() => addressModel.nodes.map((node) => node.id), [addressModel]);
+  const addressModel = useMemo(() => withoutNodes(rawModel, hidden.nodes, forced), [rawModel, hidden.nodes, forced]);
+  const entityAddresses = useMemo(() => addressModel.nodes.map((node) => node.id).filter(isAddressNode), [addressModel]);
   const graphEntities = useGraphEntities(chainId, entityAddresses, !!account.me && !publicView);
   const entityMembers = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -840,15 +875,32 @@ export default function App() {
     for (const entityId of hiddenEntityIds) for (const id of entityMembers.get(entityId) ?? []) ids.add(id);
     return ids;
   }, [entityMembers, hiddenEntityIds]);
-  const rawRemoved = useMemo(() => new Set([...hidden.nodes, ...entityHiddenNodes]), [hidden.nodes, entityHiddenNodes]);
+  const rawRemoved = useMemo(() => new Set([...hidden.nodes, ...entityHiddenNodes].filter((id) => !forced?.nodes.has(id))), [hidden.nodes, entityHiddenNodes, forced]);
   const shownAddressModel = useMemo(
-    () => (entityHiddenNodes.size > 0 ? withoutNodes(addressModel, entityHiddenNodes) : addressModel),
-    [addressModel, entityHiddenNodes],
+    () => (entityHiddenNodes.size > 0 ? withoutNodes(addressModel, entityHiddenNodes, forced) : addressModel),
+    [addressModel, entityHiddenNodes, forced],
   );
   const model = useMemo(
     () => (collapsed ? collapseByEntity(shownAddressModel, graphEntities.owner) : shownAddressModel),
     [shownAddressModel, collapsed, graphEntities.owner],
   );
+  const plainShown = useCallback(() => {
+    if (!folding || !plainResponse) return shownAddressModel;
+    const path = trailShown ? findTrail(plainResponse, stops) : null;
+    const built = buildGraph(withoutTxs(plainResponse, hidden.txs), filters, positionsOf(shownAddressModel), judge, path);
+    return withoutNodes(built, new Set([...hidden.nodes, ...entityHiddenNodes]), path);
+  }, [entityHiddenNodes, filters, folding, hidden.nodes, hidden.txs, judge, plainResponse, shownAddressModel, stops, trailShown]);
+  const plainAddressModel = useMemo(() => (timeline || reportMode ? plainShown() : shownAddressModel), [plainShown, reportMode, shownAddressModel, timeline]);
+  const plainOf = useCallback(
+    (addresses: GraphModel) => (addresses === shownAddressModel ? model : collapsed ? collapseByEntity(addresses, graphEntities.owner) : addresses),
+    [collapsed, graphEntities.owner, model, shownAddressModel],
+  );
+  const plainModel = useMemo(() => plainOf(plainAddressModel), [plainAddressModel, plainOf]);
+  const trailAlias = useCallback((id: string) => {
+    const owner = collapsed ? graphEntities.owner.get(id) : undefined;
+    return owner ? entityNodeId(owner.id) : id;
+  }, [collapsed, graphEntities.owner]);
+  const pathMarks = useMemo(() => (forced ? trailMarks(forced, trailAlias) : null), [forced, trailAlias]);
   const entitiesAvailable = !!account.me && !publicView && !!account.config?.enabled;
   const entitiesShown = entitiesView && entitiesAvailable;
   const entitiesNodes = useRef<ReadonlyMap<string, GraphModel['nodes'][number]>>(new Map());
@@ -915,10 +967,16 @@ export default function App() {
   const entitiesModel = useMemo(() => {
     if (!entitiesShown) return EMPTY_MODEL;
     const trail = [...new Set([...(entityView.click ? entityView.opened : NO_PEEK), ...(entityView.hover ? peek : NO_PEEK)])];
-    const trailKey = `${trail.join()}|${entityView.held.join()}|${entityView.route.join()}`;
+    const trailKey = `${trail.join()}|${entityView.held.join()}|${entityView.route.join()}|${forced?.order.join() ?? ''}`;
     const was = peekInput.current;
     peekInput.current = { shown: shownAddressModel, owner: graphEntities.owner, extras: entityExtras, peek: trailKey };
-    const revealed = new Set([...trail.flatMap((id) => peekedIds(shownAddressModel, id)), ...entityView.held, ...entityView.route]);
+    const revealed = new Set([...trail.flatMap((id) => peekedIds(shownAddressModel, id)), ...entityView.held, ...entityView.route, ...(forced?.nodes ?? [])]);
+    for (const node of shownAddressModel.nodes) {
+      if (node.kind !== 'swap') continue;
+      const parties = [...(shownAddressModel.neighbors.get(node.id) ?? [])];
+      if (!parties.some((id) => graphEntities.owner.has(id) || entityExtras.has(id))) continue;
+      for (const id of [node.id, ...parties]) revealed.add(id);
+    }
     const outside = shownAddressModel.nodes.filter((node) => !graphEntities.owner.has(node.id) && !entityExtras.has(node.id) && !revealed.has(node.id));
     const members = withoutNodes(shownAddressModel, new Set(outside.map((node) => node.id)));
     const sameGraph = !!was && was.shown === shownAddressModel && was.owner === graphEntities.owner && entitiesNodes.current.size > 0;
@@ -939,12 +997,14 @@ export default function App() {
       recalled += 1;
     }
     if (!sameGraph && recalled > 0 && recalled === members.nodes.length) entitiesSteady.current = true;
-    const ringed = trail.reduce<ReadonlyMap<string, GraphModel['nodes'][number]>>((known, id) => ringAround(known, members, id, new Set(peekedIds(shownAddressModel, id))), placeRoute(seeds, members, entityView.route));
+    const ringed = trail.reduce<ReadonlyMap<string, GraphModel['nodes'][number]>>((known, id) => ringAround(known, members, id, new Set(peekedIds(shownAddressModel, id))), placeRoute(placeRoute(seeds, members, entityView.route), members, forced?.order ?? NO_PEEK));
     return detachedModel(members, graft ? graftAround(ringed, members) : ringed);
-  }, [entitiesShown, shownAddressModel, graphEntities.owner, entityExtras, entityView.click, entityView.hover, entityView.held, entityView.opened, entityView.route, peek]);
+  }, [entitiesShown, shownAddressModel, graphEntities.owner, entityExtras, entityView.click, entityView.hover, entityView.held, entityView.opened, entityView.route, forced, peek]);
   useLayoutEffect(() => {
     if (entitiesShown) entitiesNodes.current = entitiesModel.byId;
   }, [entitiesModel, entitiesShown]);
+  const bridges = useMemo(() => bridgesOf([shownAddressModel, model], [nodeEntities]), [model, nodeEntities, shownAddressModel]);
+  const shownBridgeLinks = useMemo(() => bridgeLinks(model, bridges), [bridges, model]);
   const [entitiesTarget, setEntitiesTarget] = useState<string[] | null>(null);
   useEffect(() => {
     if (!entitiesTarget || !entitiesTarget.every((id) => entitiesModel.byId.has(id))) return;
@@ -979,9 +1039,9 @@ export default function App() {
   const timelineNodes = useRef<ReadonlyMap<string, GraphModel['nodes'][number]>>(new Map());
   const timelineModel = useMemo(() => {
     if (!timeline) return EMPTY_MODEL;
-    const next = detachedModel(model, timelineNodes.current);
+    const next = detachedModel(plainModel, timelineNodes.current);
     return next;
-  }, [model, timeline]);
+  }, [plainModel, timeline]);
   useLayoutEffect(() => {
     if (timeline) timelineNodes.current = timelineModel.byId;
   }, [timeline, timelineModel]);
@@ -1000,16 +1060,16 @@ export default function App() {
     if (publicView) return map;
     for (const [entityId, members] of entityMembers) {
       const color = entityColor.get(entityId);
-      if (!color) continue;
+      if (!color || plainEntityIds.has(entityId)) continue;
       map.set(entityNodeId(entityId), [color]);
       for (const id of members) map.set(id, [...(map.get(id) ?? []), color]);
     }
     return map;
-  }, [entityColor, entityMembers, publicView]);
+  }, [entityColor, entityMembers, plainEntityIds, publicView]);
   const outlinesOf = useCallback((wanted: (entityId: string) => boolean): GraphGroup[] => {
     const out: GraphGroup[] = [];
     for (const graph of graphEntities.data?.entities ?? []) {
-      if (!wanted(graph.entity.id)) continue;
+      if (plainEntityIds.has(graph.entity.id) || !wanted(graph.entity.id)) continue;
       const nodes = (entityMembers.get(graph.entity.id) ?? []).filter((id) => !entityHiddenNodes.has(id));
       if (nodes.length === 0) continue;
       out.push({
@@ -1022,7 +1082,7 @@ export default function App() {
       });
     }
     return out;
-  }, [entityColor, entityHiddenNodes, entityMembers, graphEntities.data]);
+  }, [entityColor, entityHiddenNodes, entityMembers, graphEntities.data, plainEntityIds]);
   const groupsFor = useCallback((all: boolean): GraphGroup[] => {
     if (publicView) return groups;
     const found = outlinesOf((id) => all || outlinedEntityIds.has(id));
@@ -1043,6 +1103,14 @@ export default function App() {
       return next;
     });
   }, []);
+  const toggleEntityPlain = useCallback((id: string) => {
+    setPlainEntityIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, [setPlainEntityIds]);
   const toggleEntityHidden = useCallback((id: string) => {
     setHiddenEntityIds((current) => {
       const next = new Set(current);
@@ -1053,7 +1121,7 @@ export default function App() {
   }, []);
   const entityFromGroup = useCallback(async (group: GraphGroup) => {
     if (chainId === null || !account.me) return;
-    const addresses = group.nodes.filter((id) => !isEntityNode(id));
+    const addresses = group.nodes.filter(isAddressNode);
     if (addresses.length === 0) return;
     try {
       const provenance = { method: 'manual' as const, confidence: 0.6, evidence: `Canvas group "${group.name}"` };
@@ -1206,8 +1274,16 @@ export default function App() {
       searchMatches,
       dimmed,
     });
-    if (focused) return { nodes: focused.nodes, links: focused.links, opacity: 1 - DIM, blur: 0 };
     const selection = selectionFocus(target, selected, selectedLinks);
+    if (pathMarks && trailDims && target.nodes.some((node) => pathMarks.nodes.has(node.id))) {
+      return {
+        nodes: new Set([...pathMarks.nodes, ...(selection?.nodes ?? [])]),
+        links: new Set([...pathMarks.links, ...(selection?.links ?? [])]),
+        opacity: 1 - DIM,
+        blur: 0,
+      };
+    }
+    if (focused) return { nodes: focused.nodes, links: focused.links, opacity: 1 - DIM, blur: 0 };
     const tracing = traceMode && hasMarks && (target.nodes.some((node) => marked.nodes.has(node.id)) || target.links.some((link) => markedLinks.has(link.id)));
     if (!tracing && !selection) return null;
     const nodes = new Set<string>(selection?.nodes ?? []);
@@ -1222,7 +1298,11 @@ export default function App() {
       }
     }
     return { nodes, links, opacity: 1 - DIM, blur: 0 };
-  }, [dimmed, focus, groups, hasMarks, marked.nodes, roots, searchMatches, traceMode]);
+  }, [dimmed, focus, groups, hasMarks, marked.nodes, pathMarks, roots, searchMatches, traceMode, trailDims]);
+  const shownMarks = useMemo(() => {
+    if (!pathMarks) return hasMarks ? marked : null;
+    return { nodes: new Set([...marked.nodes, ...pathMarks.nodes]), links: new Set([...marked.links, ...pathMarks.links]) };
+  }, [hasMarks, marked, pathMarks]);
   const fade = useMemo(() => fadeFor(model, selectedIds, selectedLinkIds, marked.links), [fadeFor, marked.links, model, selectedIds, selectedLinkIds]);
   const entitiesFade = useMemo(() => {
     const base = fadeFor(entitiesModel, selectedIds, selectedLinkIds, marked.links);
@@ -1567,7 +1647,7 @@ export default function App() {
 
   const scanFromSelected = useCallback(async () => {
     if (loading || buildingFrom.current) return;
-    const fresh = [...selectedIds].filter((id) => !isEntityNode(id) && !roots.some((root) => root.address === id));
+    const fresh = [...selectedIds].filter((id) => isAddressNode(id) && !roots.some((root) => root.address === id));
     if (fresh.length === 0) {
       setNotice('Every selected address is already an investigation root.');
       return;
@@ -1873,11 +1953,12 @@ export default function App() {
     hiddenTxs,
     groups,
     dimmed,
+    path: stops,
     annotations,
     positions: positionsOf(modelRef.current),
     graph: response,
     trace: taintLayer,
-  }), [annotations, chainId, defaultChain, dimmed, filterState, groups, hiddenTxs, views.graph.labelMode, ranges, removedNodeIds, response, taintLayer, roots, scope, selection, views.graph.showFlow]);
+  }), [annotations, chainId, defaultChain, dimmed, filterState, groups, hiddenTxs, views.graph.labelMode, ranges, removedNodeIds, response, taintLayer, roots, scope, selection, stops, views.graph.showFlow]);
 
   const currentPrint = useMemo(() => fingerprint(canvasState()), [canvasState]);
   const saveState: SaveState = saving ? 'saving' : saveError ? 'error' : canvas && savedPrint === currentPrint ? 'clean' : 'dirty';
@@ -1930,6 +2011,7 @@ export default function App() {
     setHiddenTxs(new Set(document.hidden_txs));
     setGroups(document.groups);
     setDimmed(new Set(document.dimmed));
+    setStops(document.path);
     annotationUndo.current = [];
     annotationRedo.current = [];
     annotationsRef.current = document.annotations;
@@ -1960,6 +2042,7 @@ export default function App() {
       hiddenTxs: new Set(document.hidden_txs),
       groups: document.groups,
       dimmed: new Set(document.dimmed),
+      path: document.path,
       annotations: document.annotations,
       positions,
       graph: document.graph,
@@ -2141,6 +2224,7 @@ export default function App() {
     setHiddenTxs(new Set());
     setGroups([]);
     setDimmed(new Set());
+    setStops([]);
     annotationUndo.current = [];
     annotationRedo.current = [];
     annotationsRef.current = [];
@@ -2264,7 +2348,7 @@ export default function App() {
 
   const exportJson = useCallback(() => {
     const data = graphExport({
-      model,
+      model: plainOf(plainShown()),
       chain,
       roots,
       selection,
@@ -2276,7 +2360,7 @@ export default function App() {
     const name = (canvas?.title ?? `ledgerscope-${chain?.slug ?? 'graph'}-${selection.from}-${selection.to}`)
       .replace(/[^\w.-]+/g, '-');
     downloadJson(data, `${name}.json`);
-  }, [canvas?.title, chain, groups, hiddenTxs, model, removedNodeIds, response, roots, selection]);
+  }, [canvas?.title, chain, groups, hiddenTxs, plainOf, plainShown, removedNodeIds, response, roots, selection]);
 
   const paletteCommands = useMemo<Command[]>(() => {
     const list: Command[] = [
@@ -2339,6 +2423,7 @@ export default function App() {
         { id: 'interplay-panel', group: 'Registry', title: 'Entity interplay analysis', run: () => openPanel('interplay') },
         { id: 'claims', group: 'Registry', title: 'Claims', run: () => accountAction('claims') },
         { id: 'registry', group: 'Registry', title: 'Registry settings', run: () => accountAction('registry') },
+        { id: 'exchange', group: 'Registry', title: 'Import and export', run: () => setDialog('exchange') },
         { id: 'profile', group: 'Account', title: 'Profile', run: () => accountAction('profile') },
         { id: 'logout', group: 'Account', title: 'Sign out', run: () => accountAction('logout') },
       );
@@ -2433,6 +2518,21 @@ export default function App() {
     setSelectedIds(new Set());
   }, [changeLayoutGently]);
 
+  const changeStops = useCallback((next: string[]) => {
+    changeLayoutGently();
+    setStops(next);
+  }, [changeLayoutGently]);
+
+  const toggleSwapNodes = useCallback((on: boolean) => {
+    changeLayoutGently();
+    setSwapNodes(on);
+  }, [changeLayoutGently, setSwapNodes]);
+
+  const toggleMergeSwaps = useCallback((on: boolean) => {
+    changeLayoutGently();
+    setMergeSwaps(on);
+  }, [changeLayoutGently, setMergeSwaps]);
+
   const hideTxs = useCallback((hashes: string[]) => {
     changeLayoutGently();
     setHiddenTxs((current) => new Set([...current, ...hashes.map((hash) => hash.toLowerCase())]));
@@ -2468,14 +2568,14 @@ export default function App() {
     };
   }, [model, sheetLinkScope, sheetScope]);
   const hasGraph = model.nodes.length > 0;
-  const canvasAddresses = useMemo(() => model.nodes.map((node) => node.id).filter((id) => !isEntityNode(id)), [model]);
+  const canvasAddresses = useMemo(() => model.nodes.map((node) => node.id).filter(isAddressNode), [model]);
   const applyStoredLabels = useCallback((stored: SourcedLabel[]) => {
     if (stored.length === 0) return;
     const byAddress = new Map<string, AddressLabel[]>();
     for (const label of stored) {
       const key = label.address.toLowerCase();
       const list = byAddress.get(key) ?? [];
-      list.push({ value: label.value, source: label.source });
+      list.push({ value: label.value, source: label.source, warning: label.warning });
       byAddress.set(key, list);
     }
     updateGraphs((current) => {
@@ -2483,18 +2583,22 @@ export default function App() {
       const nodes = current.nodes.map((node) => {
         const fresh = byAddress.get(node.address.toLowerCase());
         if (!fresh) return node;
-        const merged = [...node.labels];
-        for (const label of fresh) {
-          if (!merged.some((known) => known.value === label.value && known.source === label.source)) merged.push(label);
-        }
-        if (merged.length === node.labels.length) return node;
+        const answered = new Set(fresh.map((label) => label.source));
+        const same = (a: AddressLabel, b: AddressLabel) => a.value === b.value && a.source === b.source;
+        const merged = node.labels.flatMap((known) => {
+          const next = fresh.find((label) => same(label, known));
+          if (next) return [!!known.warning === !!next.warning ? known : next];
+          return answered.has(known.source) ? [] : [known];
+        });
+        for (const label of fresh) if (!merged.some((known) => same(known, label))) merged.push(label);
+        if (merged.length === node.labels.length && merged.every((label, index) => label === node.labels[index])) return node;
         changed = true;
         return { ...node, labels: merged };
       });
       return changed ? { ...current, nodes } : current;
     });
   }, [updateGraphs]);
-  const selectedAddressIds = useMemo(() => [...selectedIds].filter((id) => !isEntityNode(id) && model.byId.has(id)), [selectedIds, model]);
+  const selectedAddressIds = useMemo(() => [...selectedIds].filter((id) => isAddressNode(id) && model.byId.has(id)), [selectedIds, model]);
   const labelFetch = useLabelFetch({
     chainId,
     signedIn: !!account.me && !publicView,
@@ -2744,6 +2848,7 @@ export default function App() {
             'separator',
             { id: 'label-manager', label: 'Label manager', icon: <IconRows />, active: labelTableOpen, onClick: () => toggleWindow('labeltable', labelTableOpen, () => setLabelTableOpen(true), () => setLabelTableOpen(false)) },
             { id: 'my-labels', label: 'My labels', icon: <IconTag />, keys: hotkeyLabel('labels-mine'), onClick: () => accountAction('labels') },
+            { id: 'exchange', label: 'Import and export', icon: <IconDownload />, onClick: () => setDialog('exchange') },
             { id: 'teams', label: 'Teams', icon: <IconUsers />, keys: hotkeyLabel('teams'), onClick: () => accountAction('teams') },
           ],
         } as RailGroup]
@@ -2768,6 +2873,7 @@ export default function App() {
     <WorkspacePanelBody
       panel={panel}
       model={model}
+      innerUnknown={wholeResponse?.inner_unknown}
       roots={roots}
       maxDepth={limits.maxDepth}
       filters={filterState}
@@ -2817,6 +2923,8 @@ export default function App() {
           onToggleOutlines={() => setShowEntityOutlines((value) => !value)}
           outlinedEntities={outlinedEntityIds}
           onToggleEntityOutline={toggleEntityOutline}
+          plainEntities={plainEntityIds}
+          onTogglePlain={toggleEntityPlain}
           hiddenEntities={hiddenEntityIds}
           onToggleHidden={toggleEntityHidden}
           onCanvas={addressIds}
@@ -2849,7 +2957,7 @@ export default function App() {
           defaultChain={chainId}
           initialEntity={entityTarget}
           onFocusAddress={focusRegistryAddress}
-          canvas={{ valueAddresses, isHighlighted, onHighlight: highlightAddresses, onUnhighlight: unhighlightAddresses, selectedEntities }}
+          canvas={{ valueAddresses, isHighlighted, onHighlight: highlightAddresses, onUnhighlight: unhighlightAddresses, selectedEntities, plainEntities: plainEntityIds, onTogglePlain: toggleEntityPlain }}
         />
       )}
       claimsPanel={panel === 'claims' && account.me && <ClaimsPanel me={account.me} onOpenEntity={openEntity} />}
@@ -2858,7 +2966,7 @@ export default function App() {
         <SmartImportPanel
           key={screenerChain.chain_id}
           chain={screenerChain}
-          initialAddress={selectedId && !isEntityNode(selectedId) ? selectedId : null}
+          initialAddress={selectedId && isAddressNode(selectedId) ? selectedId : null}
           head={blockLimits.head}
           maxBlocks={limits.maxBlocks}
           currentRanges={ranges}
@@ -2955,7 +3063,7 @@ export default function App() {
           readOnly={publicView}
           groups={groups}
           scanning={loading || buildingFromId !== null}
-          scannable={[...selectedIds].filter((id) => !isEntityNode(id) && !roots.some((root) => root.address === id)).length}
+          scannable={[...selectedIds].filter((id) => isAddressNode(id) && !roots.some((root) => root.address === id)).length}
           fadedCount={[...selectedIds].filter((id) => dimmed.has(id)).length}
           onSignIn={() => setDialog('auth')}
           onOpenEntity={openEntity}
@@ -3012,10 +3120,17 @@ export default function App() {
         </div>
       );
     }
+    if (selectedNode?.kind === 'swap') {
+      const swaps = swapsOf([...(model.linksByNode.get(selectedNode.id) ?? []), ...(entitiesModel.linksByNode.get(selectedNode.id) ?? [])]);
+      if (swaps.length > 0) {
+        return <SwapInspector key={selectedNode.id} swaps={swaps} onSelect={(id) => select(trailAlias(id))} onRaw={openRawTx} onHide={hideTxs} />;
+      }
+    }
     if (selectedNode) {
       return (
         <DetailsDrawer
           node={selectedNode}
+          bridge={bridges.get(selectedNode.id)}
           model={model}
           onSelect={select}
           onBuildFromHere={() => void buildFromHere(selectedNode.id)}
@@ -3044,6 +3159,11 @@ export default function App() {
               <Button variant="ghost" className="px-2" title="Alt+Shift+Click on the canvas does the same" onClick={() => select(selectedNode.id, 'neighborhoodAdd')}>
                 Select with its counterparties
               </Button>
+              {isAddressNode(selectedNode.id) && (
+                <Button variant="ghost" className="px-2" disabled={stops.length >= MAX_STOPS || stops[stops.length - 1] === selectedNode.id} title="Adds the address to the end of the path in the view settings" onClick={() => { changeStops([...stops, selectedNode.id]); setTrailShown(true); }}>
+                  Add to the path
+                </Button>
+              )}
               <div className="grid grid-cols-2 gap-1.5">
                 <Button variant="ghost" className="px-2" onClick={() => dimNodes([selectedNode.id], !dimmed.has(selectedNode.id))}>
                   <IconFocus size={14} /> {dimmed.has(selectedNode.id) ? 'Restore' : 'Fade'}
@@ -3061,7 +3181,7 @@ export default function App() {
                 me={account.me}
                 chainId={chainId}
                 address={selectedNode.id}
-                labelName={selectedNode.systemLabels.find((label) => label.source !== 'entity' && !label.source.startsWith(REGISTRY_SOURCE))?.value.trim() || null}
+                labelName={selectedNode.systemLabels.find((label) => !label.warning && label.source !== 'entity' && !label.source.startsWith(REGISTRY_SOURCE))?.value.trim() || null}
                 readOnly={publicView}
                 onOpenEntity={openEntity}
                       onChanged={(address, info) => updateGraphs((graph) => withRegistryLabel(graph, address, info))}
@@ -3083,6 +3203,7 @@ export default function App() {
       return (
         <EdgeInspector
           link={selectedLink}
+          bridge={shownBridgeLinks.get(selectedLink.id)}
           groups={groups}
           onGroup={(target) => groupItems(target, [], selectedLink.txs.map((tx) => tx.tx_hash))}
           onHide={() => hideTxs(selectedLink.txs.map((tx) => tx.tx_hash))}
@@ -3109,7 +3230,7 @@ export default function App() {
           selectedId={selectedId}
           selectedIds={selectedIds}
           selectedLinkIds={selectedLinkIds}
-          marked={hasMarks ? marked : null}
+          marked={shownMarks}
           nodeColors={view.entityColors ? entityNodeColors : null}
           splitOutlines={view.splitOutlines}
           nodeLabels={entities ? entitiesLabels : nodeLabels}
@@ -3119,6 +3240,7 @@ export default function App() {
           annotationStyle={annotationStyle}
           searchMatches={searchMatches}
           deanon={tlsLinks.score}
+          bridges={bridges}
           ipLinks={tlsLinks.byAddress}
           entityInfo={entities ? entitiesInfo : nodeEntities}
           labelMode={view.labelMode}
@@ -3184,7 +3306,7 @@ export default function App() {
     shown: model,
     selectedIds,
     selectedLinkIds,
-    marked: hasMarks ? marked : null,
+    marked: shownMarks,
     searchMatches,
     groups: rawGroups,
     removed: rawRemoved,
@@ -3226,7 +3348,14 @@ export default function App() {
     { id: 'timeline', label: 'Timeline panel', hint: 'A second panel with the graph laid out along block time: one row per wallet, every transaction a vertical line', checked: timeline, onChange: (on: boolean) => showCanvas('timeline', on) },
     ...(entitiesAvailable ? [{ id: 'entities-view', label: 'Entity view', hint: 'Addresses outlined by entity; other addresses can be shown or kept', checked: entitiesView, onChange: (on: boolean) => showCanvas('entities', on) }] : []),
   ];
+  const changeCurrency = (currency: string) => {
+    setFiatSettings({ currency });
+    if (!account.me) return;
+    accountApi.setCurrency(currency).then(account.setMe).catch((cause: unknown) => setNotice(errorText(cause)));
+  };
   const sharedToggles: Toggle[] = [
+    { id: 'swap-nodes', label: 'Swaps as nodes', hint: 'A swap that balances exactly becomes one node between the payer and the recipient, on the graph and in the entity view. Other swaps stay as they are', checked: swapNodes, onChange: toggleSwapNodes },
+    { id: 'swap-merge', label: 'Merge swaps of one wallet', hint: 'Swaps a wallet made only with itself become one node with their count. Swaps that also paid someone else stay separate', checked: mergeSwaps, disabled: !swapNodes, onChange: toggleMergeSwaps },
     { id: 'auto-labels', label: 'Fetch labels automatically', hint: 'Ask the label providers in the background for addresses that join the canvas', checked: autoFetchLabels, onChange: setAutoFetchLabels },
     { id: 'taint', label: 'Show traces', hint: 'Draw traced links over the graph; turning it off hides them without losing them', checked: showTaint, onChange: setShowTaint },
     { id: 'trace-mode', label: 'Manual trace mode', hint: 'Dim everything except the marked nodes and edges', checked: traceMode, onChange: setTraceMode },
@@ -3255,8 +3384,26 @@ export default function App() {
               onDrop={(id) => entityView.toggleKept([id])}
             />
           ) : undefined}
+          trailSlot={(
+            <TrailPanel
+              response={wholeResponse}
+              stops={stops}
+              trail={trail}
+              shown={trailShown}
+              dimRest={trailDims}
+              selected={[...selectedIds].filter(isAddressNode)}
+              onStops={changeStops}
+              onShown={(on) => { changeLayoutGently(); setTrailShown(on); }}
+              onDimRest={setTrailDims}
+              onCenter={(id) => {
+                const handle = kind === 'rawgraph' ? null : canvasHandles[kind].current;
+                (handle ?? graph.current)?.centerOn(kind === 'entities' ? id : trailAlias(id));
+              }}
+            />
+          )}
           panelToggles={panelToggles}
           sharedToggles={sharedToggles}
+          fiatSlot={<FiatControls onCurrency={changeCurrency} />}
           addressForm={chainFamily() === 'tron' ? { hex: addressForm === 'hex', onChange: (hex) => setAddressForm(hex ? 'hex' : 'auto') } : undefined}
         />
       ),
@@ -3445,7 +3592,7 @@ export default function App() {
   ];
 
   const keepable = [...new Set([...selectedIds, ...(selectedId ? [selectedId] : [])])]
-    .filter((id) => !isEntityNode(id) && !graphEntities.owner.has(id) && shownAddressModel.byId.has(id));
+    .filter((id) => isAddressNode(id) && !graphEntities.owner.has(id) && shownAddressModel.byId.has(id));
   const keepablePath = () => {
     const ids = new Set<string>();
     for (const id of keepable) {
@@ -3537,7 +3684,7 @@ export default function App() {
         {reportMode && (
           <ReportDialog
             mode={reportMode}
-            model={shownAddressModel}
+            model={plainAddressModel}
             chain={chain}
             span={selection}
             canvasTitle={canvas?.title ?? null}
@@ -3547,7 +3694,7 @@ export default function App() {
             groups={groups}
             links={publicView ? [] : graphEntities.data?.links ?? []}
             author={account.me?.user.name ?? ''}
-            snapshot={(addresses, entities) => graph.current?.snapshot((id) => addresses.has(id) || (isEntityNode(id) && entities.has(entityIdOf(id) ?? ''))) ?? null}
+            snapshot={(addresses, entities) => graph.current?.snapshot((id) => addresses.has(id) || (isSwapNode(id) && [...(model.neighbors.get(id) ?? [])].some((near) => addresses.has(near) || entities.has(entityIdOf(near) ?? ''))) || (isEntityNode(id) && entities.has(entityIdOf(id) ?? ''))) ?? null}
             onClose={() => setReportMode(null)}
           />
         )}
@@ -3742,6 +3889,14 @@ export default function App() {
       )}
       {dialog === 'registry' && account.me && (
         <RegistrySettingsDialog me={account.me} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'exchange' && account.me && (
+        <ExchangeDialog
+          me={account.me}
+          chains={chains}
+          onLabelsChanged={(addresses) => void refreshUserLabels(addresses).catch(() => undefined)}
+          onClose={() => setDialog(null)}
+        />
       )}
       {dialog === 'info' && account.me && (
         <InfoDialog

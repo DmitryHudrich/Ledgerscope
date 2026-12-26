@@ -1,4 +1,4 @@
-use alloy_primitives::{B256, Bytes};
+use alloy_primitives::{B256, Bytes, U256};
 
 use crate::eth::EthAddress;
 
@@ -29,6 +29,13 @@ impl EthLog {
     pub fn data(&self) -> &Bytes {
         &self.data
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NativeMove {
+    pub from: EthAddress,
+    pub to: EthAddress,
+    pub amount: U256,
 }
 
 #[derive(Debug, Clone)]

@@ -34,7 +34,9 @@
   --series-contract: #1baf7a;
   --series-token: #8b5cf6;
   --series-swap: #d9a21b;
+  --series-bridge: #c2338f;
   --series-taint: #e0342b;
+  --series-approval: #0f8a7e;
   --edge: #9a9992;
 
   --accent: #2a78d6;
@@ -65,7 +67,9 @@
   --series-contract: #199e70;
   --series-token: #a78bfa;
   --series-swap: #e6b43a;
+  --series-bridge: #ec62b8;
   --series-taint: #f0524a;
+  --series-approval: #2fc4b2;
   --edge: #6b6b66;
 
   --accent: #3987e5;
@@ -93,7 +97,9 @@
   --color-series-contract: var(--series-contract);
   --color-series-token: var(--series-token);
   --color-series-swap: var(--series-swap);
+  --color-series-bridge: var(--series-bridge);
   --color-series-taint: var(--series-taint);
+  --color-series-approval: var(--series-approval);
   --color-edge: var(--edge);
   --color-accent: var(--accent);
   --color-accent-ink: var(--accent-ink);

@@ -32,6 +32,7 @@ export interface Me {
   user: User;
   teams: Team[];
   registry_curator?: boolean;
+  currency?: string | null;
 }
 
 export interface Member {
@@ -255,6 +256,7 @@ export const accountApi = {
   logout: () => post<void>('/auth/logout'),
   logoutEverywhere: () => post<void>('/auth/logout-everywhere'),
   rename: (name: string) => patch<Me>('/auth/me', { name }),
+  setCurrency: (currency: string) => patch<Me>('/auth/me', { currency }),
   changePassword: (current: string, next: string) => post<Me>('/auth/password', { current, next }),
 };
 
@@ -335,6 +337,7 @@ export interface SourcedLabel {
   address: string;
   value: string;
   source: string;
+  warning: boolean;
   fetched_at: number | null;
 }
 

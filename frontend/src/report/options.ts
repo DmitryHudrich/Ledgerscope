@@ -44,6 +44,12 @@ export const TRANSFER_COLUMNS = {
   amount: 'Amount',
   type: 'Type',
   status: 'Status',
+  value: 'Estimated value',
+  valueToday: 'Value at today\'s price',
+  priceUsd: 'Price, USD',
+  rateUsd: 'Rate per USD',
+  quoteSource: 'Price and rate sources',
+  valueNote: 'Estimate note',
 } as const;
 export type TransferColumn = keyof typeof TRANSFER_COLUMNS;
 
@@ -63,6 +69,8 @@ export const ENTITY_FIELDS = {
   memberProvenance: 'Attribution provenance',
 } as const;
 export type EntityField = keyof typeof ENTITY_FIELDS;
+
+export const FIAT_COLUMNS: ReadonlySet<TransferColumn> = new Set<TransferColumn>(['value', 'valueToday', 'priceUsd', 'rateUsd', 'quoteSource', 'valueNote']);
 
 export interface ReportOptions {
   format: ReportFormat;
@@ -86,6 +94,11 @@ export interface ReportOptions {
   precision: number;
   thousands: boolean;
   sensitive: boolean;
+
+  fiat: boolean;
+  fiatCurrency: string;
+  fiatToday: boolean;
+  loss: boolean;
 
   addressScope: AddressScope;
   customAddresses: string;
@@ -165,6 +178,11 @@ export function defaultOptions(): ReportOptions {
     precision: 6,
     thousands: true,
     sensitive: false,
+
+    fiat: true,
+    fiatCurrency: '',
+    fiatToday: false,
+    loss: false,
 
     addressScope: 'all',
     customAddresses: '',

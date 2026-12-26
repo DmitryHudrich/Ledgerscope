@@ -1,0 +1,495 @@
+{
+  "kind": "ledgerscope.registry",
+  "version": 1,
+  "title": "Tron bridges",
+  "exported_at": "2026-12-26T00:00:00Z",
+  "fields": [],
+  "categories": [
+    {
+      "slug": "bridge",
+      "name": "Bridge",
+      "parent": null,
+      "default_risk": "low"
+    }
+  ],
+  "entities": [
+    {
+      "ref": "debridge",
+      "kind": "protocol",
+      "name": "deBridge",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://debridge.com",
+      "description": "Cross-chain bridge on Tron",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 728126428,
+          "address": "TX2Ut1reF59i2WPzsYVoMfA25EkUkavnd5",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.95,
+            "evidence": "DlnSource: orders leaving Tron; https://docs.debridge.com/dln-details/overview/deployed-contracts; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TXCbCdoHjg28g36X5jnWTP88mRzx54RqXp",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.95,
+            "evidence": "DlnDestination: orders arriving on Tron; https://docs.debridge.com/dln-details/overview/deployed-contracts; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null,
+          "arrivals_only": true
+        },
+        {
+          "chain": 728126428,
+          "address": "TRsqznGXF7mSYhRxU49L3HY13QW1v9yBZa",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.95,
+            "evidence": "DeBridgeRouter; https://docs.debridge.com/dln-details/overview/deployed-contracts; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "usdt0-legacy-mesh",
+      "kind": "protocol",
+      "name": "USDT0 Legacy Mesh",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://usdt0.to",
+      "description": "Cross-chain bridge on Tron",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 728126428,
+          "address": "TFG4wBaDQ8sHWWP1ACeSGnoNR6RRzevLPt",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.95,
+            "evidence": "USDT OFT; https://docs.usdt0.to/api/deployments; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "symbiosis",
+      "kind": "protocol",
+      "name": "Symbiosis",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://symbiosis.finance",
+      "description": "Cross-chain bridge on Tron",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 728126428,
+          "address": "TAjZZvBh5rW3ntYNzHxyVgkwXNiTTVhUZV",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.95,
+            "evidence": "MetaRouter; https://github.com/symbiosis-finance/js-sdk/blob/main/src/crosschain/config/mainnet.ts; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TGhrUThzMZfkgvsLq6mEoNHFRmoTKxVyFK",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.95,
+            "evidence": "MetaRouterGateway; https://github.com/symbiosis-finance/js-sdk/blob/main/src/crosschain/config/mainnet.ts; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TTzHMqPjzoF1advCbeDc6xZEfxukCQCQn4",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.95,
+            "evidence": "BridgeV2; https://github.com/symbiosis-finance/js-sdk/blob/main/src/crosschain/config/mainnet.ts; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TVgY3ayqTGUoe7th84ZNL5peVfRNdLFDjf",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.95,
+            "evidence": "Portal: locks the funds; https://github.com/symbiosis-finance/js-sdk/blob/main/src/crosschain/config/mainnet.ts; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "butter-network",
+      "kind": "protocol",
+      "name": "Butter Network",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://www.butternetwork.io",
+      "description": "Cross-chain bridge on Tron",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 728126428,
+          "address": "TRXHvKozuwbyRZLyPShscieHfGduwvsBFo",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.95,
+            "evidence": "Router V3.1; https://docs.butternetwork.io/butter-swap-integration/deployed-contracts-v3.0; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TPYm4fQJxmoBuhAbNWCBx2ehzhVJ1fxFNP",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.95,
+            "evidence": "Router V3.0; https://docs.butternetwork.io/butter-swap-integration/deployed-contracts-v3.0; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TV2P66YkGdRosQSBWjsLxCEr4XP4FFxFaW",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.95,
+            "evidence": "Receiver; https://docs.butternetwork.io/butter-swap-integration/deployed-contracts-v3.0; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TXsDYB9ovFEFg4cja6gn1t1tpmrnSbYhHA",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.9,
+            "evidence": "Bridge; Tronscan public tag \"Butter Network: Bridge\"; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "rhino-fi",
+      "kind": "protocol",
+      "name": "rhino.fi",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://rhino.fi",
+      "description": "Cross-chain bridge on Tron",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 728126428,
+          "address": "TT3kgJohTQJNKDUWwTxtRDMHNNWNvNG3i4",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.95,
+            "evidence": "Bridge; https://api.rhino.fi/bridge/configs; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "allbridge-core",
+      "kind": "protocol",
+      "name": "Allbridge Core",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://core.allbridge.io",
+      "description": "Cross-chain bridge on Tron",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 728126428,
+          "address": "TWPziSAroSacAjDuL52ByQzU86s9mP2gPr",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.95,
+            "evidence": "USDT OFT bridge; https://docs-core.allbridge.io/llms-full.txt; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TAuErcuAtU6BPt6YwL51JZ4RpDCPQASCU2",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.85,
+            "evidence": "Bridge; same deployer TBuqpGiQJcUkdempqWAn6tmgjF7rw2shTU as the OFT bridge in the Allbridge docs; listed at https://tronorigin.pages.dev/learn/bridges/; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TAC21biCBL9agjuUyzd4gZr356zRgJq61b",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.85,
+            "evidence": "USDT pool; same deployer TBuqpGiQJcUkdempqWAn6tmgjF7rw2shTU as the OFT bridge in the Allbridge docs; listed at https://tronorigin.pages.dev/learn/bridges/; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "li-fi",
+      "kind": "protocol",
+      "name": "LI.FI",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://li.fi",
+      "description": "Cross-chain bridge on Tron",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 728126428,
+          "address": "TU3ymitEKCWQFtASkEeHaPb8NfZcJtCHLt",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.6,
+            "evidence": "LiFiDiamond: an aggregator of bridges, it can also swap within Tron; https://github.com/lifinance/contracts/blob/main/deployments/tron.json; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TXmVLCXzrhzmeCfchDPTmFF6Qe7rg3H7Kk",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.85,
+            "evidence": "Intents input settler; https://docs.li.fi/llms-full.txt; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TRV3PsTLRiWpY6sWi5UAvB7Tacb2FLtCNq",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.85,
+            "evidence": "Intents input settler; https://docs.li.fi/llms-full.txt; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "bridgers",
+      "kind": "protocol",
+      "name": "Bridgers",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://bridgers.xyz",
+      "description": "Cross-chain bridge on Tron",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 728126428,
+          "address": "TPwezUWpEGmFBENNWJHwXHRG1D2NCEEt5s",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.9,
+            "evidence": "Cross-chain bridge; Tronscan public tag \"Bridgers:Cross-chain Bridge\"; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TJ4KeiGTvTX4wRUgLARiwr8rGLaurmVkdZ",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.7,
+            "evidence": "Cross-chain bridge, newer contract; verified source named Bridgers on Tronscan, no public tag, another deployer than the tagged one; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "bttc-bridge",
+      "kind": "protocol",
+      "name": "BTTC Bridge",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://bt.io",
+      "description": "Cross-chain bridge on Tron",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 728126428,
+          "address": "TDgrSuii9e7HLfY1DhEBxkcFa3vrLgS3Gx",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.8,
+            "evidence": "RootChainManagerProxy: deposits; verified contract name on Tronscan; listed at https://tronorigin.pages.dev/learn/bridges/; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TU1CmpmWbCrFXqLLqMaKL2Q1d34bJNYLJe",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.8,
+            "evidence": "ERC20PredicateProxy: holds the locked tokens; verified contract name on Tronscan; listed at https://tronorigin.pages.dev/learn/bridges/; contract checked on Tronscan 2026-12-26"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    }
+  ],
+  "relations": [],
+  "labels": []
+}

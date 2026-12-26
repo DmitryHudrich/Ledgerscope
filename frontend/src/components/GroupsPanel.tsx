@@ -4,10 +4,11 @@ import { BlockSpanText } from './BlockSpanText';
 import type { GraphEdge } from '../api/types';
 import { displayAddress } from '../lib/chain';
 import { formatCount, formatTimestamp, formatUnits } from '../lib/format';
-import { GROUP_COLORS, groupStats, type GraphGroup } from '../lib/groups';
+import { GROUP_COLORS, groupEdges, groupStats, type GraphGroup } from '../lib/groups';
 import { IconChevron, IconEye, IconEyeOff, IconTarget } from './Icons';
 import { Badge, Button, PanelSection, PanelTitle, cx, focusRing } from './ui';
 import { addressName } from '../lib/labelDisplay';
+import { FiatTotal } from './Fiat';
 import { maybeText, useStored } from '../lib/stored';
 
 interface Props {
@@ -185,6 +186,7 @@ export function GroupsPanel({
                     </tbody>
                   </table>
                 )}
+                {numbers.flows.length > 0 && <FiatTotal label="Estimated value" edges={groupEdges(group, edges)} />}
                 {numbers.flows.length === 0 && numbers.txs > 0 && <p className="m-0 text-text-muted">No value moved, only calls.</p>}
                 <div className="flex flex-wrap gap-1">
                   <Button className="h-7 px-2 text-[11px]" disabled={group.nodes.length === 0 || group.hidden} onClick={() => onSelectMembers(group.nodes)}>

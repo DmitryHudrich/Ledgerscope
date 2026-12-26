@@ -5,7 +5,7 @@ use futures::stream::BoxStream;
 
 use domain::eth::{
     Actor, ActorHint, AddressLabel, BlockBucket, BlockRange, BlockRef, BlockSource, EthAddress,
-    EthReceipt, IndexCoverage, MinedTx, PoolCandidate, PoolInfo, PoolKey,
+    EthReceipt, IndexCoverage, MinedTx, NativeMove, PoolCandidate, PoolInfo, PoolKey,
 };
 
 #[async_trait::async_trait]
@@ -148,6 +148,7 @@ pub struct StoredLabel {
     pub address: EthAddress,
     pub value: String,
     pub source: String,
+    pub warning: bool,
     pub fetched_at: Option<u64>,
 }
 
@@ -201,6 +202,21 @@ pub trait EthRpcSource: Send + Sync {
     async fn code(&self, address: &EthAddress, block: BlockRef) -> Result<Bytes, io::Error>;
 
     async fn receipt(&self, tx_hash: &TxHash) -> Result<Option<EthReceipt>, io::Error>;
+
+    async fn native_moves(&self, _tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error> {
+        Ok(None)
+    }
+}
+
+#[async_trait::async_trait]
+pub trait NativeMoveRepository: Send + Sync {
+    async fn native_moves(&self, tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error>;
+
+    async fn remember_native_moves(
+        &self,
+        tx: &TxHash,
+        moves: &[NativeMove],
+    ) -> Result<(), io::Error>;
 }
 
 #[async_trait::async_trait]

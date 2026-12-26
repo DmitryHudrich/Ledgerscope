@@ -59,6 +59,7 @@ graph:
   max_depth: ${GRAPH_MAX_DEPTH:-5}
   max_nodes: ${GRAPH_MAX_NODES:-5000}
   max_edges: ${GRAPH_MAX_EDGES:-20000}
+  inner_transfers: ${GRAPH_INNER_TRANSFERS:-true}
 
 screener:
   enabled: ${SCREENER_ENABLED:-true}
@@ -66,6 +67,11 @@ screener:
   trongrid_rpc_api_key: ${TRONGRID_RPC_API_KEY:-}
   etherscan_api_key: ${ETHERSCAN_API_KEY:-}
   max_events: ${SCREENER_MAX_EVENTS:-2000}
+
+prices:
+  enabled: ${PRICES_ENABLED:-true}
+  coingecko_api_key: ${COINGECKO_API_KEY:-}
+  min_confidence_percent: 80
 
 indexer:
   window_blocks: ${INDEXER_WINDOW_BLOCKS:-96}
