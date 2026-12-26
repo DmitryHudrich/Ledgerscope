@@ -88,6 +88,8 @@ export const part3: Record<string, string> = {
   'wallets selected': 'кошельков выбрано',
   'Wallets ·': 'Кошельки ·',
   '{} Inspect only this wallet': '{} Изучить только этот кошелёк',
+  '{} Inspect only this swap': '{} Изучить только этот своп',
+  'Swaps ·': 'Свопы ·',
   'Remove from selection': 'Убрать из выделения',
   'Show first {}': 'Показать первые {}',
   'System labels ·': 'Системные метки ·',

@@ -1718,7 +1718,7 @@ export default function App() {
     for (const id of ids) {
       const entity = entityIdOf(id);
       if (entity) for (const member of entityMembers.get(entity) ?? []) seeds.add(member);
-      else seeds.add(id);
+      else if (isAddressNode(id)) seeds.add(id);
     }
     return [...seeds];
   }, [entityMembers]);

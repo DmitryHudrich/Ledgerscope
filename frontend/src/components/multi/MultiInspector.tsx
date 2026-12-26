@@ -4,6 +4,7 @@ import type { Me } from '../../api/account';
 import type { AddressInfo } from '../../api/registry';
 import type { UserLabel } from '../../api/account';
 import { isUserLabelSource } from '../../api/account';
+import { isAddressNode } from '../../graph/entityView';
 import { getPrimarySystemLabel } from '../../graph/labels';
 import { assetLabel, edgesOf, sortedAssets, type GraphModel, type GraphNode } from '../../graph/model';
 import { displayAddress, nativeSymbol } from '../../lib/chain';
@@ -75,11 +76,13 @@ export function MultiInspector(props: Props) {
     () => [...ids].map((id) => model.byId.get(id)).filter((node): node is GraphNode => node !== undefined),
     [ids, model],
   );
-  const addresses = useMemo(() => nodes.map((node) => node.id), [nodes]);
+  const wallets = useMemo(() => nodes.filter((node) => node.kind !== 'swap'), [nodes]);
+  const swaps = useMemo(() => nodes.filter((node) => node.kind === 'swap'), [nodes]);
+  const addresses = useMemo(() => wallets.map((node) => node.id).filter(isAddressNode), [wallets]);
 
   const systemLabels = useMemo(() => {
     const byValue = new Map<string, { value: string; sources: Set<string>; wallets: string[]; warning: boolean }>();
-    for (const node of nodes) {
+    for (const node of wallets) {
       for (const label of node.systemLabels) {
         if (isUserLabelSource(label.source)) continue;
         const key = `${label.warning ? 'warning' : 'name'}:${label.value}`;
@@ -93,13 +96,13 @@ export function MultiInspector(props: Props) {
       }
     }
     return [...byValue.entries()].sort((a, b) => Number(b[1].warning) - Number(a[1].warning) || b[1].wallets.length - a[1].wallets.length);
-  }, [nodes]);
+  }, [wallets]);
 
   const tags = useMemo(() => nodes.flatMap((node) => node.tags).slice(0, TAG_LIMIT), [nodes]);
 
   const assets = useMemo(() => {
     const totals = new Map<string, { key: string; symbol: string; decimals: number | null; native: boolean; received: bigint; sent: bigint; amount: bigint; count: number }>();
-    for (const node of nodes) {
+    for (const node of wallets) {
       for (const [direction, flows] of [['in', node.assetsIn], ['out', node.assetsOut]] as const) {
         for (const [key, flow] of flows) {
           let row = totals.get(key);
@@ -117,12 +120,12 @@ export function MultiInspector(props: Props) {
     const rows = [...totals.values()];
     const order = new Map(sortedAssets(rows).map((flow, index) => [flow.key, index]));
     return rows.sort((a, b) => (order.get(a.key) ?? 0) - (order.get(b.key) ?? 0));
-  }, [nodes]);
+  }, [wallets]);
 
   const moved = useMemo(() => {
-    const parts = addresses.map((id) => edgesOf(model, id));
+    const parts = wallets.map((node) => edgesOf(model, node.id));
     return { incoming: parts.flatMap((part) => part.incoming), outgoing: parts.flatMap((part) => part.outgoing) };
-  }, [addresses, model]);
+  }, [model, wallets]);
 
   const activity = useMemo(() => {
     let inCount = 0;
@@ -131,7 +134,7 @@ export function MultiInspector(props: Props) {
     let lastBlock = 0;
     let firstSeen = 0;
     let lastSeen = 0;
-    for (const node of nodes) {
+    for (const node of wallets) {
       inCount += node.inCount;
       outCount += node.outCount;
       if (node.firstBlock && (!firstBlock || node.firstBlock < firstBlock)) firstBlock = node.firstBlock;
@@ -141,11 +144,11 @@ export function MultiInspector(props: Props) {
     }
     const internal = model.links.filter((link) => ids.has(link.source.id) && ids.has(link.target.id)).length;
     return { inCount, outCount, firstBlock, lastBlock, firstSeen, lastSeen, internal };
-  }, [ids, model, nodes]);
+  }, [ids, model, wallets]);
 
   const peers = useMemo(() => {
     const byId = new Map<string, { id: string; kind: GraphNode['kind']; received: bigint; sent: bigint; txs: number; hasEth: boolean }>();
-    for (const node of nodes) {
+    for (const node of wallets) {
       for (const link of model.linksByNode.get(node.id) ?? []) {
         const outgoing = link.source.id === node.id;
         const other = outgoing ? link.target : link.source;
@@ -165,64 +168,73 @@ export function MultiInspector(props: Props) {
       const delta = weiToEth(b.received + b.sent) - weiToEth(a.received + a.sent);
       return delta !== 0 ? delta : b.txs - a.txs;
     });
-  }, [ids, model, nodes]);
+  }, [ids, model, wallets]);
 
-  const visibleWallets = showAllWallets ? nodes : nodes.slice(0, WALLET_PREVIEW);
+  const visibleWallets = showAllWallets ? wallets : wallets.slice(0, WALLET_PREVIEW);
   const visibleAssets = showAllAssets ? assets : assets.slice(0, ASSET_PREVIEW);
   const visiblePeers = showAllPeers ? peers : peers.slice(0, PEER_PREVIEW);
+
+  const row = (node: GraphNode) => {
+    const primary = getPrimarySystemLabel(node.systemLabels);
+    return (
+      <div key={node.id} className="group flex items-center gap-0.5">
+        <button
+          type="button"
+          className={cx('grid min-w-0 flex-1 cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-ui-sm border-0 bg-transparent px-2 py-[6px] text-left hover:bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)]', focusRing)}
+          onClick={() => props.onIsolate(node.id)}
+          title={`${displayAddress(node.id)}\n${node.kind === 'swap' ? 'Inspect only this swap' : 'Inspect only this wallet'}`}
+        >
+          <Dot tone={node.kind} />
+          <span className="min-w-0">
+            {primary && <span className="block truncate text-[13px] font-medium">{primary.value}</span>}
+            <span className="block truncate font-mono-ui text-xs text-text-secondary">{shortAddress(node.id, 10, 6)}</span>
+          </span>
+        </button>
+        <CopyAddress address={node.id} />
+        <Button
+          variant="ghost"
+          icon
+          className="size-6 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+          onClick={() => props.onDeselect(node.id)}
+          aria-label="Remove from selection"
+          title="Remove from selection"
+        >
+          <IconClose size={12} />
+        </Button>
+      </div>
+    );
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" aria-label="Selected addresses">
       <header className="flex items-start justify-between border-b border-hairline px-3 py-2">
         <div>
           <div className="text-[10px] uppercase tracking-[.07em] text-text-secondary">Selection</div>
-          <h2 className="m-0 mt-1 text-base font-semibold">{formatCount(ids.size)} wallets selected</h2>
+          <h2 className="m-0 mt-1 text-base font-semibold">{formatCount(wallets.length)} wallets selected</h2>
         </div>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <PanelSection>
-          <PanelTitle>Wallets · {formatCount(nodes.length)}</PanelTitle>
+          <PanelTitle>Wallets · {formatCount(wallets.length)}</PanelTitle>
           <div className="grid gap-px">
-            {visibleWallets.map((node) => {
-              const primary = getPrimarySystemLabel(node.systemLabels);
-              return (
-                <div key={node.id} className="group flex items-center gap-0.5">
-                  <button
-                    type="button"
-                    className={cx('grid min-w-0 flex-1 cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-ui-sm border-0 bg-transparent px-2 py-[6px] text-left hover:bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)]', focusRing)}
-                    onClick={() => props.onIsolate(node.id)}
-                    title={`${displayAddress(node.id)}\nInspect only this wallet`}
-                  >
-                    <Dot tone={node.kind} />
-                    <span className="min-w-0">
-                      {primary && <span className="block truncate text-[13px] font-medium">{primary.value}</span>}
-                      <span className="block truncate font-mono-ui text-xs text-text-secondary">{shortAddress(node.id, 10, 6)}</span>
-                    </span>
-                  </button>
-                  <CopyAddress address={node.id} />
-                  <Button
-                    variant="ghost"
-                    icon
-                    className="size-6 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                    onClick={() => props.onDeselect(node.id)}
-                    aria-label="Remove from selection"
-                    title="Remove from selection"
-                  >
-                    <IconClose size={12} />
-                  </Button>
-                </div>
-              );
-            })}
+            {visibleWallets.map(row)}
           </div>
-          {nodes.length > WALLET_PREVIEW && (
+          {wallets.length > WALLET_PREVIEW && (
             <Button variant="ghost" className="mt-2" onClick={() => setShowAllWallets((value) => !value)}>
-              {showAllWallets ? `Show first ${WALLET_PREVIEW}` : `Show all ${formatCount(nodes.length)}`}
+              {showAllWallets ? `Show first ${WALLET_PREVIEW}` : `Show all ${formatCount(wallets.length)}`}
             </Button>
           )}
         </PanelSection>
 
-        {accountsEnabled && (
+        {swaps.length > 0 && (
+          <PanelSection>
+            <PanelTitle>Swaps · {formatCount(swaps.length)}</PanelTitle>
+            <div className="grid gap-px">{swaps.map(row)}</div>
+          </PanelSection>
+        )}
+
+        {accountsEnabled && addresses.length > 0 && (
           <EntitySummary
             me={me}
             chainId={chainId}
@@ -232,7 +244,7 @@ export function MultiInspector(props: Props) {
             onChanged={props.onRegistryChanged}
           />
         )}
-        {accountsEnabled && (
+        {accountsEnabled && addresses.length > 0 && (
           <MultiLabels
             me={me}
             chainId={chainId}
@@ -320,8 +332,8 @@ export function MultiInspector(props: Props) {
               {scanning ? 'Scanning…' : scannable === 0 ? 'Already scanned from these' : `Scan from ${formatCount(scannable)} selected`}
             </Button>
             {props.onTrace && (
-              <Button onClick={props.onTrace} disabled={scanning} title="Trace funds of the selected addresses together">
-                Trace funds of {formatCount(ids.size)} selected…
+              <Button onClick={props.onTrace} disabled={scanning || wallets.length === 0} title="Trace funds of the selected addresses together">
+                Trace funds of {formatCount(wallets.length)} selected…
               </Button>
             )}
             <GroupPicker groups={groups} onPick={props.onGroup} />
