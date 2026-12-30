@@ -1,4 +1,4 @@
-use std::{str::FromStr, sync::Arc};
+use std::sync::Arc;
 
 use axum::{
     Json, Router,
@@ -8,18 +8,24 @@ use axum::{
 };
 
 use adapters::eth::{RawArchive, RawFilter};
-use domain::eth::EthAddress;
-
-use domain::chain::ChainFamily as Family;
+use application::native::{NativeQuery, NativeTxSource, native_graph};
+use domain::{
+    eth::{BlockRange, EthAddress},
+    native::NativeLimits,
+};
 
 use crate::{
     auth::{CurrentUser, MaybeUser, accounts},
-    dto::raw::{
-        BackfillRequest, BackfillResponse, NodeSurveyResponse, RawListRequest, RawMissingRequest,
-        RawMissingResponse, RawPageResponse, RawQuery, RawTransactionResponse,
-        StoredCoverageResponse,
+    dto::{
+        ChainParam,
+        native::{LowLevelGraphResponse, LowLevelRequest},
+        raw::{
+            BackfillRequest, BackfillResponse, NodeSurveyResponse, RawListRequest,
+            RawMissingRequest, RawMissingResponse, RawPageResponse, RawQuery,
+            RawTransactionResponse, StoredCoverageResponse,
+        },
     },
-    routes::{ApiError, ErrorResponse},
+    routes::{ApiError, ErrorResponse, labels::graph_labels},
     state::{AppState, ChainState},
 };
 
@@ -27,6 +33,12 @@ const MAX_BACKFILL_BLOCKS: u64 = 200_000;
 const DEFAULT_PAGE: u32 = 100;
 const MAX_PAGE: u32 = 500;
 const MAX_HASHES: usize = 5_000;
+const MAX_GRAPH_BLOCKS: u64 = 200_000;
+const DEFAULT_GRAPH_TXS: usize = 500;
+const MAX_GRAPH_TXS: usize = 5_000;
+const DEFAULT_GRAPH_NODES: usize = 2_000;
+const MAX_GRAPH_NODES: usize = 10_000;
+const MAX_GRAPH_ENTRIES: usize = 100_000;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -41,6 +53,7 @@ pub fn router() -> Router<AppState> {
         .route("/raw/nodes", get(node_data).post(survey_nodes))
         .route("/raw/transactions", post(raw_transactions))
         .route("/raw/transactions/{tx_hash}", get(raw_transaction))
+        .route("/graph/low-level", post(low_level_graph))
 }
 
 fn served<'a>(
@@ -176,7 +189,7 @@ pub(crate) async fn cancel_backfill(
     tag = "graph",
     params(("tx_hash" = String, Path, description = "Transaction hash"), RawQuery),
     responses(
-        (status = OK, description = "The transaction, its receipt, block header and trace exactly as the node sent them; with block given, a missing one is asked from a node", body = RawTransactionResponse),
+        (status = OK, description = "The transaction, its receipt, block header and trace exactly as the node sent them, and under native the same taken apart: operation, inner calls, logs and what could not be read; with block given, a missing one is asked from a node", body = RawTransactionResponse),
         (status = NOT_FOUND, description = "No such transaction is stored", body = ErrorResponse),
         (status = BAD_GATEWAY, description = "Clickhouse or the node did not answer", body = ErrorResponse),
     ),
@@ -194,19 +207,32 @@ pub(crate) async fn raw_transaction(
         .await
         .map_err(|error| ApiError::new(StatusCode::BAD_GATEWAY, error.to_string()))?;
     found
-        .map(|found| Json(found.into()))
+        .map(|found| {
+            let native = archive.native(&tx_hash, &found);
+            Json(RawTransactionResponse::new(found, &native))
+        })
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "the transaction is not stored"))
 }
 
-fn party(text: &str) -> Result<String, ApiError> {
-    let trimmed = text.trim();
-    let hex = trimmed.trim_start_matches("0x");
-    if hex.len() == 42 && hex.starts_with("41") {
-        return Ok(hex.to_owned());
+fn party(chain: &ChainState, text: Option<&str>) -> Result<Option<EthAddress>, ApiError> {
+    text.map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| chain.meta().family.parse(text))
+        .transpose()
+        .map_err(|error| ApiError::bad_request(error.to_string()))
+}
+
+fn few_hashes(hashes: Option<&Vec<String>>) -> Result<(), ApiError> {
+    if hashes.is_some_and(|hashes| hashes.len() > MAX_HASHES) {
+        return Err(ApiError::bad_request(format!(
+            "at most {MAX_HASHES} hashes at once"
+        )));
     }
-    let address = EthAddress::from_str(trimmed)
-        .map_err(|_| ApiError::bad_request("the address does not parse".to_owned()))?;
-    Ok(format!("{:x}", address.address()))
+    Ok(())
+}
+
+fn unanswered(error: std::io::Error) -> ApiError {
+    ApiError::new(StatusCode::BAD_GATEWAY, error.to_string())
 }
 
 #[utoipa::path(
@@ -215,7 +241,7 @@ fn party(text: &str) -> Result<String, ApiError> {
     tag = "graph",
     request_body = RawListRequest,
     responses(
-        (status = OK, description = "Stored raw transactions, newest first, exactly as the node sent them; address matches the sender or the recipient, hashes narrows to the named transactions", body = RawPageResponse),
+        (status = OK, description = "Stored raw transactions, newest first, exactly as the node sent them; address matches the sender or the recipient, hashes narrows to the named transactions, native adds what each of them did, read apart with the source of every transfer", body = RawPageResponse),
         (status = BAD_REQUEST, description = "The address does not parse", body = ErrorResponse),
         (status = SERVICE_UNAVAILABLE, description = "Raw data needs ClickHouse storage", body = ErrorResponse),
     ),
@@ -224,31 +250,9 @@ pub(crate) async fn raw_transactions(
     State(state): State<AppState>,
     Json(query): Json<RawListRequest>,
 ) -> Result<Json<RawPageResponse>, ApiError> {
-    if query
-        .hashes
-        .as_ref()
-        .is_some_and(|hashes| hashes.len() > MAX_HASHES)
-    {
-        return Err(ApiError::bad_request(format!(
-            "at most {MAX_HASHES} hashes at once"
-        )));
-    }
+    few_hashes(query.hashes.as_ref())?;
     let (chain, archive) = served(&state, query.chain.as_deref())?;
-    let tron = chain.meta().family == Family::Tron;
-    let address = query
-        .address
-        .as_deref()
-        .map(str::trim)
-        .filter(|address| !address.is_empty())
-        .map(party)
-        .transpose()?
-        .map(|hex| {
-            if tron && hex.len() == 40 {
-                format!("41{hex}")
-            } else {
-                hex
-            }
-        });
+    let address = party(chain, query.address.as_deref())?.map(|address| archive.spelled(&address));
     let filter = RawFilter {
         from_block: query.from_block,
         to_block: query.to_block,
@@ -257,11 +261,87 @@ pub(crate) async fn raw_transactions(
         limit: query.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE),
         offset: query.offset.unwrap_or_default(),
     };
-    let page = archive
-        .page(&filter)
+    let page = archive.page(&filter).await.map_err(unanswered)?;
+    let native = if query.native {
+        archive.native_rows(&page.rows).await.map_err(unanswered)?
+    } else {
+        Vec::new()
+    };
+    Ok(Json(RawPageResponse::new(page, &native)))
+}
+
+#[utoipa::path(
+    post,
+    path = "/graph/low-level",
+    tag = "graph",
+    request_body = LowLevelRequest,
+    responses(
+        (status = OK, description = "The stored raw transactions of the span, newest first, taken apart as the chain recorded them: the operation with its type, inner calls and logs in order, every transfer with the log, inner call or field it was read from, and whatever could not be read under unrecognized with its raw data. address keeps the transactions it sent or received directly. stored_blocks below span.block_count means part of the span has no raw data; truncated says a limit was hit and the older transactions are left out", body = LowLevelGraphResponse),
+        (status = BAD_REQUEST, description = "The request is malformed or over the limits", body = ErrorResponse),
+        (status = NOT_FOUND, description = "The chain is not served here", body = ErrorResponse),
+        (status = BAD_GATEWAY, description = "Clickhouse did not answer", body = ErrorResponse),
+        (status = SERVICE_UNAVAILABLE, description = "Raw data needs ClickHouse storage", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn low_level_graph(
+    State(state): State<AppState>,
+    MaybeUser(user): MaybeUser,
+    Json(request): Json<LowLevelRequest>,
+) -> Result<Json<LowLevelGraphResponse>, ApiError> {
+    if request.from_block > request.to_block {
+        return Err(ApiError::bad_request(
+            "from_block must not be above to_block",
+        ));
+    }
+    if request.to_block - request.from_block >= MAX_GRAPH_BLOCKS {
+        return Err(ApiError::bad_request(format!(
+            "at most {MAX_GRAPH_BLOCKS} blocks in one span"
+        )));
+    }
+    few_hashes(request.hashes.as_ref())?;
+    let selector = request.chain.as_ref().map(ChainParam::selector);
+    let (chain, archive) = served(&state, selector.as_deref())?;
+    let span = BlockRange::new(request.from_block, request.to_block);
+    let query = NativeQuery {
+        span: Some(span),
+        address: party(chain, request.address.as_deref())?,
+        hashes: request.hashes,
+    };
+    let limits = NativeLimits {
+        max_transactions: request
+            .max_transactions
+            .unwrap_or(DEFAULT_GRAPH_TXS)
+            .clamp(1, MAX_GRAPH_TXS),
+        max_nodes: request
+            .max_nodes
+            .unwrap_or(DEFAULT_GRAPH_NODES)
+            .clamp(1, MAX_GRAPH_NODES),
+        max_entries: MAX_GRAPH_ENTRIES,
+    };
+
+    let stock = archive.stock(&query).await.map_err(unanswered)?;
+    let graph = native_graph(archive.as_ref(), &query, &limits)
         .await
-        .map_err(|error| ApiError::new(StatusCode::BAD_GATEWAY, error.to_string()))?;
-    Ok(Json(page.into()))
+        .map_err(unanswered)?;
+    let addresses: Vec<EthAddress> = graph
+        .nodes()
+        .iter()
+        .filter_map(|node| node.bucket.account()?.eth())
+        .collect();
+    let own = chain
+        .labels()
+        .fetch_labels_for(&addresses)
+        .await
+        .map_err(unanswered)?;
+    let extra = graph_labels(&state, user.as_ref(), chain.meta().chain_id, addresses).await;
+    Ok(Json(LowLevelGraphResponse::new(
+        chain.meta(),
+        span,
+        stock,
+        &graph,
+        &own,
+        &extra,
+    )))
 }
 
 #[utoipa::path(

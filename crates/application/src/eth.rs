@@ -7,7 +7,6 @@ pub mod flows;
 pub mod index;
 pub mod jobs;
 pub mod logs;
-pub mod lowlevel;
 pub mod marks;
 pub mod methods;
 pub mod native_moves;
@@ -168,7 +167,6 @@ pub use explorer::{
     SourceChoice, SpanChoice, TaintGraph, TraceDirection, TraceRequest,
 };
 pub use index::FetchingTxIndex;
-pub use lowlevel::{LowLevelGraph, LowLevelNode};
 pub use ports::{
     ActorRepository, ActorResolver, AddressScreener, EthRpcSource, EthTxCache, EthTxIndex,
     EthTxRepository, EthTxSource, FetchRequest, LabelProvider, PoolRegistry, PoolRepository,

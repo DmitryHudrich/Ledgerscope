@@ -19,7 +19,7 @@ use crate::{
 const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "Ledgerscope: EVM and Tron transaction analysis. Tools mirror the Ledgerscope HTTP API one to one.
-Typical flow: chains to see served chains; graph, graph_taint or graph_low_level to build a graph around roots; addresses lookup and labels to see what is known; label_sources to pull provider labels; entities, clusters and attributions to record who is behind addresses; identity claims for structured facts.
+Typical flow: chains to see served chains; graph or graph_taint to build a graph around roots; graph_low_level to see stored raw transactions as the chain recorded them, with the source of every transfer; addresses lookup and labels to see what is known; label_sources to pull provider labels; entities, clusters and attributions to record who is behind addresses; identity claims for structured facts.
 Every label, attribution and fact is stored with provenance taken from the api key (create the key with source_kind agent), so say what heuristic or evidence led to a mark in its note.
 Pass canvas_id to read and write inside a canvas scope. A 409 from graph tools means part of the span is not indexed: resend with confirm_rpc only if the user accepts live RPC calls.
 Answers over the output limit are saved in full to a file under .ledgerscope/responses; the reply gives its path and the JSON shape, so read that file instead of retrying the same call.";

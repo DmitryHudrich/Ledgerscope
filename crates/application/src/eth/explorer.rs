@@ -8,12 +8,10 @@ use std::{
 
 use futures::{StreamExt, TryStreamExt};
 
-use alloy_primitives::TxHash;
-
 use domain::eth::{
     Actor, ActorHint, AddressLabel, BlockBucket, BlockRange, BlockSource, EthAddress,
-    IndexCoverage, Interaction, InteractionEdge, InteractionId, LowLevelActor, LowLevelInteraction,
-    MinedTx, PoolInfo, SwapFamily, Tag, TxMeta,
+    IndexCoverage, Interaction, InteractionEdge, InteractionId, MinedTx, PoolInfo, SwapFamily, Tag,
+    TxMeta,
     graph::{ContractAction, InteractionKind},
 };
 
@@ -21,7 +19,6 @@ use crate::eth::{
     LabelProvider,
     build::{BuildObserver, BuildRun, BuildStage, NoBuilds},
     classificator::EthTxClassificator,
-    lowlevel::{LowLevelGraph, LowLevelNode},
     ports::{ActorResolver, EthRpcSource, EthTxIndex, EthTxSource},
     scan::{self, CANCELLED, NoScans, ScanObserver, ScanRun},
     tags::TagEngine,
@@ -441,30 +438,6 @@ impl Line for InteractionEdge {
     }
 }
 
-#[async_trait::async_trait]
-impl Line for LowLevelInteraction {
-    type Id = TxHash;
-
-    fn id(&self) -> TxHash {
-        *self.meta().tx_hash()
-    }
-
-    fn ends(&self) -> Option<(EthAddress, EthAddress)> {
-        let (from, to) = self.endpoints();
-        Some((*from, *to))
-    }
-
-    async fn read(
-        _explorer: &EthExplorer,
-        txs: Vec<MinedTx>,
-        _run: Option<&BuildRun<'_>>,
-    ) -> Vec<Self> {
-        txs.iter()
-            .filter_map(|mined| LowLevelInteraction::try_from(mined).ok())
-            .collect()
-    }
-}
-
 pub struct EthExplorer {
     index: Arc<dyn EthTxIndex>,
     source: Arc<dyn EthTxSource>,
@@ -691,27 +664,6 @@ impl EthExplorer {
         run.stage(BuildStage::Tags, 1);
         graph.tags = self.tagger.tag(&graph.edges, &graph.actors);
         run.advance(1, 0);
-
-        Ok(Exploration::Graph(Box::new(graph)))
-    }
-
-    pub async fn explore_low_level(
-        &self,
-        request: ExploreRequest,
-    ) -> Result<Exploration<LowLevelGraph>, ExploreError> {
-        self.weigh(&request)?;
-        let run = BuildRun::begin(&NoBuilds, request.spans());
-        let missing = match self.prepare(&request, &run).await? {
-            Ready::Confirm(plan) => return Ok(Exploration::RpcNeeded(plan)),
-            Ready::Walk(missing) => missing,
-        };
-
-        let drawn = self.drawn(&request, &run).await.map_err(ExploreError::Io)?;
-        let mut graph = self
-            .assemble_low_level(drawn)
-            .await
-            .map_err(ExploreError::Io)?;
-        graph.filled = missing;
 
         Ok(Exploration::Graph(Box::new(graph)))
     }
@@ -1071,38 +1023,6 @@ impl EthExplorer {
         }
     }
 
-    async fn assemble_low_level(
-        &self,
-        drawn: Drawn<LowLevelInteraction>,
-    ) -> Result<LowLevelGraph, io::Error> {
-        let addresses: Vec<EthAddress> = drawn.seen.keys().copied().collect();
-        let mut labeled = self.label_provider.fetch_labels_for(&addresses).await?;
-
-        let mut actors: Vec<LowLevelNode> = drawn
-            .seen
-            .into_iter()
-            .map(|(address, walked)| {
-                LowLevelNode::new(
-                    LowLevelActor::new(address, labeled.remove(&address).unwrap_or_default()),
-                    walked.depth,
-                    drawn.roots.contains(&address),
-                    drawn.expanded.contains(&address),
-                )
-            })
-            .collect();
-        actors.sort_by_key(|actor| (actor.depth(), *actor.address()));
-
-        let mut interactions = drawn.lines;
-        interactions.sort_by_key(|line| (line.meta().block_number(), *line.meta().tx_hash()));
-
-        Ok(LowLevelGraph {
-            actors,
-            interactions,
-            filled: Vec::new(),
-            truncated: drawn.truncated,
-        })
-    }
-
     async fn assemble(
         &self,
         drawn: Drawn<InteractionEdge>,
@@ -1278,7 +1198,7 @@ fn name_pools(edges: &[InteractionEdge], actors: &mut HashMap<EthAddress, Actor>
 
 #[cfg(test)]
 mod tests {
-    use alloy_primitives::{Bytes, U256};
+    use alloy_primitives::{Bytes, TxHash, U256};
     use domain::eth::{ActorKind, EthReceipt, EthTx};
 
     use crate::{

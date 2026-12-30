@@ -6,6 +6,9 @@ use adapters::eth::{
     BackfillStatus, Capability, NodeData, RawArchive, RawPage, RawRow, RawTransaction, Served,
     StoredRanges, SurveyProgress,
 };
+use domain::native::NativeTransaction;
+
+use super::native::NativeTransactionResponse;
 
 #[derive(Deserialize, ToSchema)]
 pub struct BackfillRequest {
@@ -49,6 +52,8 @@ pub struct RawListRequest {
     pub hashes: Option<Vec<String>>,
     pub limit: Option<u32>,
     pub offset: Option<u64>,
+    #[serde(default)]
+    pub native: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -61,10 +66,11 @@ pub struct RawRowResponse {
     tx: Value,
     #[schema(value_type = Object)]
     receipt: Value,
+    native: Option<NativeTransactionResponse>,
 }
 
-impl From<RawRow> for RawRowResponse {
-    fn from(row: RawRow) -> Self {
+impl RawRowResponse {
+    fn new(row: RawRow, native: Option<&NativeTransaction>) -> Self {
         Self {
             block_number: row.block_number,
             tx_index: row.tx_index,
@@ -72,6 +78,7 @@ impl From<RawRow> for RawRowResponse {
             timestamp: row.timestamp,
             tx: row.tx,
             receipt: row.receipt,
+            native: native.map(Into::into),
         }
     }
 }
@@ -83,12 +90,17 @@ pub struct RawPageResponse {
     rows: Vec<RawRowResponse>,
 }
 
-impl From<RawPage> for RawPageResponse {
-    fn from(page: RawPage) -> Self {
+impl RawPageResponse {
+    pub fn new(page: RawPage, native: &[NativeTransaction]) -> Self {
         Self {
             total: page.total,
             stored_blocks: page.stored_blocks,
-            rows: page.rows.into_iter().map(Into::into).collect(),
+            rows: page
+                .rows
+                .into_iter()
+                .enumerate()
+                .map(|(at, row)| RawRowResponse::new(row, native.get(at)))
+                .collect(),
         }
     }
 }
@@ -139,16 +151,18 @@ pub struct RawTransactionResponse {
     header: Value,
     #[schema(value_type = Object)]
     trace: Value,
+    native: NativeTransactionResponse,
 }
 
-impl From<RawTransaction> for RawTransactionResponse {
-    fn from(found: RawTransaction) -> Self {
+impl RawTransactionResponse {
+    pub fn new(found: RawTransaction, native: &NativeTransaction) -> Self {
         Self {
             block_number: found.block_number,
             tx: found.tx,
             receipt: found.receipt,
             header: found.header,
             trace: found.trace,
+            native: native.into(),
         }
     }
 }

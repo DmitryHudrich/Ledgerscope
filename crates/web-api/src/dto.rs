@@ -6,6 +6,7 @@ pub mod label_marks;
 pub mod label_sources;
 pub mod label_table;
 pub mod monitor;
+pub mod native;
 pub mod raw;
 pub mod registry;
 pub mod risk;
@@ -22,13 +23,12 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use application::eth::{
-    AddressGraph, ExploreLimits, GraphNode, LowLevelGraph, LowLevelNode, RpcPlan, SourceChoice,
-    methods::method_name,
+    AddressGraph, ExploreLimits, GraphNode, RpcPlan, SourceChoice, methods::method_name,
 };
 use domain::eth::{
     Actor, ActorKind, AddressLabel, BlockBucket, BlockRange, BlockSource, ContractAction,
-    ContractKind, EthAddress, IndexCoverage, Interaction, InteractionEdge, InteractionKind,
-    LowLevelInteraction, Tag, TagSource, TagSubject,
+    ContractKind, EthAddress, IndexCoverage, Interaction, InteractionEdge, InteractionKind, Tag,
+    TagSource, TagSubject,
 };
 
 use crate::state::{AppState, ChainState};
@@ -387,40 +387,6 @@ impl From<&Tag> for TagResponse {
 }
 
 #[derive(Serialize, ToSchema)]
-pub struct LowLevelGraphResponse {
-    actors: Vec<LowLevelActorResponse>,
-    interactions: Vec<LowLevelInteractionResponse>,
-    span: RangeResponse,
-    filled_from_rpc: Vec<RangeResponse>,
-    truncated: bool,
-}
-
-impl LowLevelGraphResponse {
-    pub fn new(graph: &LowLevelGraph, span: BlockRange, extra: &ExtraLabels) -> Self {
-        Self {
-            actors: graph
-                .actors()
-                .iter()
-                .map(|node| LowLevelActorResponse::new(node, extra))
-                .collect(),
-            interactions: graph
-                .interactions()
-                .iter()
-                .map(LowLevelInteractionResponse::from)
-                .collect(),
-            span: span.into(),
-            filled_from_rpc: graph
-                .filled()
-                .iter()
-                .copied()
-                .map(RangeResponse::from)
-                .collect(),
-            truncated: graph.truncated(),
-        }
-    }
-}
-
-#[derive(Serialize, ToSchema)]
 pub struct AddressLabelResponse {
     value: String,
     source: String,
@@ -433,56 +399,6 @@ impl From<&AddressLabel> for AddressLabelResponse {
             value: label.value().to_owned(),
             source: label.source().to_owned(),
             warning: label.is_warning(),
-        }
-    }
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct LowLevelActorResponse {
-    address: String,
-    labels: Vec<AddressLabelResponse>,
-    depth: u32,
-    root: bool,
-    expanded: bool,
-}
-
-impl LowLevelActorResponse {
-    pub fn new(node: &LowLevelNode, extra: &ExtraLabels) -> Self {
-        Self {
-            address: node.address().to_string(),
-            labels: labels_of(node.address(), node.actor().labels(), extra),
-            depth: node.depth(),
-            root: node.root(),
-            expanded: node.expanded(),
-        }
-    }
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct LowLevelInteractionResponse {
-    tx_hash: String,
-    block_number: u64,
-    timestamp: u64,
-    succeeded: bool,
-    from: String,
-    to: String,
-    amount: String,
-    deployment: bool,
-}
-
-impl From<&LowLevelInteraction> for LowLevelInteractionResponse {
-    fn from(interaction: &LowLevelInteraction) -> Self {
-        let meta = interaction.meta();
-
-        Self {
-            tx_hash: meta.tx_hash().to_string(),
-            block_number: meta.block_number(),
-            timestamp: meta.timestamp(),
-            succeeded: interaction.succeeded(),
-            from: interaction.from().to_string(),
-            to: interaction.to().to_string(),
-            amount: interaction.amount().to_string(),
-            deployment: interaction.is_deployment(),
         }
     }
 }
@@ -1097,108 +1013,6 @@ mod tests {
         );
     }
 
-    fn raw_edge(to: Option<EthAddress>, created: Option<EthAddress>) -> LowLevelInteraction {
-        let mined = domain::eth::MinedTx::new(
-            {
-                let builder = EthTx::builder()
-                    .tx_hash(b256!(
-                        "0xabababababababababababababababababababababababababababababababab"
-                    ))
-                    .block_number(21_000_000)
-                    .timestamp(1_737_000_000)
-                    .amount(U256::from(1_500_000_000_000_000_000u128))
-                    .from(
-                        "0x1111111111111111111111111111111111111111"
-                            .parse()
-                            .unwrap(),
-                    )
-                    .data(Bytes::new());
-
-                match to {
-                    Some(to) => builder.to(to).build(),
-                    None => builder.build(),
-                }
-            },
-            EthReceipt::new(true, created, Vec::new()),
-        );
-
-        LowLevelInteraction::try_from(&mined).unwrap()
-    }
-
-    #[test]
-    fn a_low_level_edge_keeps_its_wire_shape() {
-        let edge = raw_edge(
-            Some(
-                "0x2222222222222222222222222222222222222222"
-                    .parse()
-                    .unwrap(),
-            ),
-            None,
-        );
-
-        assert_eq!(
-            serde_json::to_value(LowLevelInteractionResponse::from(&edge)).unwrap(),
-            json!({
-                "tx_hash": "0xabababababababababababababababababababababababababababababababab",
-                "block_number": 21_000_000,
-                "timestamp": 1_737_000_000,
-                "succeeded": true,
-                "from": "0x1111111111111111111111111111111111111111",
-                "to": "0x2222222222222222222222222222222222222222",
-                "amount": "1500000000000000000",
-                "deployment": false
-            })
-        );
-    }
-
-    #[test]
-    fn a_low_level_deployment_points_at_the_contract_and_says_so() {
-        let edge = raw_edge(
-            None,
-            Some(
-                "0x4444444444444444444444444444444444444444"
-                    .parse()
-                    .unwrap(),
-            ),
-        );
-        let encoded = serde_json::to_value(LowLevelInteractionResponse::from(&edge)).unwrap();
-
-        assert_eq!(encoded["deployment"], json!(true));
-        assert_eq!(
-            encoded["to"],
-            json!("0x4444444444444444444444444444444444444444")
-        );
-    }
-
-    #[test]
-    fn a_low_level_actor_carries_the_labels_it_was_given() {
-        let node = LowLevelNode::new(
-            domain::eth::LowLevelActor::new(
-                "0x1111111111111111111111111111111111111111"
-                    .parse()
-                    .unwrap(),
-                vec![AddressLabel::new(
-                    "Binance 7".to_owned(),
-                    "etherscan.io".to_owned(),
-                )],
-            ),
-            2,
-            false,
-            true,
-        );
-
-        assert_eq!(
-            serde_json::to_value(LowLevelActorResponse::new(&node, &ExtraLabels::new())).unwrap(),
-            json!({
-                "address": "0x1111111111111111111111111111111111111111",
-                "labels": [{"value": "Binance 7", "source": "etherscan.io", "warning": false}],
-                "depth": 2,
-                "root": false,
-                "expanded": true
-            })
-        );
-    }
-
     #[test]
     fn a_swap_edge_names_its_pool_and_the_provenance_of_the_pool() {
         let address = |byte: u8| EthAddress::from([byte; 20]);
@@ -1244,53 +1058,24 @@ mod tests {
 
     #[test]
     fn your_labels_come_before_the_ones_the_server_knows() {
-        let address: EthAddress = "0x1111111111111111111111111111111111111111"
-            .parse()
-            .unwrap();
-        let node = LowLevelNode::new(
-            domain::eth::LowLevelActor::new(
-                address,
-                vec![AddressLabel::new(
-                    "Binance 7".to_owned(),
-                    "etherscan.io".to_owned(),
-                )],
-            ),
-            0,
-            true,
-            true,
-        );
+        let address = EthAddress::from([0x11; 20]);
+        let own = [AddressLabel::new(
+            "Binance 7".to_owned(),
+            "etherscan.io".to_owned(),
+        )];
         let extra = ExtraLabels::from([(
             address,
             vec![AddressLabel::new("Suspect".to_owned(), "you".to_owned())],
         )]);
 
         assert_eq!(
-            serde_json::to_value(LowLevelActorResponse::new(&node, &extra)).unwrap()["labels"],
+            serde_json::to_value(labels_of(&address, &own, &extra)).unwrap(),
             json!([
                 {"value": "Suspect", "source": "you", "warning": false},
                 {"value": "Binance 7", "source": "etherscan.io", "warning": false}
             ])
         );
-    }
-
-    #[test]
-    fn a_low_level_actor_nobody_labelled_carries_an_empty_list() {
-        let node = LowLevelNode::new(
-            domain::eth::LowLevelActor::new(
-                "0x1111111111111111111111111111111111111111"
-                    .parse()
-                    .unwrap(),
-                Vec::new(),
-            ),
-            2,
-            false,
-            true,
-        );
-
-        assert_eq!(
-            serde_json::to_value(LowLevelActorResponse::new(&node, &ExtraLabels::new())).unwrap()["labels"],
-            json!([])
-        );
+        assert!(labels_of(&address, &[], &ExtraLabels::new()).is_empty());
     }
 
     #[test]

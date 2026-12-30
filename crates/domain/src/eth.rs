@@ -4,7 +4,6 @@ pub mod address;
 pub mod block;
 pub mod coverage;
 pub mod graph;
-pub mod lowlevel;
 pub mod price;
 pub mod receipt;
 pub mod swap;
@@ -62,7 +61,6 @@ pub use graph::{
     TxMeta,
 };
 pub use label::*;
-pub use lowlevel::{LowLevelActor, LowLevelInteraction, LowLevelTarget};
 pub use price::{
     Currency, DAY_SECS, Fixed, FxRate, PRICE_BUCKET_SECS, PricePoint, PricedAsset, UsdPrice,
     VALUE_DECIMALS, appraise, day_of, decimal,

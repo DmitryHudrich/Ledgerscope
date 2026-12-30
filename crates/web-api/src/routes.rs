@@ -49,8 +49,7 @@ use crate::{
     auth::{MaybeActor, MaybeUser},
     dto::{
         ChainsResponse, CoverageResponse, DatasetResponse, GraphRequest, GraphResponse,
-        HistogramResponse, LowLevelGraphResponse, RpcConfirmationResponse, ScopeRequest,
-        parse_address,
+        HistogramResponse, RpcConfirmationResponse, ScopeRequest, parse_address,
         taint::{TaintGraphResponse, TaintRequest},
     },
     openapi::ApiDoc,
@@ -97,7 +96,6 @@ pub fn router(state: AppState) -> Router {
         .route("/openapi.json", get(openapi))
         .route("/chains", get(chains))
         .route("/graph", post(graph))
-        .route("/graph/low-level", post(low_level_graph))
         .route("/graph/taint", post(taint_graph))
         .route("/coverage", get(coverage))
         .route("/head", get(head))
@@ -501,48 +499,6 @@ async fn trace_taint(
                 &rules,
             ))
             .into_response())
-        }
-        Exploration::RpcNeeded(plan) => Ok(confirmation(&plan, span)),
-    }
-}
-
-#[utoipa::path(
-    post,
-    path = "/graph/low-level",
-    tag = "graph",
-    request_body = GraphRequest,
-    responses(
-        (status = OK, description = "The raw from-to graph over the asked span, one edge per transaction", body = LowLevelGraphResponse),
-        (status = CONFLICT, description = "Part of the span is not indexed, resend with confirm_rpc", body = RpcConfirmationResponse),
-        (status = BAD_REQUEST, description = "The request is malformed or over the limits", body = ErrorResponse),
-        (status = NOT_FOUND, description = "The chain is not served here", body = ErrorResponse),
-        (status = BAD_GATEWAY, description = "Clickhouse or the node did not answer", body = ErrorResponse),
-    ),
-)]
-pub(crate) async fn low_level_graph(
-    State(state): State<AppState>,
-    MaybeUser(user): MaybeUser,
-    Json(request): Json<GraphRequest>,
-) -> Result<Response, ApiError> {
-    let personal = state.personal_rpc(user.as_ref()).await;
-    personal
-        .scope(explore_low_level(&state, user.as_ref(), request))
-        .await
-}
-
-async fn explore_low_level(
-    state: &AppState,
-    user: Option<&User>,
-    request: GraphRequest,
-) -> Result<Response, ApiError> {
-    let (chain, asked) = asked(state, &request).await?;
-    let span = asked.span();
-
-    match chain.explorer().explore_low_level(asked).await? {
-        Exploration::Graph(graph) => {
-            let addresses = graph.actors().iter().map(|node| *node.address()).collect();
-            let mine = labels::graph_labels(state, user, chain.meta().chain_id, addresses).await;
-            Ok(Json(LowLevelGraphResponse::new(&graph, span, &mine)).into_response())
         }
         Exploration::RpcNeeded(plan) => Ok(confirmation(&plan, span)),
     }

@@ -44,7 +44,7 @@ impl utoipa::Modify for ObserverAuth {
     paths(
         routes::chains,
         routes::graph,
-        routes::low_level_graph,
+        routes::raw::low_level_graph,
         routes::taint_graph,
         routes::coverage,
         routes::head,
@@ -255,6 +255,12 @@ mod tests {
         assert!(spec["paths"]["/chains"]["get"].is_object());
         assert!(spec["paths"]["/graph"]["post"].is_object());
         assert!(spec["paths"]["/graph/low-level"]["post"].is_object());
+        assert!(spec["components"]["schemas"]["LowLevelRequest"].is_object());
+        assert!(
+            spec["components"]["schemas"]["NativeDetailResponse"]["oneOf"]
+                .as_array()
+                .is_some_and(|kinds| kinds.len() == 7)
+        );
         assert!(spec["paths"]["/graph/taint"]["post"].is_object());
         assert!(spec["paths"]["/graph/entities"]["post"].is_object());
         assert!(spec["paths"]["/graph/entities/interplay"]["post"].is_object());
