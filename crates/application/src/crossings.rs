@@ -23,6 +23,10 @@ pub use protocols::read;
 
 const RECEIPTS_AT_ONCE: usize = 4;
 const CLOCK_SLACK_SECS: u64 = 120;
+const NEAR_BLOCKS: u64 = 1_000;
+const CLOSE_BLOCKS: u64 = 16;
+const HEAD_SLACK: u64 = 3;
+const MAX_ROUNDS: u32 = 48;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Side {
@@ -338,26 +342,66 @@ impl Hunt {
     }
 }
 
-pub async fn first_block_at(
+async fn time_of(rpc: &dyn EthRpcSource, block: u64) -> Result<u64, io::Error> {
+    rpc.block_time(block)
+        .await?
+        .ok_or_else(|| io::Error::other("the node named no block time"))
+}
+
+fn between(low: (u64, u64), high: (u64, u64), at: u64) -> u64 {
+    let blocks = u128::from(high.0 - low.0);
+    let seconds = u128::from(high.1.saturating_sub(low.1).max(1));
+    let passed = u128::from(at.saturating_sub(low.1));
+    let step = u64::try_from(blocks * passed / seconds).unwrap_or(u64::MAX);
+    low.0.saturating_add(step).clamp(low.0 + 1, high.0 - 1)
+}
+
+pub async fn blocks_around(
     rpc: &dyn EthRpcSource,
     at: u64,
-    low: u64,
-    high: u64,
-) -> Result<u64, io::Error> {
-    let (mut low, mut high) = (low, high);
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let time = rpc
-            .block_time(middle)
-            .await?
-            .ok_or_else(|| io::Error::other("the node named no block time"))?;
-        if time < at {
-            low = middle + 1;
+    head: (u64, u64),
+) -> Result<(u64, u64), io::Error> {
+    if at >= head.1 {
+        return Ok((head.0, head.0));
+    }
+    let mut high = head;
+    let mut low = head;
+    let mut back = NEAR_BLOCKS;
+    while low.1 > at && low.0 > 1 {
+        high = low;
+        let block = low.0.saturating_sub(back).max(1);
+        low = (block, time_of(rpc, block).await?);
+        let pace = (high.0 - low.0) / high.1.saturating_sub(low.1).max(1) + 1;
+        let left = low.1.saturating_sub(at);
+        let spacing = high.1.saturating_sub(low.1) / (high.0 - low.0).max(1);
+        back = if spacing > 0 {
+            (left / spacing).saturating_add(NEAR_BLOCKS)
         } else {
-            high = middle;
+            left.saturating_mul(pace).saturating_add(NEAR_BLOCKS)
+        };
+    }
+    for round in 0..MAX_ROUNDS {
+        if high.0 - low.0 <= CLOSE_BLOCKS || low.1 >= at {
+            break;
+        }
+        let block = if round % 3 == 2 {
+            low.0 + (high.0 - low.0) / 2
+        } else {
+            between(low, high, at)
+        };
+        let time = time_of(rpc, block).await?;
+        if time <= at {
+            low = (block, time);
+        } else {
+            high = (block, time);
         }
     }
-    Ok(low)
+    Ok((low.0, high.0))
+}
+
+pub async fn head_time(rpc: &dyn EthRpcSource) -> Result<(u64, u64), io::Error> {
+    let head = rpc.head_block().await?.saturating_sub(HEAD_SLACK).max(1);
+    Ok((head, time_of(rpc, head).await?))
 }
 
 pub async fn blocks_between(
@@ -365,11 +409,11 @@ pub async fn blocks_between(
     from: u64,
     to: u64,
 ) -> Result<BlockRange, io::Error> {
-    let head = rpc.head_block().await?;
-    let first = first_block_at(rpc, from, 1, head).await?;
-    let seconds = to.saturating_sub(from);
-    let last = first_block_at(rpc, to, first, head.min(first.saturating_add(seconds))).await?;
-    Ok(BlockRange::new(first, last))
+    let head = head_time(rpc).await?;
+    let (first, last) =
+        futures::future::try_join(blocks_around(rpc, from, head), blocks_around(rpc, to, head))
+            .await?;
+    Ok(BlockRange::new(first.0, last.1))
 }
 
 #[async_trait::async_trait]
@@ -612,4 +656,78 @@ fn evm(chain: u64) -> bool {
 
 fn traced(chain: u64) -> bool {
     chain::profile(chain).is_some_and(|profile| profile.traced)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use alloy_primitives::Bytes;
+    use domain::eth::{BlockRef, EthReceipt};
+
+    use super::*;
+
+    struct Clock {
+        asked: AtomicUsize,
+    }
+
+    const HEAD: u64 = 25_000_000;
+
+    fn time(block: u64) -> u64 {
+        if block < 15_000_000 {
+            block * 13
+        } else {
+            15_000_000 * 13 + (block - 15_000_000) * 12
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl EthRpcSource for Clock {
+        async fn head_block(&self) -> Result<u64, io::Error> {
+            Ok(HEAD)
+        }
+
+        async fn call(&self, _: &EthAddress, _: &[u8], _: BlockRef) -> Result<Bytes, io::Error> {
+            Ok(Bytes::new())
+        }
+
+        async fn code(&self, _: &EthAddress, _: BlockRef) -> Result<Bytes, io::Error> {
+            Ok(Bytes::new())
+        }
+
+        async fn receipt(&self, _: &TxHash) -> Result<Option<EthReceipt>, io::Error> {
+            Ok(None)
+        }
+
+        async fn block_time(&self, block: u64) -> Result<Option<u64>, io::Error> {
+            self.asked.fetch_add(1, Ordering::Relaxed);
+            Ok(Some(time(block)))
+        }
+    }
+
+    #[tokio::test]
+    async fn blocks_of_a_moment_are_found_in_a_few_questions() {
+        for wanted in [2, 40_000, 14_999_999, 15_000_001, 24_990_000, HEAD - 5] {
+            let clock = Clock {
+                asked: AtomicUsize::new(0),
+            };
+            let head = head_time(&clock).await.unwrap();
+            let (low, high) = blocks_around(&clock, time(wanted), head).await.unwrap();
+            assert!(low <= wanted && wanted <= high, "{low} {wanted} {high}");
+            assert!(high - low <= CLOSE_BLOCKS || time(low) == time(wanted) || low == wanted);
+            assert!(clock.asked.load(Ordering::Relaxed) <= 24);
+        }
+    }
+
+    #[test]
+    fn every_network_of_the_list_is_read() {
+        assert!(LISTINGS.iter().all(|listing| {
+            !listing.networks.is_empty() && listing.source.starts_with("https://")
+        }));
+        assert_eq!(network("layerzero_oft", "30420").chain, Some(728_126_428));
+        assert_eq!(network("debridge_dln", "7565164").chain, None);
+        assert!(network("debridge_dln", "7565164").name.contains("Solana"));
+        assert_eq!(network("across", "77777").name, "network 77777");
+        assert_eq!(network_sources("across").count(), 2);
+    }
 }

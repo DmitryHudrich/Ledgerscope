@@ -7,8 +7,10 @@ use application::{
 };
 use futures::StreamExt;
 
-const WINDOW: u64 = 4_000;
-const MAX_WINDOWS: usize = 60;
+const FIRST_WINDOW: u64 = 250;
+const WIDEST_WINDOW: u64 = 2_000;
+const NARROWEST_WINDOW: u64 = 40;
+const MAX_QUESTIONS: usize = 40;
 
 pub struct LogCrossings {
     rpc: Arc<dyn EthRpcSource>,
@@ -20,29 +22,18 @@ impl LogCrossings {
     }
 }
 
-fn windows(first: u64, last: u64, side: Side) -> Vec<(u64, u64)> {
-    let mut windows = Vec::new();
-    let mut from = first;
-    while from <= last {
-        let to = from.saturating_add(WINDOW - 1).min(last);
-        windows.push((from, to));
-        from = to.saturating_add(1);
-    }
-    if side == Side::Departure {
-        windows.reverse();
-    }
-    windows
-}
-
 #[async_trait::async_trait]
 impl CrossingFinder for LogCrossings {
     async fn candidates(&self, hunt: &Hunt) -> Result<Vec<TxHash>, io::Error> {
         let span = blocks_between(self.rpc.as_ref(), hunt.from, hunt.to).await?;
-        for (from_block, to_block) in windows(span.from_block(), span.to_block(), hunt.side)
-            .into_iter()
-            .take(MAX_WINDOWS)
-        {
-            let logs = self
+        let mut left = Some((span.from_block(), span.to_block()));
+        let mut width = FIRST_WINDOW;
+        for _ in 0..MAX_QUESTIONS {
+            let Some(whole) = left else {
+                return Ok(Vec::new());
+            };
+            let ((from_block, to_block), rest) = cut(whole, width, hunt.side);
+            let answer = self
                 .rpc
                 .logs(&LogQuery {
                     addresses: hunt.contracts.clone(),
@@ -51,8 +42,16 @@ impl CrossingFinder for LogCrossings {
                     from_block,
                     to_block,
                 })
-                .await?
-                .ok_or_else(|| io::Error::other("the node serves no logs"))?;
+                .await;
+            let logs = match answer {
+                Ok(Some(logs)) => logs,
+                Ok(None) => return Err(io::Error::other("the node serves no logs")),
+                Err(_) if width > NARROWEST_WINDOW => {
+                    width = (width / 2).max(NARROWEST_WINDOW);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             let mut found: Vec<TxHash> = logs
                 .iter()
                 .filter(|found| hunt.fits(&found.log))
@@ -62,8 +61,27 @@ impl CrossingFinder for LogCrossings {
             if !found.is_empty() {
                 return Ok(found);
             }
+            left = rest;
+            width = (width * 2).min(WIDEST_WINDOW);
         }
-        Ok(Vec::new())
+        Err(io::Error::other(
+            "the nodes take too narrow windows to look the whole time through",
+        ))
+    }
+}
+
+type Window = (u64, u64);
+
+fn cut((from, to): Window, width: u64, side: Side) -> (Window, Option<Window>) {
+    match side {
+        Side::Arrival => {
+            let end = from.saturating_add(width - 1).min(to);
+            ((from, end), (end < to).then(|| (end + 1, to)))
+        }
+        Side::Departure => {
+            let start = to.saturating_sub(width - 1).max(from);
+            ((start, to), (start > from).then(|| (from, start - 1)))
+        }
     }
 }
 
@@ -112,12 +130,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_departure_is_sought_from_the_newest_blocks() {
-        assert_eq!(windows(1, 9_000, Side::Arrival).first(), Some(&(1, 4_000)));
+    fn the_search_starts_next_to_the_known_side() {
         assert_eq!(
-            windows(1, 9_000, Side::Departure).first(),
-            Some(&(8_001, 9_000))
+            cut((1, 900), 250, Side::Arrival),
+            ((1, 250), Some((251, 900)))
         );
-        assert_eq!(windows(5, 5, Side::Arrival), vec![(5, 5)]);
+        assert_eq!(
+            cut((1, 900), 250, Side::Departure),
+            ((651, 900), Some((1, 650)))
+        );
+        assert_eq!(cut((5, 5), 250, Side::Arrival), ((5, 5), None));
+        assert_eq!(cut((5, 9), 250, Side::Departure), ((5, 9), None));
     }
 }
