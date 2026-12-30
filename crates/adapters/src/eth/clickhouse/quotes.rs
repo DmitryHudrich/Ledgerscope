@@ -54,25 +54,7 @@ fn broken(what: &str) -> io::Error {
     io::Error::other(format!("clickhouse holds a broken {what}"))
 }
 
-fn lines<T: Serialize>(rows: impl Iterator<Item = T>) -> Result<String, io::Error> {
-    let mut body = String::new();
-    for row in rows {
-        body.push_str(&serde_json::to_string(&row)?);
-        body.push('\n');
-    }
-    Ok(body)
-}
-
 impl ClickhouseTxRepository {
-    async fn insert_quotes(&self, table: &str, body: String) -> Result<(), io::Error> {
-        if body.is_empty() {
-            return Ok(());
-        }
-        self.execute(&format!("INSERT INTO {table} FORMAT JSONEachRow"), body)
-            .await?;
-        Ok(())
-    }
-
     async fn quote_rows<T: DeserializeOwned>(&self, query: &str) -> Result<Vec<T>, io::Error> {
         self.rows(query).await
     }
@@ -136,7 +118,7 @@ impl PriceStore for ClickhouseTxRepository {
         chain_id: u64,
         prices: &[(PricePoint, StoredPrice)],
     ) -> Result<(), io::Error> {
-        let body = lines(prices.iter().map(|(point, stored)| {
+        let rows = prices.iter().map(|(point, stored)| {
             let price = stored.price.as_ref();
             PriceRow {
                 chain_id,
@@ -148,8 +130,8 @@ impl PriceStore for ClickhouseTxRepository {
                 source: price.map(|price| price.source.clone()).unwrap_or_default(),
                 checked_at: stored.checked_at,
             }
-        }))?;
-        self.insert_quotes(PRICES_TABLE, body).await
+        });
+        self.insert_rows(PRICES_TABLE, rows).await
     }
 }
 
@@ -190,13 +172,13 @@ impl FxStore for ClickhouseTxRepository {
     }
 
     async fn remember_rates(&self, currency: Currency, rates: &[FxRate]) -> Result<(), io::Error> {
-        let body = lines(rates.iter().map(|rate| RateRow {
+        let rows = rates.iter().map(|rate| RateRow {
             currency: currency.to_string(),
             day: rate.day,
             per_usd: rate.per_usd.to_string(),
             published: rate.published,
             source: rate.source.clone(),
-        }))?;
-        self.insert_quotes(FX_TABLE, body).await
+        });
+        self.insert_rows(FX_TABLE, rows).await
     }
 }

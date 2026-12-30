@@ -36,7 +36,8 @@ use utoipa_scalar::{Scalar, Servable};
 
 use application::account::{AccountError, User};
 use application::eth::{
-    Exploration, ExploreError, ExploreRequest, GraphRoot, MAX_ORIGINS, SpanChoice, TraceRequest,
+    Exploration, ExploreError, ExploreRequest, GraphRoot, MAX_ORIGINS, RpcPlan, SpanChoice,
+    TraceRequest,
     taint::{self, TaintPolicy, wrapped_native},
 };
 use application::registry::Actor;
@@ -288,16 +289,7 @@ async fn explore_graph(
     user: Option<&User>,
     request: GraphRequest,
 ) -> Result<Response, ApiError> {
-    let chain = chain(
-        state,
-        request
-            .chain
-            .as_ref()
-            .map(|chain| chain.selector())
-            .as_deref(),
-    )?;
-    let asked = explore_request(&request)?;
-    ensure_mined(chain, &request).await?;
+    let (chain, asked) = asked(state, &request).await?;
     let span = asked.span();
 
     match chain.explorer().explore(asked).await? {
@@ -306,18 +298,30 @@ async fn explore_graph(
             let mine = labels::graph_labels(state, user, chain.meta().chain_id, addresses).await;
             Ok(Json(GraphResponse::new(&graph, span, &mine)).into_response())
         }
-        Exploration::RpcNeeded(plan) => Ok((
-            StatusCode::CONFLICT,
-            Json(RpcConfirmationResponse::new(&plan, span)),
-        )
-            .into_response()),
+        Exploration::RpcNeeded(plan) => Ok(confirmation(&plan, span)),
     }
 }
 
-pub(crate) async fn ensure_mined(
-    chain: &ChainState,
+pub(crate) async fn asked<'a>(
+    state: &'a AppState,
     request: &GraphRequest,
-) -> Result<(), ApiError> {
+) -> Result<(&'a ChainState, ExploreRequest), ApiError> {
+    let selector = request.chain.as_ref().map(|chain| chain.selector());
+    let chain = chain(state, selector.as_deref())?;
+    let asked = explore_request(request)?;
+    ensure_mined(chain, request).await?;
+    Ok((chain, asked))
+}
+
+pub(crate) fn confirmation(plan: &RpcPlan, span: BlockRange) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(RpcConfirmationResponse::new(plan, span)),
+    )
+        .into_response()
+}
+
+async fn ensure_mined(chain: &ChainState, request: &GraphRequest) -> Result<(), ApiError> {
     let highest = highest_wanted(request);
     match chain.head_block().await {
         Some(head) if highest > head => Err(ApiError::bad_request(format!(
@@ -328,7 +332,7 @@ pub(crate) async fn ensure_mined(
     }
 }
 
-pub(crate) fn explore_request(request: &GraphRequest) -> Result<ExploreRequest, ApiError> {
+fn explore_request(request: &GraphRequest) -> Result<ExploreRequest, ApiError> {
     let spans = request_spans(request)?;
     let choices: Vec<SpanChoice> = request
         .ranges
@@ -415,22 +419,12 @@ async fn trace_taint(
     actor: Option<&Actor>,
     request: TaintRequest,
 ) -> Result<Response, ApiError> {
-    let chain = chain(
-        state,
-        request
-            .graph
-            .chain
-            .as_ref()
-            .map(|chain| chain.selector())
-            .as_deref(),
-    )?;
     if let ScopeRequest::Blocks = request.graph.scope {
         return Err(ApiError::bad_request(
             "taint starts from roots, not from a block sweep",
         ));
     }
-    let asked = explore_request(&request.graph)?;
-    ensure_mined(chain, &request.graph).await?;
+    let (chain, asked) = asked(state, &request.graph).await?;
     let span = asked.span();
 
     let min_share_bps = request
@@ -482,11 +476,7 @@ async fn trace_taint(
             ))
             .into_response())
         }
-        Exploration::RpcNeeded(plan) => Ok((
-            StatusCode::CONFLICT,
-            Json(RpcConfirmationResponse::new(&plan, span)),
-        )
-            .into_response()),
+        Exploration::RpcNeeded(plan) => Ok(confirmation(&plan, span)),
     }
 }
 
@@ -519,16 +509,7 @@ async fn explore_low_level(
     user: Option<&User>,
     request: GraphRequest,
 ) -> Result<Response, ApiError> {
-    let chain = chain(
-        state,
-        request
-            .chain
-            .as_ref()
-            .map(|chain| chain.selector())
-            .as_deref(),
-    )?;
-    let asked = explore_request(&request)?;
-    ensure_mined(chain, &request).await?;
+    let (chain, asked) = asked(state, &request).await?;
     let span = asked.span();
 
     match chain.explorer().explore_low_level(asked).await? {
@@ -537,11 +518,7 @@ async fn explore_low_level(
             let mine = labels::graph_labels(state, user, chain.meta().chain_id, addresses).await;
             Ok(Json(LowLevelGraphResponse::new(&graph, span, &mine)).into_response())
         }
-        Exploration::RpcNeeded(plan) => Ok((
-            StatusCode::CONFLICT,
-            Json(RpcConfirmationResponse::new(&plan, span)),
-        )
-            .into_response()),
+        Exploration::RpcNeeded(plan) => Ok(confirmation(&plan, span)),
     }
 }
 

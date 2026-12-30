@@ -85,7 +85,7 @@ pub(crate) async fn backfill_status(
     Ok(Json(BackfillResponse::new(
         chain.meta().chain_id,
         archive.status(),
-        &archive,
+        archive,
     )))
 }
 
@@ -144,7 +144,7 @@ pub(crate) async fn start_backfill(
     Ok(Json(BackfillResponse::new(
         chain.meta().chain_id,
         archive.status(),
-        &archive,
+        archive,
     )))
 }
 

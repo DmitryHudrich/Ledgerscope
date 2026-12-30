@@ -49,13 +49,9 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-fn bad(message: impl Into<String>) -> ApiError {
-    ApiError::new(StatusCode::BAD_REQUEST, message)
-}
-
 pub(crate) fn parse_addresses(raw: &[String]) -> Result<Vec<EthAddress>, ApiError> {
     raw.iter()
-        .map(|address| parse_address(address).map_err(bad))
+        .map(|address| parse_address(address).map_err(ApiError::bad_request))
         .collect()
 }
 
@@ -92,7 +88,7 @@ pub(crate) async fn address(
     Query(query): Query<AtQuery>,
 ) -> Result<Json<AddressResponse>, ApiError> {
     let chain_id = resolve_chain(&state, &chain)?;
-    let address = parse_address(&raw).map_err(bad)?;
+    let address = parse_address(&raw).map_err(ApiError::bad_request)?;
     let at = parse_time(query.at.as_deref(), "at")?;
     let accounts = accounts(&state)?;
     let resolved = accounts
@@ -135,7 +131,7 @@ pub(crate) async fn lookup(
         .map(|item| {
             Ok((
                 item.chain.resolve(&state)?,
-                parse_address(&item.address).map_err(bad)?,
+                parse_address(&item.address).map_err(ApiError::bad_request)?,
             ))
         })
         .collect::<Result<Vec<_>, ApiError>>()?;

@@ -340,6 +340,36 @@ impl ClickhouseTxRepository {
         }
     }
 
+    async fn insert_rows<T: Serialize>(
+        &self,
+        table: &str,
+        rows: impl IntoIterator<Item = T>,
+    ) -> Result<(), io::Error> {
+        let mut body = String::new();
+        for row in rows {
+            let line = serde_json::to_string(&row).map_err(|error| {
+                io::Error::other(format!("failed to encode a row of {table}: {error}"))
+            })?;
+            body.push_str(&line);
+            body.push('\n');
+        }
+        if body.is_empty() {
+            return Ok(());
+        }
+        self.execute(&format!("INSERT INTO {table} FORMAT JSONEachRow"), body)
+            .await?;
+        Ok(())
+    }
+
+    async fn insert_chain_rows<T: Serialize>(
+        &self,
+        table: &str,
+        rows: &[T],
+    ) -> Result<(), io::Error> {
+        self.insert_rows(table, rows.iter().map(|row| self.on_chain(row)))
+            .await
+    }
+
     async fn rows<T: for<'de> Deserialize<'de>>(&self, query: &str) -> Result<Vec<T>, io::Error> {
         let text = self
             .execute("", format!("{query} FORMAT JSONEachRow"))
@@ -560,32 +590,8 @@ impl ActorRepository for ClickhouseTxRepository {
     }
 
     async fn remember(&self, actors: &[Actor]) -> Result<(), io::Error> {
-        let mut body = String::new();
-
-        for actor in actors {
-            let Some(row) = ActorRow::from_actor(actor) else {
-                continue;
-            };
-
-            let line = serde_json::to_string(&self.on_chain(&row)).map_err(|error| {
-                io::Error::other(format!("failed to encode {}: {error}", row.address))
-            })?;
-
-            body.push_str(&line);
-            body.push('\n');
-        }
-
-        if body.is_empty() {
-            return Ok(());
-        }
-
-        self.execute(
-            &format!("INSERT INTO {ACTORS_TABLE} FORMAT JSONEachRow"),
-            body,
-        )
-        .await?;
-
-        Ok(())
+        let rows: Vec<ActorRow> = actors.iter().filter_map(ActorRow::from_actor).collect();
+        self.insert_chain_rows(ACTORS_TABLE, &rows).await
     }
 }
 
@@ -622,29 +628,8 @@ impl PoolRepository for ClickhouseTxRepository {
     }
 
     async fn remember(&self, pools: &[PoolInfo]) -> Result<(), io::Error> {
-        let mut body = String::new();
-
-        for pool in pools {
-            let row = PoolRow::from_pool(pool);
-            let line = serde_json::to_string(&self.on_chain(&row)).map_err(|error| {
-                io::Error::other(format!("failed to encode {}: {error}", row.address))
-            })?;
-
-            body.push_str(&line);
-            body.push('\n');
-        }
-
-        if body.is_empty() {
-            return Ok(());
-        }
-
-        self.execute(
-            &format!("INSERT INTO {POOLS_TABLE} FORMAT JSONEachRow"),
-            body,
-        )
-        .await?;
-
-        Ok(())
+        let rows: Vec<PoolRow> = pools.iter().map(PoolRow::from_pool).collect();
+        self.insert_chain_rows(POOLS_TABLE, &rows).await
     }
 }
 
@@ -684,26 +669,16 @@ impl ClickhouseTxRepository {
         &self,
         found: &[(TxHash, Vec<NativeMove>)],
     ) -> Result<(), io::Error> {
-        if found.is_empty() {
-            return Ok(());
-        }
-        let mut lines = String::new();
-        for (tx, moves) in found {
-            let row = NativeMovesRow {
+        let rows: Vec<NativeMovesRow> = found
+            .iter()
+            .map(|(tx, moves)| NativeMovesRow {
                 tx_hash: tx.to_string(),
                 froms: moves.iter().map(|step| step.from.to_string()).collect(),
                 tos: moves.iter().map(|step| step.to.to_string()).collect(),
                 amounts: moves.iter().map(|step| step.amount.to_string()).collect(),
-            };
-            lines.push_str(&serde_json::to_string(&self.on_chain(&row)).map_err(io::Error::other)?);
-            lines.push('\n');
-        }
-        self.execute(
-            &format!("INSERT INTO {NATIVE_MOVES_TABLE} FORMAT JSONEachRow"),
-            lines,
-        )
-        .await?;
-        Ok(())
+            })
+            .collect();
+        self.insert_chain_rows(NATIVE_MOVES_TABLE, &rows).await
     }
 }
 
@@ -788,22 +763,8 @@ impl EthTxRepository for ClickhouseTxRepository {
         txs: &[MinedTx],
         source: BlockSource,
     ) -> Result<(), io::Error> {
-        if !txs.is_empty() {
-            let mut body = String::new();
-
-            for tx in txs {
-                let row = TxRow::from_mined(tx);
-                let line = serde_json::to_string(&self.on_chain(&row)).map_err(|error| {
-                    io::Error::other(format!("failed to encode {}: {error}", row.tx_hash))
-                })?;
-
-                body.push_str(&line);
-                body.push('\n');
-            }
-
-            self.execute(&format!("INSERT INTO {TXS_TABLE} FORMAT JSONEachRow"), body)
-                .await?;
-        }
+        let rows: Vec<TxRow> = txs.iter().map(TxRow::from_mined).collect();
+        self.insert_chain_rows(TXS_TABLE, &rows).await?;
 
         let blocks: String = (lower_block..=highest_block)
             .map(|block| format!("({}, {block}, '{}')", self.chain_id, source.as_str()))

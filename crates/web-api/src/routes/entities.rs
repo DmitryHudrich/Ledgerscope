@@ -46,16 +46,12 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-fn bad(message: impl Into<String>) -> ApiError {
-    ApiError::new(StatusCode::BAD_REQUEST, message)
-}
-
 fn address_items(
     state: &AppState,
     requests: &[EntityAddressRequest],
 ) -> Result<Vec<AddressItem>, ApiError> {
     if requests.len() > application::registry::MAX_BATCH {
-        return Err(bad(format!(
+        return Err(ApiError::bad_request(format!(
             "at most {} addresses at a time",
             application::registry::MAX_BATCH
         )));
@@ -65,7 +61,7 @@ fn address_items(
         .map(|request| {
             Ok(AddressItem {
                 chain_id: request.chain.resolve(state)?,
-                address: parse_address(&request.address).map_err(bad)?,
+                address: parse_address(&request.address).map_err(ApiError::bad_request)?,
                 role: request.role,
             })
         })
@@ -90,14 +86,14 @@ pub(crate) async fn entities(
         .filter(|raw| !raw.trim().is_empty())
         .map(CategorySlug::parse)
         .transpose()
-        .map_err(|error| bad(error.to_string()))?;
+        .map_err(|error| ApiError::bad_request(error.to_string()))?;
     let kind = query
         .kind
         .as_deref()
         .filter(|raw| !raw.trim().is_empty())
         .map(str::parse::<EntityKind>)
         .transpose()
-        .map_err(bad)?;
+        .map_err(ApiError::bad_request)?;
     let page = PageQuery {
         limit: query.limit,
         cursor: query.cursor,

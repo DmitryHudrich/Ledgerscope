@@ -23,9 +23,7 @@ use crate::{
         },
     },
     risk,
-    routes::{
-        ApiError, ErrorResponse, chain, ensure_mined, explore_request, registry::parse_addresses,
-    },
+    routes::{ApiError, ErrorResponse, asked, confirmation, registry::parse_addresses},
     state::AppState,
 };
 
@@ -132,26 +130,11 @@ async fn scan_graph(
             "the scan starts from entity addresses, not from a block sweep",
         ));
     }
-    let chain = chain(
-        state,
-        request
-            .chain
-            .as_ref()
-            .map(|chain| chain.selector())
-            .as_deref(),
-    )?;
-    let asked = explore_request(&request)?;
-    ensure_mined(chain, &request).await?;
+    let (chain, asked) = asked(state, &request).await?;
     let span = asked.span();
     let graph = match chain.explorer().explore(asked).await? {
         Exploration::Graph(graph) => graph,
-        Exploration::RpcNeeded(plan) => {
-            return Ok((
-                StatusCode::CONFLICT,
-                Json(RpcConfirmationResponse::new(&plan, span)),
-            )
-                .into_response());
-        }
+        Exploration::RpcNeeded(plan) => return Ok(confirmation(&plan, span)),
     };
     let transfers: Vec<Transfer> = graph.edges().iter().filter_map(Transfer::of_edge).collect();
     let chain_id = chain.meta().chain_id;

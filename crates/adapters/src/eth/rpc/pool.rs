@@ -383,10 +383,8 @@ impl RpcPool {
 
     pub fn public_urls(&self) -> Vec<Url> {
         let fixed: HashSet<String> = self
-            .config
-            .own
-            .iter()
-            .map(|url| key(&self.config.dialect.node_url(url.clone())))
+            .own()
+            .map(|url| key(&url))
             .chain(self.managed_snapshot().iter().map(|node| key(&node.url)))
             .collect();
         self.snapshot()
@@ -403,15 +401,9 @@ impl RpcPool {
     ) -> Vec<Discovered> {
         let dialect = self.config.dialect;
         let mut seen = HashSet::new();
-        let listed = self
-            .chainlist
-            .as_ref()
-            .map(|chainlist| chainlist.rpc_urls(self.config.chain_id))
-            .unwrap_or_default();
-        let candidates: Vec<Candidate> = listed
+        let candidates: Vec<Candidate> = self
+            .listed()
             .into_iter()
-            .chain(self.config.seeds.iter().cloned())
-            .map(|url| dialect.node_url(url))
             .filter(|url| seen.insert(key(url)) && !self.excluded(url))
             .map(|url| Candidate {
                 url,
@@ -450,11 +442,7 @@ impl RpcPool {
         )
         .await;
 
-        let mut heads: Vec<u64> = probed.iter().map(|probed| probed.head).collect();
-        heads.sort_unstable();
-        let median = heads.get(heads.len() / 2).copied().unwrap_or(0);
-        let spread = heads.last().map_or(0, |&highest| highest - median);
-        let floor = median.saturating_sub(MAX_HEAD_LAG.max(spread * 2));
+        let floor = head_floor(&probed);
 
         let mut found: Vec<Discovered> = probed
             .into_iter()
@@ -673,11 +661,9 @@ impl RpcPool {
             tracing::warn!(
                 "no rpc node of chain {chain_id} passed the probe, falling back to the configured ones"
             );
-            self.config
-                .own
-                .iter()
+            self.own()
                 .filter(|url| !self.excluded(url))
-                .map(|url| self.node(url.clone(), Duration::MAX, &existing, HeaderMap::new()))
+                .map(|url| self.node(url, Duration::MAX, &existing, HeaderMap::new()))
                 .collect()
         } else {
             chosen
@@ -707,14 +693,29 @@ impl RpcPool {
         Ok(())
     }
 
+    fn own(&self) -> impl Iterator<Item = Url> + '_ {
+        self.config
+            .own
+            .iter()
+            .map(|url| self.config.dialect.node_url(url.clone()))
+    }
+
+    fn listed(&self) -> Vec<Url> {
+        self.chainlist
+            .as_ref()
+            .map(|chainlist| chainlist.rpc_urls(self.config.chain_id))
+            .unwrap_or_default()
+            .into_iter()
+            .chain(self.config.seeds.iter().cloned())
+            .map(|url| self.config.dialect.node_url(url))
+            .collect()
+    }
+
     fn candidates(&self) -> Vec<Candidate> {
         let mut seen = HashSet::new();
         let mut candidates = Vec::new();
 
-        let dialect = self.config.dialect;
-
-        for url in &self.config.own {
-            let url = dialect.node_url(url.clone());
+        for url in self.own() {
             if seen.insert(key(&url)) {
                 candidates.push(Candidate {
                     url,
@@ -739,14 +740,7 @@ impl RpcPool {
             && managed.is_empty()
             && !self.public_done.load(Ordering::Relaxed)
         {
-            let listed = self
-                .chainlist
-                .as_ref()
-                .map(|chainlist| chainlist.rpc_urls(self.config.chain_id))
-                .unwrap_or_default();
-
-            for url in listed.into_iter().chain(self.config.seeds.iter().cloned()) {
-                let url = dialect.node_url(url);
+            for url in self.listed() {
                 if seen.insert(key(&url)) {
                     candidates.push(Candidate {
                         url,
@@ -762,20 +756,14 @@ impl RpcPool {
     }
 
     fn choose(&self, mut probed: Vec<Probed>) -> Vec<Probed> {
-        let mut heads: Vec<u64> = probed.iter().map(|probed| probed.head).collect();
-        heads.sort_unstable();
-        let Some(&median) = heads.get(heads.len() / 2) else {
-            return probed;
-        };
-        let spread = heads.last().map_or(0, |&highest| highest - median);
-        let floor = median.saturating_sub(MAX_HEAD_LAG.max(spread * 2));
+        let floor = head_floor(&probed);
 
         probed.retain(|probed| {
             if probed.head < floor {
                 tracing::debug!(
-                    "rpc {} lags {} blocks behind, leaving it out",
+                    "rpc {} stands at {} while {floor} is the least accepted, leaving it out",
                     probed.url.host_str().unwrap_or("?"),
-                    median - probed.head
+                    probed.head
                 );
             }
             probed.head >= floor
@@ -1360,6 +1348,14 @@ impl RpcPool {
 }
 
 const SHOWN_SEGMENT: usize = 12;
+
+fn head_floor(probed: &[Probed]) -> u64 {
+    let mut heads: Vec<u64> = probed.iter().map(|probed| probed.head).collect();
+    heads.sort_unstable();
+    let median = heads.get(heads.len() / 2).copied().unwrap_or(0);
+    let spread = heads.last().map_or(0, |&highest| highest - median);
+    median.saturating_sub(MAX_HEAD_LAG.max(spread.saturating_mul(2)))
+}
 
 pub fn node_label(url: &Url) -> String {
     let host = url.host_str().unwrap_or("?");

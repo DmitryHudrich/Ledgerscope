@@ -213,22 +213,6 @@ fn own_trace(block: Value, key: &str, index: u32) -> Value {
 }
 
 impl ClickhouseTxRepository {
-    async fn insert_rows<T: Serialize>(&self, table: &str, rows: &[T]) -> io::Result<()> {
-        if rows.is_empty() {
-            return Ok(());
-        }
-        let mut body = String::new();
-        for row in rows {
-            let line = serde_json::to_string(&self.on_chain(row))
-                .map_err(|error| io::Error::other(format!("failed to encode a row: {error}")))?;
-            body.push_str(&line);
-            body.push('\n');
-        }
-        self.execute(&format!("INSERT INTO {table} FORMAT JSONEachRow"), body)
-            .await?;
-        Ok(())
-    }
-
     pub async fn save_raw(&self, blocks: &[RawBlock]) -> io::Result<()> {
         for chunk in blocks.chunks(BLOCKS_PER_INSERT) {
             self.save_raw_chunk(chunk).await?;
@@ -249,7 +233,7 @@ impl ClickhouseTxRepository {
                 })
             })
             .collect();
-        self.insert_rows(RAW_TXS_TABLE, &txs).await?;
+        self.insert_chain_rows(RAW_TXS_TABLE, &txs).await?;
         let headers: Vec<HeaderRow> = blocks
             .iter()
             .map(|block| HeaderRow {
@@ -257,7 +241,7 @@ impl ClickhouseTxRepository {
                 header: block.header.to_string(),
             })
             .collect();
-        self.insert_rows(RAW_BLOCKS_TABLE, &headers).await
+        self.insert_chain_rows(RAW_BLOCKS_TABLE, &headers).await
     }
 
     pub async fn save_raw_traces(&self, traces: &[(u64, Value)]) -> io::Result<()> {
@@ -269,7 +253,7 @@ impl ClickhouseTxRepository {
             })
             .collect();
         for chunk in rows.chunks(BLOCKS_PER_INSERT) {
-            self.insert_rows(RAW_TRACES_TABLE, chunk).await?;
+            self.insert_chain_rows(RAW_TRACES_TABLE, chunk).await?;
         }
         Ok(())
     }
@@ -314,7 +298,7 @@ impl ClickhouseTxRepository {
             served: data.served,
             earliest: data.earliest.clone(),
         };
-        self.insert_rows(NODE_DATA_TABLE, &[row]).await
+        self.insert_chain_rows(NODE_DATA_TABLE, &[row]).await
     }
 
     pub async fn node_data(&self) -> io::Result<Vec<NodeData>> {
