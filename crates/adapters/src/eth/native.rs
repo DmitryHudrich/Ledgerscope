@@ -223,8 +223,8 @@ impl Reader {
                     .map(|(item, amount)| {
                         (
                             NativeKind::Transfer,
-                            from.clone(),
-                            to.clone(),
+                            from,
+                            to,
                             NativeAmount {
                                 item: Some(item),
                                 ..NativeAmount::of(token(), amount)

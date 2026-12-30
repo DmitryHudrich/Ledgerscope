@@ -335,7 +335,9 @@ impl EthExplorer {
         } else {
             None
         };
+        let naming = Instant::now();
         journey.name_ends(&forward, &backward).await?;
+        let named = naming.elapsed();
 
         let exposures = measure(
             &seeds,
@@ -357,6 +359,7 @@ impl EthExplorer {
             .iter()
             .chain(backward.iter().map(Backtrace::trace))
             .collect();
+        let drawing = Instant::now();
         let mut drawn = Vec::with_capacity(journey.legs.len());
         for leg in &journey.legs {
             drawn.push(ChainGraph {
@@ -366,6 +369,12 @@ impl EthExplorer {
                     .await?,
             });
         }
+        tracing::debug!(
+            "the ends of the trace were named in {} ms, {} graphs drawn in {} ms",
+            named.as_millis(),
+            drawn.len(),
+            drawing.elapsed().as_millis()
+        );
         let mut drawn = drawn.into_iter();
         let Some(mut near) = drawn.next() else {
             return Err(ExploreError::NoRoots);

@@ -382,12 +382,7 @@ fn inner_call(
         ("value", value.is_none()),
     ];
     for (field, _) in unreadable.into_iter().filter(|(_, broken)| *broken) {
-        found.puzzle(
-            origin(),
-            Puzzle::Malformed(field),
-            from.or_else(|| to),
-            alone(call),
-        );
+        found.puzzle(origin(), Puzzle::Malformed(field), from.or(to), alone(call));
     }
     found.link(
         origin(),

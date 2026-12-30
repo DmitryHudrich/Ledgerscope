@@ -40,6 +40,7 @@ const BLOCKS_IN_FLIGHT: usize = 4;
 const BLOCK_WITH_INNER_CALLS: u64 = 87_792_269;
 const INNER_SOURCE: &str = "tron_node.internal_transactions";
 const PROVEN_QUEUE: Duration = Duration::from_secs(2);
+const INNER_QUEUE: Duration = Duration::from_secs(5);
 const PROVEN_WAIT: Duration = Duration::from_secs(8);
 const MOST_TOLD: usize = 20_000;
 const INNER_CALLS: &str = "internal_transactions";
@@ -226,6 +227,18 @@ impl TronTxSource {
         }
 
         Ok((mined, inner))
+    }
+
+    async fn inner_calls_soon(&self) -> io::Result<()> {
+        self.learn_inner_calls().await;
+        if self.pool.any_proven(INNER_CALLS)
+            && !self.pool.proven_within(INNER_CALLS, INNER_QUEUE).await
+        {
+            return Err(io::Error::other(
+                "the tron nodes that tell inner calls rest after too many requests",
+            ));
+        }
+        Ok(())
     }
 
     async fn proven_info(&self, body: &Value) -> Option<Value> {
@@ -760,6 +773,7 @@ impl EthRpcSource for TronTxSource {
         &self,
         block: u64,
     ) -> Result<Option<Vec<InnerMoves>>, io::Error> {
+        self.inner_calls_soon().await?;
         let infos = self
             .pool
             .post_json_proven(
@@ -775,6 +789,7 @@ impl EthRpcSource for TronTxSource {
     }
 
     async fn native_moves(&self, tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error> {
+        self.inner_calls_soon().await?;
         let answer = self
             .pool
             .post_json_proven(

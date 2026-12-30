@@ -425,7 +425,7 @@ fn operation(
             found.link(
                 Origin::transaction(sent.path),
                 NativeKind::Transfer,
-                (from.clone(), to),
+                (from, to),
                 Some(sent.amount),
                 outcome,
                 detail.clone(),
@@ -439,7 +439,7 @@ fn operation(
                 Some(amount) if !amount.is_zero() => found.link(
                     Origin::receipt(format!("receipt.{field}")),
                     NativeKind::Transfer,
-                    (None, from.clone()),
+                    (None, from),
                     Some(reader.coins(amount)),
                     outcome,
                     detail.clone(),
@@ -447,7 +447,7 @@ fn operation(
                 None if !info[field].is_null() => found.puzzle(
                     Origin::receipt(format!("receipt.{field}")),
                     Puzzle::Malformed(field),
-                    from.clone(),
+                    from,
                     info[field].to_string(),
                 ),
                 _ => {}
@@ -476,7 +476,7 @@ fn inner_call(
             found.puzzle(
                 Origin::inner_call(index, format!("{path}.{field}")),
                 Puzzle::Malformed(field),
-                from.clone().or_else(|| to.clone()),
+                from.or(to),
                 call.to_string(),
             );
         }
@@ -516,7 +516,7 @@ fn inner_call(
             None => found.puzzle(
                 Origin::inner_call(index, path),
                 Puzzle::Malformed("callValue"),
-                from.clone(),
+                from,
                 value.to_string(),
             ),
         }
@@ -525,7 +525,7 @@ fn inner_call(
         found.link(
             Origin::inner_call(index, path),
             kind,
-            (from.clone(), to.clone()),
+            (from, to),
             amount,
             both(outcome, rejected),
             detail.clone(),

@@ -45,7 +45,7 @@ const DEFAULT_SCREENER_MAX_EVENTS: usize = 2_000;
 const DEFAULT_MIN_CONFIDENCE_PERCENT: u16 = 80;
 const MAX_SCREENER_EVENTS: usize = 20_000;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub proxy: String,
@@ -62,27 +62,6 @@ pub struct Config {
     pub screener: ScreenerConfig,
     pub prices: PricesConfig,
     pub risk: RiskConfig,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            proxy: String::new(),
-            no_proxy: String::new(),
-            server: ServerConfig::default(),
-            log: LogConfig::default(),
-            labels: LabelsConfig::default(),
-            rpc: RpcConfig::default(),
-            chains: ChainsConfig::default(),
-            storage: StorageConfig::default(),
-            graph: GraphConfig::default(),
-            indexer: IndexerConfig::default(),
-            accounts: AccountsConfig::default(),
-            screener: ScreenerConfig::default(),
-            prices: PricesConfig::default(),
-            risk: RiskConfig::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

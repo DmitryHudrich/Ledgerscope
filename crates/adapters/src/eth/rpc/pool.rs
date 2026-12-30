@@ -56,20 +56,36 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 const LONGEST_ANSWER: Duration = Duration::from_secs(60);
 const QUICK_ANSWER: Duration = Duration::from_secs(6);
 const LOGS_ANSWER: Duration = Duration::from_secs(10);
-const QUICK_METHODS: [&str; 6] = [
+const QUICK_BATCH_ANSWER: Duration = Duration::from_secs(15);
+const SMALL_BATCH: usize = 16;
+const SMALL_BATCH_ANSWER: Duration = Duration::from_secs(20);
+const QUICK_METHODS: [&str; 13] = [
     "eth_blockNumber",
+    "eth_call",
     "eth_chainId",
+    "eth_getBalance",
+    "eth_getCode",
+    "eth_getStorageAt",
     "eth_getTransactionByHash",
     "eth_getTransactionReceipt",
     "wallet/getblock",
     "wallet/getnowblock",
+    "wallet/gettransactionbyid",
+    "wallet/gettransactioninfobyid",
+    "internal_transactions",
 ];
 
 fn patience_for(method: &str, requests: usize) -> Duration {
-    if requests == 1 && QUICK_METHODS.contains(&method) {
-        QUICK_ANSWER
+    if QUICK_METHODS.contains(&method) {
+        if requests == 1 {
+            QUICK_ANSWER
+        } else {
+            QUICK_BATCH_ANSWER
+        }
     } else if method == "eth_getLogs" {
         LOGS_ANSWER
+    } else if requests <= SMALL_BATCH {
+        SMALL_BATCH_ANSWER
     } else {
         LONGEST_ANSWER
     }
@@ -1097,6 +1113,13 @@ impl RpcPool {
         .await
     }
 
+    pub fn any_proven(&self, purpose: &str) -> bool {
+        self.personal_nodes()
+            .iter()
+            .chain(self.snapshot().iter())
+            .any(|node| self.proven(purpose, node))
+    }
+
     pub async fn proven_within(&self, purpose: &str, wait: Duration) -> bool {
         let soon = Instant::now() + wait;
         for node in self.personal_nodes().iter().chain(self.snapshot().iter()) {
@@ -1508,6 +1531,15 @@ mod tests {
             latency: Duration::from_millis(latency_ms),
             head,
         }
+    }
+
+    #[test]
+    fn a_hung_node_is_waited_for_by_the_weight_of_the_question() {
+        assert_eq!(patience_for("eth_call", 1), QUICK_ANSWER);
+        assert_eq!(patience_for("eth_call", 50), QUICK_BATCH_ANSWER);
+        assert_eq!(patience_for("eth_getLogs", 1), LOGS_ANSWER);
+        assert_eq!(patience_for("eth_getBlockReceipts", 7), SMALL_BATCH_ANSWER);
+        assert_eq!(patience_for("eth_getBlockReceipts", 100), LONGEST_ANSWER);
     }
 
     #[test]
