@@ -1,6 +1,6 @@
 use std::{fmt, io, sync::Arc};
 
-use alloy_primitives::{B256, U256, b256};
+use alloy_primitives::U256;
 
 use domain::eth::{
     EthAddress, EthLog, EthReceipt, EthTx, MinedTx, NativeMove, Swap, SwapSettlement,
@@ -8,18 +8,13 @@ use domain::eth::{
 };
 
 use crate::eth::{
+    logs::{self, APPROVAL_TOPIC, TRANSFER_TOPIC, approval_of, transfer_of},
     methods::{is_token_method, selector_of},
     native_moves::NativeMoves,
     ports::PoolRegistry,
     settlement::{hides_native_moves, settle},
     swaps::decode_swap,
 };
-
-const TRANSFER_TOPIC_SIGNATURE: B256 =
-    b256!("0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef");
-
-const APPROVAL_TOPIC: B256 =
-    b256!("0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925");
 
 #[derive(Debug)]
 pub enum ClassificateError {
@@ -90,6 +85,11 @@ impl FulliestEthTxClassificator {
     }
 
     async fn inner_moves(&self, tx: &EthTx, receipt: &EthReceipt, swaps: &[Swap]) -> InnerMoves {
+        if receipt.succeeded()
+            && let Some(moves) = logs::inner_moves(tx, receipt)
+        {
+            return InnerMoves::Known(Arc::new(moves));
+        }
         let Some(source) = self.native_moves.as_ref() else {
             return InnerMoves::NotAsked;
         };
@@ -163,20 +163,12 @@ struct Erc20Transfer {
 }
 
 fn decode_erc20_transfer(log: &EthLog) -> Option<Erc20Transfer> {
-    let topics = log.topics();
-
-    if topics.first() != Some(&TRANSFER_TOPIC_SIGNATURE)
-        || topics.len() != 3
-        || log.data().len() != 32
-    {
-        return None;
-    }
-
+    let (from, to, amount) = transfer_of(log)?;
     Some(Erc20Transfer {
         token: *log.address(),
-        from: EthAddress::from_word(topics[1]),
-        to: EthAddress::from_word(topics[2]),
-        amount: U256::from_be_slice(log.data()),
+        from,
+        to,
+        amount,
     })
 }
 
@@ -185,10 +177,18 @@ fn is_plain_token_call(tx: &EthTx, receipt: &EthReceipt) -> bool {
         && selector_of(tx.data()).is_some_and(|selector| is_token_method(&selector))
         && receipt.logs().iter().all(|log| {
             Some(log.address()) == tx.to()
-                && log.topics().first().is_some_and(|topic| {
-                    *topic == TRANSFER_TOPIC_SIGNATURE || *topic == APPROVAL_TOPIC
-                })
+                && log
+                    .topics()
+                    .first()
+                    .is_some_and(|topic| *topic == TRANSFER_TOPIC || *topic == APPROVAL_TOPIC)
         })
+}
+
+fn inner_transfers(moves: &[NativeMove]) -> impl Iterator<Item = NativeTransfer> + '_ {
+    moves
+        .iter()
+        .filter(|step| !step.amount.is_zero())
+        .map(|step| NativeTransfer::inner(step.from, step.to, step.amount))
 }
 
 struct Approval {
@@ -199,16 +199,12 @@ struct Approval {
 }
 
 fn decode_approval(log: &EthLog) -> Option<Approval> {
-    let topics = log.topics();
-    if topics.first() != Some(&APPROVAL_TOPIC) || topics.len() != 3 || log.data().len() != 32 {
-        return None;
-    }
-    let spender = EthAddress::from_word(topics[2]);
+    let (owner, spender, amount) = approval_of(log)?;
     (spender != EthAddress::ZERO).then(|| Approval {
         token: *log.address(),
-        owner: EthAddress::from_word(topics[1]),
+        owner,
         spender,
-        amount: U256::from_be_slice(log.data()),
+        amount,
     })
 }
 
@@ -282,13 +278,20 @@ impl EthTxClassificator for FulliestEthTxClassificator {
         };
 
         if tx.data().is_empty() {
+            let forwarded = if receipt.succeeded() {
+                logs::inner_moves(&tx, &receipt).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let transfer =
                 NativeTransfer::try_from(tx).map_err(|_| ClassificateError::InvariantNarushen)?;
 
-            return Ok(vec![Interaction::new(
-                receipt,
-                InteractionKind::NativeTransfer(transfer),
-            )]);
+            return Ok(std::iter::once(transfer)
+                .chain(inner_transfers(&forwarded))
+                .map(|transfer| {
+                    Interaction::new(receipt.clone(), InteractionKind::NativeTransfer(transfer))
+                })
+                .collect());
         }
 
         let interactor = *tx.from();
@@ -324,12 +327,7 @@ impl EthTxClassificator for FulliestEthTxClassificator {
                 ));
             }
             if let InnerMoves::Known(moves) = &moves {
-                natives.extend(
-                    moves
-                        .iter()
-                        .filter(|step| !step.amount.is_zero())
-                        .map(|step| NativeTransfer::inner(step.from, step.to, step.amount)),
-                );
+                natives.extend(inner_transfers(moves));
             }
         }
         let inner_unknown = matches!(moves, InnerMoves::Unknown);
@@ -377,7 +375,7 @@ impl EthTxClassificator for FulliestEthTxClassificator {
 
 #[cfg(test)]
 mod tests {
-    use alloy_primitives::{Bytes, TxHash};
+    use alloy_primitives::{B256, Bytes, TxHash};
     use domain::eth::IssuedAsset;
 
     use super::*;
@@ -392,12 +390,69 @@ mod tests {
         EthLog::new(
             token,
             vec![
-                TRANSFER_TOPIC_SIGNATURE,
+                TRANSFER_TOPIC,
                 from.address().into_word(),
                 to.address().into_word(),
             ],
             Bytes::from(U256::from(amount).to_be_bytes::<32>().to_vec()),
         )
+    }
+
+    #[tokio::test]
+    async fn a_logged_coin_transfer_becomes_an_inner_transfer() {
+        let system = EthAddress::from(alloy_primitives::address!(
+            "0xfffffffffffffffffffffffffffffffffffffffe"
+        ));
+        let tx = EthTx::builder()
+            .tx_hash(TxHash::with_last_byte(1))
+            .block_number(1)
+            .timestamp(1)
+            .amount(U256::from(7))
+            .from(address(1))
+            .to(address(2))
+            .data(Bytes::from_static(&[1, 2, 3, 4]))
+            .build();
+        let mined = MinedTx::new(
+            tx,
+            EthReceipt::new(
+                true,
+                None,
+                vec![
+                    transfer_log(system, address(1), address(2), 7),
+                    transfer_log(system, address(2), address(3), 5),
+                ],
+            ),
+        );
+
+        let found = FulliestEthTxClassificator::new()
+            .classificate(mined)
+            .await
+            .unwrap();
+        let natives: Vec<(EthAddress, U256, bool)> = found
+            .iter()
+            .filter_map(|interaction| match interaction.kind() {
+                InteractionKind::NativeTransfer(moved) => {
+                    Some((*moved.to(), moved.amount(), moved.is_inner()))
+                }
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(
+            natives,
+            [
+                (address(2), U256::from(7), false),
+                (address(3), U256::from(5), true)
+            ]
+        );
+        assert!(found.iter().all(|interaction| !matches!(
+            interaction.kind(),
+            InteractionKind::ContractInteraction {
+                contract_interaction_type: ContractAction::Erc20Transfer { .. },
+                ..
+            }
+        )));
+        assert!(found.iter().all(|interaction| !interaction.inner_unknown()));
     }
 
     fn call_tx(to: EthAddress) -> EthTx {

@@ -6,6 +6,7 @@ pub mod explorer;
 pub mod exposure;
 pub mod index;
 pub mod jobs;
+pub mod logs;
 pub mod lowlevel;
 pub mod marks;
 pub mod methods;

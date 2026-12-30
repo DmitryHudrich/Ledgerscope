@@ -5,8 +5,8 @@ use domain::eth::{
     EthAddress, EthLog, EthReceipt, EthTx, NativeMove, Swap, SwapExtra, SwapSettlement,
 };
 
-use crate::eth::taint::{
-    DEPOSIT_TOPIC, TRANSFER_TOPIC, WITHDRAWAL_TOPIC, transfer_of, wrapping_of,
+use crate::eth::logs::{
+    DEPOSIT_TOPIC, TRANSFER_TOPIC, WITHDRAWAL_TOPIC, is_native, transfer_of, wrapping_of,
 };
 
 const NATIVE: EthAddress = EthAddress::ZERO;
@@ -131,6 +131,9 @@ pub fn settle(
         let Some(kind) = topic(log) else {
             continue;
         };
+        if is_native(log) {
+            continue;
+        }
         if *kind == TRANSFER_TOPIC {
             let (from, to, amount) = transfer_of(log)?;
             ledger.debit(from, *log.address(), amount)?;

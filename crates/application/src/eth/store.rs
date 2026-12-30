@@ -82,22 +82,24 @@ impl StoringEthTxSource {
         }
     }
 
-    async fn persist(&self, range: &RangeInclusive<u64>, txs: &[MinedTx]) {
-        if let Err(error) = self
-            .repository
+    async fn persist(&self, range: &RangeInclusive<u64>, txs: &[MinedTx]) -> Result<(), io::Error> {
+        self.repository
             .save(*range.start(), *range.end(), txs, self.source)
             .await
-        {
-            tracing::warn!(
-                "failed to store blocks {}..={}: {error}",
-                range.start(),
-                range.end()
-            );
-            return;
-        }
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!(
+                        "blocks {}..={} were read but not stored: {error}",
+                        range.start(),
+                        range.end()
+                    ),
+                )
+            })?;
 
         let blocks: Vec<u64> = range.clone().collect();
         self.remember(&blocks).await;
+        Ok(())
     }
 }
 
@@ -142,8 +144,10 @@ impl EthTxSource for StoringEthTxSource {
 
             drop(upstream);
 
-            if !failed {
-                self.persist(&range, &fetched).await;
+            if !failed
+                    && let Err(error) = self.persist(&range, &fetched).await
+                {
+                yield Err(error);
             }
         })
     }
@@ -202,8 +206,10 @@ impl EthTxSource for StoringEthTxSource {
 
                 drop(upstream);
 
-                if !failed {
-                    self.persist(&range, &fetched).await;
+                if !failed
+                        && let Err(error) = self.persist(&range, &fetched).await
+                    {
+                    yield Err(error);
                 }
             }
         })
@@ -386,6 +392,49 @@ mod tests {
         assert_eq!(collect(&source, 10, 12).await, vec![10, 11, 12]);
         assert_eq!(repository.indexed.lock().unwrap().clone(), vec![10, 11, 12]);
         assert_eq!(repository.stored.lock().unwrap().len(), 3);
+    }
+
+    struct FullDisk;
+
+    #[async_trait::async_trait]
+    impl EthTxRepository for FullDisk {
+        async fn indexed_blocks(&self, _: u64, _: u64) -> Result<Vec<u64>, io::Error> {
+            Ok(Vec::new())
+        }
+
+        async fn txs(&self, _: u64, _: u64) -> Result<Vec<MinedTx>, io::Error> {
+            Ok(Vec::new())
+        }
+
+        async fn save(
+            &self,
+            _: u64,
+            _: u64,
+            _: &[MinedTx],
+            _: BlockSource,
+        ) -> Result<(), io::Error> {
+            Err(io::Error::other("no space left"))
+        }
+    }
+
+    #[tokio::test]
+    async fn blocks_that_were_not_stored_end_in_an_error() {
+        let cache = Arc::new(FakeCache::default());
+        let source = StoringEthTxSource::new(
+            Arc::new(FakeUpstream::default()),
+            Arc::new(FullDisk),
+            Some(cache.clone()),
+        );
+
+        let read: Vec<_> = source.txs(10, 11).await.collect().await;
+        let refreshed: Vec<_> = source.refresh(10, 11).await.collect().await;
+
+        for items in [read, refreshed] {
+            assert_eq!(items.iter().filter(|item| item.is_ok()).count(), 2);
+            let error = items.last().unwrap().as_ref().unwrap_err().to_string();
+            assert!(error.contains("10..=11") && error.contains("no space left"));
+        }
+        assert!(cache.indexed.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

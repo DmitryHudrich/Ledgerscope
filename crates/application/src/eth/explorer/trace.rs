@@ -1,4 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+};
 
 use alloy_primitives::{TxHash, U256};
 use futures::StreamExt;
@@ -10,8 +13,8 @@ use domain::eth::{
 use domain::registry::Risk;
 
 use super::{
-    ASKING_CHUNK, AddressGraph, EthExplorer, Exploration, ExploreError, ExploreRequest, Ready,
-    Walked,
+    ASKING_CHUNK, AddressGraph, CANCELLED, EthExplorer, Exploration, ExploreError, ExploreRequest,
+    Ready, Walked,
 };
 use crate::eth::{
     build::{BuildRun, BuildStage},
@@ -199,7 +202,11 @@ impl EthExplorer {
         }
         self.weigh(&request)?;
         let run = BuildRun::begin(self.builds.as_ref(), request.spans());
-        let traced = self.follow(&request, &taint, &run, marker).await;
+        let stop = run.stop_signal();
+        let traced = tokio::select! {
+            traced = self.follow(&request, &taint, &run, marker) => traced,
+            () = stop.notified() => Err(ExploreError::Io(io::Error::other(CANCELLED))),
+        };
         run.finish(traced.as_ref().err().map(ToString::to_string));
         traced
     }

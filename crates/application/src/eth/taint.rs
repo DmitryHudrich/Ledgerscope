@@ -1,18 +1,13 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use alloy_primitives::{B256, TxHash, U256, U512, b256};
+use alloy_primitives::{TxHash, U256, U512};
 
 use domain::eth::{
-    ContractAction, EthAddress, EthLog, Interaction, InteractionKind, MinedTx, TagSource, TxMeta,
+    ContractAction, EthAddress, Interaction, InteractionKind, MinedTx, TagSource, TxMeta,
     graph::NativeTransfer,
 };
 
-pub(crate) const TRANSFER_TOPIC: B256 =
-    b256!("0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef");
-pub(crate) const DEPOSIT_TOPIC: B256 =
-    b256!("0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c");
-pub(crate) const WITHDRAWAL_TOPIC: B256 =
-    b256!("0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65");
+use crate::eth::logs::{DEPOSIT_TOPIC, WITHDRAWAL_TOPIC, transfer_of, wrapping_of};
 
 pub const SYNTHETIC_SLOT: u32 = 1 << 31;
 pub const FULL_SHARE_BPS: u64 = 10_000;
@@ -286,29 +281,6 @@ impl TxFlow {
     pub fn pools(&self) -> impl Iterator<Item = &EthAddress> {
         self.conversions.iter().map(|conversion| &conversion.pool)
     }
-}
-
-pub(crate) fn transfer_of(log: &EthLog) -> Option<(EthAddress, EthAddress, U256)> {
-    let topics = log.topics();
-    if topics.first() != Some(&TRANSFER_TOPIC) || topics.len() != 3 || log.data().len() != 32 {
-        return None;
-    }
-    Some((
-        EthAddress::from_word(topics[1]),
-        EthAddress::from_word(topics[2]),
-        U256::from_be_slice(log.data()),
-    ))
-}
-
-pub(crate) fn wrapping_of(log: &EthLog, topic: B256) -> Option<(EthAddress, U256)> {
-    let topics = log.topics();
-    if topics.first() != Some(&topic) || topics.len() != 2 || log.data().len() != 32 {
-        return None;
-    }
-    Some((
-        EthAddress::from_word(topics[1]),
-        U256::from_be_slice(log.data()),
-    ))
 }
 
 pub fn wrapped_native(chain_id: u64) -> Option<EthAddress> {
@@ -1240,12 +1212,14 @@ fn passed_through(
 
 #[cfg(test)]
 mod tests {
-    use alloy_primitives::{Bytes, TxHash};
+    use alloy_primitives::{B256, Bytes, TxHash};
     use domain::eth::{
-        EthReceipt, EthTx, PoolInfo, PoolKey, Swap, SwapFamily, TagSource, graph::InteractionKind,
+        EthLog, EthReceipt, EthTx, PoolInfo, PoolKey, Swap, SwapFamily, TagSource,
+        graph::InteractionKind,
     };
 
     use super::*;
+    use crate::eth::logs::TRANSFER_TOPIC;
 
     const SEED: u8 = 0x51;
     const WETH: u8 = 0xee;
@@ -1327,6 +1301,31 @@ mod tests {
     }
 
     const TARGET: u8 = 0x7a;
+
+    #[test]
+    fn a_logged_coin_transfer_is_counted_once() {
+        let system = EthAddress::from(alloy_primitives::address!(
+            "0xfffffffffffffffffffffffffffffffffffffffe"
+        ));
+        let logged = EthLog::new(
+            system,
+            vec![
+                TRANSFER_TOPIC,
+                address(SEED).address().into_word(),
+                address(2).address().into_word(),
+            ],
+            Bytes::from(U256::from(9).to_be_bytes::<32>().to_vec()),
+        );
+        let mined = MinedTx::new(
+            tx(1, 1, SEED, 2, 9, &[]),
+            EthReceipt::new(true, None, vec![logged]),
+        );
+
+        let flow = TxFlow::read(&mined, &[], None).unwrap();
+
+        assert_eq!(flow.moves.len(), 1);
+        assert_eq!(flow.moves[0].asset, Asset::Native);
+    }
 
     #[test]
     fn upstream_walks_back_one_layer_at_a_time() {

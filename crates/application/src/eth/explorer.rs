@@ -1591,4 +1591,53 @@ mod tests {
 
         assert!(matches!(refused, Err(ExploreError::NoRoots)));
     }
+
+    struct Endless;
+
+    #[async_trait::async_trait]
+    impl EthTxSource for Endless {
+        async fn txs(&self, _: u64, _: u64) -> BoxStream<'_, Result<MinedTx, io::Error>> {
+            Box::pin(futures::stream::pending())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stopped_trace_ends() {
+        use crate::eth::{BuildBoard, marks::Markers};
+
+        let board = Arc::new(BuildBoard::default());
+        let source = Arc::new(Endless);
+        let explorer = EthExplorer::new(
+            Arc::new(FetchingTxIndex::new(source.clone())),
+            source,
+            Arc::new(FulliestEthTxClassificator::new()),
+            Arc::new(Unknown),
+            Arc::new(Unlabeled),
+            ExploreLimits::default(),
+        )
+        .with_builds(board.for_chain(1));
+        let request = ExploreRequest::new(
+            vec![GraphRoot::new(address(1), 1)],
+            BlockRange::new(10, 11),
+            true,
+        );
+
+        let marker = Markers::default();
+        let tracing = explorer.trace(request, TraceRequest::default(), &marker);
+        let stopping = async {
+            while board.jobs(None).is_empty() {
+                tokio::task::yield_now().await;
+            }
+            assert!(board.stop(board.jobs(None)[0].id));
+        };
+        let (traced, ()) = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            futures::future::join(tracing, stopping),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(traced.unwrap_err().to_string(), CANCELLED);
+        assert_eq!(board.jobs(None)[0].error.as_deref(), Some(CANCELLED));
+    }
 }
