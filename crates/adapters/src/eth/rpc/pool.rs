@@ -55,6 +55,7 @@ const SHALLOW_PENALTY: Duration = Duration::from_secs(5);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 const LONGEST_ANSWER: Duration = Duration::from_secs(60);
 const QUICK_ANSWER: Duration = Duration::from_secs(6);
+const LOGS_ANSWER: Duration = Duration::from_secs(10);
 const QUICK_METHODS: [&str; 6] = [
     "eth_blockNumber",
     "eth_chainId",
@@ -67,6 +68,8 @@ const QUICK_METHODS: [&str; 6] = [
 fn patience_for(method: &str, requests: usize) -> Duration {
     if requests == 1 && QUICK_METHODS.contains(&method) {
         QUICK_ANSWER
+    } else if method == "eth_getLogs" {
+        LOGS_ANSWER
     } else {
         LONGEST_ANSWER
     }

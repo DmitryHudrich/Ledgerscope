@@ -11,7 +11,7 @@ const FIRST_WINDOW: u64 = 250;
 const WIDEST_WINDOW: u64 = 2_000;
 const NARROWEST_WINDOW: u64 = 40;
 const MAX_QUESTIONS: usize = 40;
-const LONGEST_ANSWER: Duration = Duration::from_secs(8);
+const LONGEST_ANSWER: Duration = Duration::from_secs(30);
 
 pub struct LogCrossings {
     rpc: Arc<dyn EthRpcSource>,
