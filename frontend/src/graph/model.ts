@@ -10,6 +10,7 @@ import {
 import type { AddressLabel, GraphEdge, GraphResponse, GraphTag, TaintAsset } from '../api/types';
 import { shortAddress, weiToEth } from '../lib/format';
 import { nativeSymbol } from '../lib/chain';
+import { isBridgePlace } from '../lib/place';
 import { isSwapNode, tokenSymbol } from '../lib/swapNodes';
 
 export type NodeKind = 'contract' | 'eoa' | 'swap';
@@ -384,7 +385,7 @@ export function buildGraph(
     for (const edge of edges) for (const address of contractAddressesOf(edge)) contracts.add(address.toLowerCase());
   }
 
-  const kindOf = (id: string): NodeKind => (isSwapNode(id) ? 'swap' : contracts.has(id) ? 'contract' : 'eoa');
+  const kindOf = (id: string): NodeKind => (isSwapNode(id) ? 'swap' : isBridgePlace(id) || contracts.has(id) ? 'contract' : 'eoa');
   const isRoot = (id: string) => id === focus || roots.has(id);
   const asset = filters.asset.trim().toLowerCase();
   const span = filters.window;
@@ -403,7 +404,7 @@ export function buildGraph(
     tags?.some((tag) => tag.key === wantedTag || tag.key.startsWith(`${wantedTag}.`)) ?? false;
 
   const nodeAllowed = (id: string): boolean => {
-    if (isRoot(id) || isSwapNode(id)) return true;
+    if (isRoot(id) || isSwapNode(id) || isBridgePlace(id)) return true;
     const kind = kindOf(id);
     if (kind === 'eoa' && !filters.showEoas) return false;
     if (kind === 'contract' && !filters.showContracts) return false;
@@ -487,6 +488,8 @@ export function buildGraph(
               ? filters.showDeployments
               : flavor === 'approval'
                 ? filters.showApprovals
+                : flavor === 'crossing'
+                  ? true
                 : flavor === 'system'
                   ? filters.showSystem
                   : filters.showCalls)
@@ -558,7 +561,7 @@ export function buildGraph(
       bundle.swaps += 1;
     } else if (flavor === 'token') {
       failedTokens.add(key);
-    } else if (flavor !== 'native' && flavor !== 'protocol') {
+    } else if (flavor !== 'native' && flavor !== 'protocol' && flavor !== 'crossing') {
       bundle.quiet[flavor] += 1;
     }
   };
@@ -816,7 +819,7 @@ function taintIndex(response: GraphResponse): TaintIndex | null {
   const held = new Map<string, Map<string, bigint>>();
   const funded = new Map<string, Map<string, bigint>>();
   const flows = [...info.flows].sort(
-    (left, right) => left.block_number - right.block_number || left.slot - right.slot,
+    (left, right) => left.timestamp - right.timestamp || left.block_number - right.block_number || left.slot - right.slot,
   );
 
   for (const flow of flows) {

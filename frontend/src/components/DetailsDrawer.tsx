@@ -28,6 +28,7 @@ import {
   focusRing,
 } from './ui';
 import { arkhamLink, displayAddress, explorerLink, nativeSymbol } from '../lib/chain';
+import { isRemotePlace, placeOf } from '../lib/place';
 import type { BridgeMark } from '../lib/bridges';
 import { addressName } from '../lib/labelDisplay';
 import { Fiat, FiatTotal } from './Fiat';
@@ -108,8 +109,8 @@ export function DetailsDrawer({
   onPickTag,
   actionsSlot,
 }: Props) {
-  const explorer = explorerLink(chain, node.id);
-  const arkham = arkhamLink(chain, node.id);
+  const explorer = explorerLink(chain, placeOf(node.id).address);
+  const arkham = arkhamLink(chain, placeOf(node.id).address);
   const [showAllPeers, setShowAllPeers] = useStored('inspector.all-peers', false, flag);
   const [showAllAssets, setShowAllAssets] = useStored('inspector.all-assets', false, flag);
   const [peersOpen, setPeersOpen] = useStored('inspector.peers-open', false, flag);
@@ -200,7 +201,7 @@ export function DetailsDrawer({
         <div className="min-w-0 flex-1">
           <span className="inline-flex items-center gap-[6px] text-[10px] uppercase tracking-[0.07em] text-text-secondary">
             <Dot tone={bridge ? 'bridge' : node.kind} />
-            {KIND_LABEL[node.kind]}{node.root && ' · investigation root'}
+            {KIND_LABEL[node.kind]}{isRemotePlace(node.id) && chain?.name && <span data-no-i18n> · {chain.name}</span>}{node.root && ' · investigation root'}
           </span>
           {primaryLabel && (
             <div className="mt-1.5 truncate text-sm font-semibold text-text-primary" title={primaryLabel.value}>
@@ -347,7 +348,7 @@ export function DetailsDrawer({
             <div>
               <dt>Blocks</dt>
               <dd>
-                {node.firstBlock ? <BlockSpanText from={node.firstBlock} to={node.lastBlock} /> : '—'}
+                {node.firstBlock && !isRemotePlace(node.id) ? <BlockSpanText from={node.firstBlock} to={node.lastBlock} /> : '—'}
               </dd>
             </div>
             <div>

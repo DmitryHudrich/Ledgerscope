@@ -54,7 +54,8 @@ export function graphExport(options: {
       const transfer = edgeTransfer(tx);
       return {
         tx_hash: tx.tx_hash,
-        block_number: tx.block_number,
+        block_number: tx.chain_block ?? tx.block_number,
+        ...(tx.chain_id !== undefined ? { chain_id: tx.chain_id } : {}),
         timestamp: tx.timestamp,
         succeeded: tx.succeeded,
         type: edgeFlavor(tx),

@@ -122,7 +122,7 @@ export function fiatBook(wanted: FiatSettings): FiatBook | null {
 function movedOf(edge: GraphEdge): Moved | null {
   const cached = moves.get(edge);
   if (cached !== undefined) return cached;
-  const transfer = edge.succeeded ? edgeTransfer(edge) : null;
+  const transfer = edge.succeeded && edge.chain_id === undefined ? edgeTransfer(edge) : null;
   const moved = transfer
     ? {
         id: `${transfer.key}|${transfer.amount}|${transfer.native ? '' : transfer.decimals ?? '?'}|${edge.timestamp}`,

@@ -69,6 +69,7 @@ export function mergeGraphs(base: GraphResponse | null, layer: GraphResponse | n
     truncated: base.truncated || layer.truncated,
     inner_unknown: Math.max(base.inner_unknown ?? 0, layer.inner_unknown ?? 0),
     taint: layer.taint,
+    crossings: union(base.crossings ?? [], layer.crossings ?? [], (link) => `${link.node}|${link.side}`),
   };
 }
 
@@ -102,6 +103,6 @@ export function mergeTraces(previous: GraphResponse | null, next: GraphResponse)
 
 export function withoutTaint(graph: GraphResponse): GraphResponse {
   if (!graph.taint) return graph;
-  const { taint: _dropped, ...rest } = graph;
+  const { taint: _dropped, crossings: _links, ...rest } = graph;
   return rest;
 }

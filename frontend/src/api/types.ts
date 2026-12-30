@@ -3,6 +3,8 @@ export interface TxMeta {
   block_number: number;
   timestamp: number;
   succeeded: boolean;
+  chain_id?: number;
+  chain_block?: number;
 }
 
 export type ContractAction =
@@ -83,6 +85,16 @@ export type Interaction =
 
       amount: string;
     }
+  | {
+      kind: 'crossing';
+      token: string | null;
+      from: string;
+      to: string;
+      amount: string;
+      symbol: string;
+      decimals: number | null;
+      crossing: CrossingLink;
+    }
   | { kind: 'contract_deployment'; deployer: string; contract_address: string }
   | {
       kind: 'swap_leg';
@@ -102,6 +114,33 @@ export type Interaction =
     };
 
 export type GraphEdge = TxMeta & Interaction;
+
+export type CrossingStatus = 'linked' | 'not_found' | 'chain_not_served' | 'unsearchable' | 'not_followed' | 'limit_reached' | 'failed';
+
+export interface CrossingSide {
+  chain_id: number;
+  tx_hash: string;
+  timestamp: number;
+  contract: string;
+  party: string | null;
+  token: string | null;
+  amount: string | null;
+}
+
+export interface CrossingLink {
+  node: string;
+  protocol: string;
+  name: string;
+  id: string;
+  side: 'departure' | 'arrival';
+  network: string | null;
+  network_chain: number | null;
+  recipient: string | null;
+  status: CrossingStatus;
+  near: CrossingSide;
+  far: CrossingSide | null;
+  source: { kind: TagSourceKind; name: string; version: number };
+}
 
 export interface BlockRangeSpan {
   from_block: number;
@@ -170,19 +209,22 @@ export interface GraphResponse {
   truncated: boolean;
   inner_unknown?: number;
   taint?: TaintInfo;
+  crossings?: CrossingLink[];
 }
 
 export interface TaintAsset {
+  chain_id?: number;
   kind: 'native' | 'token' | 'issued';
   id: string | null;
 }
 
 export interface TaintFlow {
+  chain_id?: number;
   tx_hash: string;
   block_number: number;
   timestamp: number;
   slot: number;
-  kind: 'value' | 'transfer' | 'issued' | 'payout';
+  kind: 'value' | 'transfer' | 'issued' | 'payout' | 'wrap' | 'unwrap';
   asset: TaintAsset;
   from: string;
   to: string;
@@ -334,6 +376,9 @@ export interface TraceSettings {
   method: TaintMethod;
   compare: boolean;
   ruleSet: string | null;
+  followBridges: boolean;
+  bridgeDataset: boolean;
+  reachDays: number;
 }
 
 export interface TraceQuery extends TraceSettings {

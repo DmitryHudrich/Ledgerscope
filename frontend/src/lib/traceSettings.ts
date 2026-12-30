@@ -2,6 +2,8 @@ import type { TaintMethod, TraceDirection, TraceSettings } from '../api/types';
 
 const KEY = 'ledgerscope:trace:v1';
 
+export const MAX_REACH_DAYS = 90;
+
 export const DEFAULT_TRACE: TraceSettings = {
   direction: 'both',
   hops: 2,
@@ -11,6 +13,9 @@ export const DEFAULT_TRACE: TraceSettings = {
   method: 'haircut',
   compare: false,
   ruleSet: null,
+  followBridges: true,
+  bridgeDataset: false,
+  reachDays: 7,
 };
 
 export const METHODS: TaintMethod[] = ['haircut', 'fifo', 'poison'];
@@ -33,6 +38,9 @@ export function readTrace(): TraceSettings {
       method: METHODS.includes(raw.method as TaintMethod) ? raw.method as TaintMethod : DEFAULT_TRACE.method,
       compare: raw.compare === true,
       ruleSet: typeof raw.ruleSet === 'string' ? raw.ruleSet : null,
+      followBridges: raw.followBridges !== false,
+      bridgeDataset: false,
+      reachDays: Math.round(bounded(raw.reachDays, DEFAULT_TRACE.reachDays, 1, MAX_REACH_DAYS)),
     };
   } catch {
     return DEFAULT_TRACE;

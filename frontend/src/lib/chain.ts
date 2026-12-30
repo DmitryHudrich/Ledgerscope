@@ -1,4 +1,5 @@
 import type { ChainFamily } from '../api/types';
+import { placeOf } from './place';
 
 const DEFAULT_NATIVE_SYMBOL = 'ETH';
 const DEFAULT_NATIVE_DECIMALS = 18;
@@ -13,6 +14,8 @@ const TRON_BASE58_RE = /^T[1-9A-HJ-NP-Za-km-z]{33}$/;
 let native = DEFAULT_NATIVE_SYMBOL;
 let decimals = DEFAULT_NATIVE_DECIMALS;
 let family: ChainFamily = 'evm';
+let active: number | null = null;
+const known = new Map<number, { name: string; symbol: string; decimals: number }>();
 
 export type AddressForm = 'auto' | 'hex';
 let addressForm: AddressForm = readStoredAddressForm();
@@ -62,14 +65,44 @@ export function chainFamily(): ChainFamily {
   return family;
 }
 
-export function setActiveChain(chain: { native_symbol?: string; native_decimals?: number; family?: ChainFamily } | null): void {
+export function rememberChains(chains: ReadonlyArray<{ chain_id: number; name: string; native_symbol?: string; native_decimals?: number }>): void {
+  for (const chain of chains) {
+    known.set(chain.chain_id, {
+      name: chain.name,
+      symbol: chain.native_symbol?.trim() || DEFAULT_NATIVE_SYMBOL,
+      decimals: chain.native_decimals ?? DEFAULT_NATIVE_DECIMALS,
+    });
+  }
+}
+
+export function chainName(chain: number): string | null {
+  return known.get(chain)?.name ?? null;
+}
+
+export function homeChain(): number | null {
+  return active;
+}
+
+export function nativeOf(chain: number): { symbol: string; decimals: number } {
+  const found = known.get(chain);
+  if (found) return { symbol: found.symbol, decimals: found.decimals };
+  return TRON_CHAINS.has(chain) ? { symbol: 'TRX', decimals: 6 } : { symbol: DEFAULT_NATIVE_SYMBOL, decimals: DEFAULT_NATIVE_DECIMALS };
+}
+
+export function setActiveChain(chain: { chain_id?: number; native_symbol?: string; native_decimals?: number; family?: ChainFamily } | null): void {
   native = chain?.native_symbol?.trim() || DEFAULT_NATIVE_SYMBOL;
   decimals = chain?.native_decimals ?? DEFAULT_NATIVE_DECIMALS;
   family = chain?.family ?? 'evm';
+  active = chain?.chain_id ?? null;
 }
 
 export function displayAddress(address: string): string {
   if (address.startsWith('swap:')) return address.slice(5);
+  const place = placeOf(address);
+  if (place.chain !== null) {
+    const tron = addressForm !== 'hex' && TRON_CHAINS.has(place.chain) && EVM_ADDRESS_RE.test(place.address);
+    return tron ? toTronBase58(place.address) : place.address;
+  }
   if (addressForm === 'hex') return address;
   if (family !== 'tron' || !EVM_ADDRESS_RE.test(address)) return address;
   return toTronBase58(address);

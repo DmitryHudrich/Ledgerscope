@@ -54,6 +54,9 @@ import { TrailPanel } from './components/TrailPanel';
 import { SwapInspector } from './components/SwapInspector';
 import { bridgeLinks, bridgesOf } from './lib/bridges';
 import { MAX_STOPS, findTrail, placeTrail, trailMarks } from './lib/trail';
+import { crossingAmounts, crossingOf, foldCrossed } from './lib/crossChain';
+import { placeOf } from './lib/place';
+import { CrossingCard } from './components/CrossingCard';
 import { foldSwaps, isSwapNode, swapsOf } from './lib/swapNodes';
 import { readViewSettings, writeViewSettings, type PerView, type ViewKind } from './lib/viewSettings';
 import { ShortcutsHelp } from './components/ShortcutsHelp';
@@ -118,7 +121,7 @@ import {
 } from './graph/model';
 import { clampRange, indexedWithin, mergeSpans, sameRange, type BlockLimits, type BlockSpan } from './lib/blockRange';
 import type { ImportPlan } from './lib/screener';
-import { chainFamily, parseAddressInput, readStoredChain, setActiveChain, setAddressForm, storeChain } from './lib/chain';
+import { chainFamily, parseAddressInput, readStoredChain, rememberChains, setActiveChain, setAddressForm, storeChain } from './lib/chain';
 import {
   documentBytes,
   fingerprint,
@@ -708,7 +711,7 @@ export default function App() {
   const [sheetScope, setSheetScope] = useState<string | null>(null);
   const [sheetLinkScope, setSheetLinkScope] = useState<string | null>(null);
   const openRawTx = useCallback((tx: RawFocus) => {
-    setRawFocus({ tx_hash: tx.tx_hash, block_number: tx.block_number });
+    setRawFocus({ tx_hash: tx.tx_hash, block_number: tx.chain_block ?? tx.block_number, chain_id: tx.chain_id });
     dockStore.dispatch({ type: 'activate', id: 'rawtx', reveal: true });
   }, []);
   const inspectRaw = useCallback(() => {
@@ -795,6 +798,7 @@ export default function App() {
     try {
       const next = await fetchChains();
       const ordered = [...next.chains].sort(chainOrder(next.default_chain));
+      rememberChains(ordered);
       setChains(ordered);
       setDefaultChain(next.default_chain);
       setChainId((current) => {
@@ -843,7 +847,7 @@ export default function App() {
   const filters = useMemo<GraphFilters>(() => ({ ...deferredFilters, focus: '' }), [deferredFilters]);
   const hidden = useMemo(() => hiddenSets(removedNodeIds, hiddenTxs, groups), [groups, hiddenTxs, removedNodeIds]);
   const shownResponse = useMemo(
-    () => (showTaint ? mergeGraphs(response, taintLayer) : response ? withoutTaint(response) : null),
+    () => (showTaint ? foldCrossed(mergeGraphs(response, taintLayer)) : response ? withoutTaint(response) : null),
     [response, showTaint, taintLayer],
   );
   const labelDisplay = useLabelDisplay();
@@ -3339,7 +3343,19 @@ export default function App() {
         return <SwapInspector key={selectedNode.id} swaps={swaps} onSelect={(id) => select(trailAlias(id))} onRaw={openRawTx} onHide={hideTxs} />;
       }
     }
+    const crossing = selectedNode ? crossingOf(wholeResponse, selectedNode.id) : null;
+    if (selectedNode && crossing) {
+      return (
+        <div className="grid gap-2 p-3 text-xs" aria-label="Bridge transfer details">
+          <CrossingCard crossing={crossing} chains={chains} amounts={crossingAmounts(wholeResponse, crossing)} />
+          <Button variant="ghost" onClick={() => showTransactions(selectedNode.id, null)}>Transactions</Button>
+          <Button variant="ghost" onClick={() => hideNodes([selectedNode.id])}><IconEyeOff size={14} /> Hide</Button>
+        </div>
+      );
+    }
     if (selectedNode) {
+      const local = isAddressNode(selectedNode.id);
+      const place = placeOf(selectedNode.id);
       return (
         <DetailsDrawer
           node={selectedNode}
@@ -3349,12 +3365,14 @@ export default function App() {
           onBuildFromHere={() => void buildFromHere(selectedNode.id)}
           buildingFromHere={buildingFromId === selectedNode.id}
           buildFromHereDisabled={
-            loading || roots.some((root) => root.address === selectedNode.id)
+            !local || loading || roots.some((root) => root.address === selectedNode.id)
           }
           buildFromHereHint={
-            roots.some((root) => root.address === selectedNode.id)
-              ? 'Already an investigation root.'
-              : null
+            !local
+              ? 'An address of another network. Switch the canvas to that network to build from it.'
+              : roots.some((root) => root.address === selectedNode.id)
+                ? 'Already an investigation root.'
+                : null
           }
           buildFeedback={
             buildFeedback?.nodeId === selectedNode.id
@@ -3363,9 +3381,9 @@ export default function App() {
           }
           onCenter={(id) => graph.current?.centerOn(id)}
           onShowTransactions={() => showTransactions(selectedNode.id, null)}
-          onTrace={publicView ? undefined : () => setTraceSeeds([selectedNode.id])}
+          onTrace={publicView || !local ? undefined : () => setTraceSeeds([selectedNode.id])}
           tracing={tracing}
-          chain={chain}
+          chain={place.chain === null ? chain : chains.find((item) => item.chain_id === place.chain) ?? null}
           actionsSlot={(
             <div className="mt-2 grid gap-1.5 border-t border-hairline pt-2">
               <GroupPicker groups={groups} onPick={(target) => groupItems(target, [selectedNode.id], [])} />
@@ -3388,7 +3406,7 @@ export default function App() {
             </div>
           )}
           onPickTag={(tag) => setFilterState((current) => ({ ...current, tag }))}
-          labelsSlot={account.config?.enabled ? (
+          labelsSlot={account.config?.enabled && local ? (
             <>
               {isAddressNode(selectedNode.id) && caseComments({ address: selectedNode.id })}
               <NodeRegistry
@@ -3801,7 +3819,7 @@ export default function App() {
       icon: <IconRows />,
       render: () => rawFocus && chainId !== null && (
         <div className="h-full overflow-y-auto overscroll-contain">
-          <RawTxDetails chainId={chainId} txHash={rawFocus.tx_hash} block={rawFocus.block_number} chain={chain} />
+          <RawTxDetails chainId={rawFocus.chain_id ?? chainId} txHash={rawFocus.tx_hash} block={rawFocus.block_number} chain={rawFocus.chain_id === undefined ? chain : chains.find((item) => item.chain_id === rawFocus.chain_id) ?? null} />
         </div>
       ),
       onClose: () => setRawFocus(null),

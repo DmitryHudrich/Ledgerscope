@@ -20,6 +20,8 @@ import { flag, useStored } from '../../lib/stored';
 export interface RawFocus {
   tx_hash: string;
   block_number: number;
+  chain_id?: number;
+  chain_block?: number;
 }
 
 interface Props {

@@ -1,3 +1,4 @@
+import { isAddressNode } from '../graph/entityView';
 import type { CaseComment, CaseInfo, LogEntry } from '../api/cases';
 import { RU } from '../i18n/ru';
 import { STATUS_TITLE, actionTitle, logDetails, type LogValue } from '../lib/caseLog';
@@ -286,7 +287,7 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
       seen.add(key);
       every.push({
         hash: tx.tx_hash,
-        block: tx.block_number,
+        block: tx.chain_block ?? tx.block_number,
         time: tx.timestamp,
         ok: tx.succeeded,
         flavor,
@@ -307,7 +308,7 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
     if (['call', 'approval', 'wrap', 'system'].includes(transfer.flavor) && !o.includeCalls) return false;
     if (transfer.flavor === 'deployment' && !o.includeDeployments) return false;
     if (o.assetFilter === 'native' && transfer.flavor !== 'native') return false;
-    if (o.assetFilter === 'tokens' && transfer.flavor !== 'token') return false;
+    if (o.assetFilter === 'tokens' && transfer.flavor !== 'token' && transfer.flavor !== 'crossing') return false;
     if (symbols.size > 0 && !symbols.has(transfer.symbol.toLowerCase())) return false;
     if (fromDay !== null && transfer.time < fromDay) return false;
     if (toDay !== null && transfer.time > toDay) return false;
@@ -492,7 +493,7 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
         counterparties: node.degree,
         firstSeen: time(node.firstSeen),
         lastSeen: time(node.lastSeen),
-        blocks: node.firstBlock ? `${node.firstBlock} – ${node.lastBlock}` : '',
+        blocks: node.firstBlock && isAddressNode(node.id) ? `${node.firstBlock} – ${node.lastBlock}` : '',
         tags: [...new Set(node.tags.map((tag) => tag.key))].join(', '),
         taint: node.taint ? `${node.taint}${node.taintStep !== null ? ` · step ${node.taintStep}` : ''}` : '',
         groups: (groupsOf.get(node.id) ?? []).join(', '),

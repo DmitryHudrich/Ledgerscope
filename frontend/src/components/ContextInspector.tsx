@@ -24,7 +24,7 @@ export function EdgeInspector({ link, bridge, crossingSlot, onShowTransactions, 
   groups: GraphGroup[];
   onGroup: (target: string | { name: string }) => void;
   onHide: () => void;
-  onRaw: (tx: { tx_hash: string; block_number: number }) => void;
+  onRaw: (tx: { tx_hash: string; block_number: number; chain_id?: number; chain_block?: number }) => void;
   caseSlot?: ReactNode;
 }) {
   const first = link.txs[0];
@@ -48,11 +48,11 @@ export function EdgeInspector({ link, bridge, crossingSlot, onShowTransactions, 
           <div><dt>Type</dt><dd>{link.count === 1 && first ? edgeLabel(first) : toneLabel(link.tone)}</dd></div>
           {link.assets.length > 0 && <div><dt>Assets</dt><dd>{link.assets.map((asset) => <Tag key={asset.key}>{formatUnits(asset.amount, asset.decimals)} {asset.symbol} <Fiat edges={link.txs} asset={asset.key} /></Tag>)}</dd></div>}
           <LinkActs edges={link.txs} />
-          {link.count === 1 && first && <><div><dt>Block</dt><dd>{formatCount(first.block_number)}</dd></div><div><dt>Timestamp</dt><dd title={formatTimestamp(first.timestamp)}>{formatTimestamp(first.timestamp)}</dd></div></>}
+          {link.count === 1 && first && <><div><dt>Block</dt><dd>{formatCount(first.chain_block ?? first.block_number)}</dd></div><div><dt>Timestamp</dt><dd title={formatTimestamp(first.timestamp)}>{formatTimestamp(first.timestamp)}</dd></div></>}
         </MetaList>
         <FiatTotal label="Estimated value" edges={link.txs} />
         {link.count === 1 && first && <p className="mb-0 mt-3 break-all font-mono-ui text-[11px] text-text-muted">{first.tx_hash}</p>}
-        {link.count === 1 && first && <Button className="mt-3 w-full" onClick={() => onRaw(first)}>Raw transaction</Button>}
+        {link.count === 1 && first && first.kind !== 'crossing' && <Button className="mt-3 w-full" onClick={() => onRaw(first)}>Raw transaction</Button>}
         <Button variant="primary" className="mt-4 w-full" onClick={onShowTransactions}><IconTable /> View transactions ({formatCount(link.count)})</Button>
         <div className="mt-3 grid gap-2">
           <GroupPicker groups={groups} onPick={onGroup} label={link.count === 1 ? 'Add the transaction to group' : `Add ${link.count} transactions to group`} />

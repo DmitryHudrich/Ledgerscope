@@ -158,8 +158,20 @@ function reading(edge: GraphEdge): Reading {
         const amount = action.unlimited ? null : units(action.amount, action.decimals, action.token_name);
         return { title: edgeLabel(edge), from: action.owner, to: action.spender, amount, via: action.token };
       }
+      if (action.kind === 'wrap' || action.kind === 'unwrap') {
+        const wrap = action.kind === 'wrap';
+        return {
+          title: edgeLabel(edge),
+          from: wrap ? action.holder : action.token,
+          to: wrap ? action.token : action.holder,
+          amount: units(action.amount, action.decimals, action.token_name),
+          via: action.token,
+        };
+      }
       return { title: 'Contract call', from: edge.interactor, to: edge.contract_address, amount: null, via: null };
     }
+    case 'crossing':
+      return { title: edgeLabel(edge), from: edge.from, to: edge.to, amount: units(edge.amount, edge.decimals, edge.symbol), via: edge.crossing.near.contract };
     case 'protocol':
       return { title: 'Protocol', from: null, to: null, amount: null, via: null };
   }

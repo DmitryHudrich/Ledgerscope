@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { riskApi } from '../api/risk';
 import type { RuleSet, TaintMethod, TraceDirection, TraceSettings } from '../api/types';
 import { displayAddress, parseAddressList } from '../lib/chain';
-import { DIRECTION_TITLE } from '../lib/traceSettings';
+import { DIRECTION_TITLE, MAX_REACH_DAYS } from '../lib/traceSettings';
 import { Modal } from './Modal';
 import { Button, Checkbox, Field, FieldLabel, Input, cx } from './ui';
 import { Select } from './registry/common';
@@ -41,6 +41,9 @@ export function TraceDialog({ seeds, initial, maxDepth, busy, signedIn, onTrace,
   const [method, setMethod] = useState<TaintMethod>(initial.method);
   const [compare, setCompare] = useState(initial.compare);
   const [ruleSet, setRuleSet] = useState(initial.ruleSet);
+  const [followBridges, setFollowBridges] = useState(initial.followBridges);
+  const [bridgeDataset, setBridgeDataset] = useState(false);
+  const [reach, setReach] = useState(String(initial.reachDays));
   const [ruleSets, setRuleSets] = useState<RuleSet[]>([]);
 
   useEffect(() => {
@@ -67,7 +70,9 @@ export function TraceDialog({ seeds, initial, maxDepth, busy, signedIn, onTrace,
   const shareBad = !Number.isFinite(parsedShare) || parsedShare < 0 || parsedShare > 100;
   const originsBad = !Number.isInteger(parsedOrigins) || parsedOrigins < 1 || parsedOrigins > 256;
   const backward = direction !== 'forward';
-  const invalid = hopsBad || shareBad || (backward && originsBad) || stopList.invalid.length > 0;
+  const parsedReach = Number(reach);
+  const reachBad = !Number.isInteger(parsedReach) || parsedReach < 1 || parsedReach > MAX_REACH_DAYS;
+  const invalid = (followBridges && reachBad) || hopsBad || shareBad || (backward && originsBad) || stopList.invalid.length > 0;
 
   const submit = () => {
     if (invalid || busy) return;
@@ -80,6 +85,9 @@ export function TraceDialog({ seeds, initial, maxDepth, busy, signedIn, onTrace,
       method,
       compare,
       ruleSet,
+      followBridges,
+      bridgeDataset: followBridges && bridgeDataset,
+      reachDays: reachBad ? initial.reachDays : parsedReach,
     });
   };
 
@@ -149,6 +157,20 @@ export function TraceDialog({ seeds, initial, maxDepth, busy, signedIn, onTrace,
           <span className="text-[11px] text-text-muted">{METHOD_HINT.find((option) => option.value === method)?.hint}</span>
           <Checkbox checked={compare} onChange={(event) => setCompare(event.target.checked)}>Also count by the other two and compare</Checkbox>
         </Field>
+        <div className="grid gap-1.5">
+          <Checkbox checked={followBridges} onChange={(event) => setFollowBridges(event.target.checked)}>Follow the money through bridges between Ethereum and Tron</Checkbox>
+          <span className="text-[11px] text-text-muted">Both sides are joined only by the order number of the bridge. If the money went to another network, the trace shows which one and stops there.</span>
+          {followBridges && (
+            <>
+              <Field>
+                <FieldLabel htmlFor="trace-reach">Days to follow on the other network</FieldLabel>
+                <Input id="trace-reach" type="number" min={1} max={MAX_REACH_DAYS} step={1} invalid={reachBad} value={reach} onChange={(event) => setReach(event.target.value)} />
+              </Field>
+              <Checkbox checked={bridgeDataset} onChange={(event) => setBridgeDataset(event.target.checked)}>If the nodes have nothing, look in the AWS daily files of Ethereum</Checkbox>
+              {bridgeDataset && <span className="text-[11px] text-critical">Downloads about 2 GB for each day searched. The files appear about a day later, and there are none for Tron.</span>}
+            </>
+          )}
+        </div>
         {ruleSets.length > 1 && (
           <Field>
             <FieldLabel htmlFor="trace-rules">Risk rules</FieldLabel>

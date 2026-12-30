@@ -1,3 +1,4 @@
+import { isBridgePlace, isRemotePlace } from '../lib/place';
 import { isSwapNode } from '../lib/swapNodes';
 import { QUIET_TONES, isQuiet, type AssetFlow, type GraphLink, type GraphModel, type GraphNode, type LinkTone } from './model';
 
@@ -13,7 +14,7 @@ export function entityNodeId(id: string): string {
 }
 
 export function isAddressNode(id: string): boolean {
-  return !isEntityNode(id) && !isSwapNode(id);
+  return !isEntityNode(id) && !isSwapNode(id) && !isRemotePlace(id) && !isBridgePlace(id);
 }
 
 export function isEntityNode(id: string): boolean {

@@ -11,6 +11,7 @@ import type {
   RpcConfirmation,
   TraceQuery
 } from './types';
+import { homeOf, joinPeers, type TracePayload } from '../lib/crossChain';
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api';
 
@@ -161,11 +162,14 @@ export async function fetchTaint(
         method: query.method,
         compare: query.compare,
         rule_set: query.ruleSet ?? undefined,
+        follow_bridges: query.followBridges,
+        bridge_dataset: query.followBridges && query.bridgeDataset,
+        reach_days: query.reachDays,
       }),
     },
     signal,
   );
-  return graphPayload(response);
+  return joinPeers(await graphPayload(response) as TracePayload, homeOf(query.chain));
 }
 
 export async function fetchChains(signal?: AbortSignal): Promise<ChainsResponse> {

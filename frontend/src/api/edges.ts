@@ -1,10 +1,11 @@
 import type { ContractAction, GraphEdge } from './types';
 import { formatAmount, parseWei } from '../lib/format';
-import { nativeDecimals, nativeSymbol } from '../lib/chain';
+import { nativeDecimals, nativeOf, nativeSymbol } from '../lib/chain';
+import { remotePlace } from '../lib/place';
 
 export const ETH_ASSET = 'ETH';
 
-export type EdgeFlavor = 'native' | 'token' | 'swap' | 'approval' | 'wrap' | 'call' | 'deployment' | 'system' | 'protocol';
+export type EdgeFlavor = 'native' | 'token' | 'swap' | 'approval' | 'wrap' | 'crossing' | 'call' | 'deployment' | 'system' | 'protocol';
 
 const NATIVE_ADDRESS = '0x0000000000000000000000000000000000000000';
 
@@ -41,6 +42,8 @@ export function edgeFlavor(edge: GraphEdge): EdgeFlavor {
       return 'protocol';
     case 'swap_leg':
       return 'swap';
+    case 'crossing':
+      return 'crossing';
     case 'contract_interaction':
       if (edge.action.kind === 'swap' || edge.action.kind === 'approval') return edge.action.kind;
       if (isWrapping(edge.action)) return 'wrap';
@@ -53,6 +56,7 @@ export function edgeEndpoints(edge: GraphEdge): Endpoints | null {
     case 'native_transfer':
     case 'asset_transfer':
     case 'swap_leg':
+    case 'crossing':
       return { from: edge.from, to: edge.to };
     case 'system_action':
       return edge.to ? { from: edge.from, to: edge.to } : null;
@@ -73,6 +77,10 @@ export function edgeEndpoints(edge: GraphEdge): Endpoints | null {
 
 export function edgeTransfer(edge: GraphEdge): EdgeTransfer | null {
   if (edge.kind === 'native_transfer') {
+    if (edge.chain_id !== undefined) {
+      const { symbol, decimals } = nativeOf(edge.chain_id);
+      return { key: remotePlace(edge.chain_id, 'native'), symbol, decimals, native: false, amount: parseWei(edge.amount) };
+    }
     return {
       key: ETH_ASSET,
       symbol: nativeSymbol(),
@@ -81,10 +89,19 @@ export function edgeTransfer(edge: GraphEdge): EdgeTransfer | null {
       amount: parseWei(edge.amount),
     };
   }
+  if (edge.kind === 'crossing') {
+    return {
+      key: edge.token === null ? ETH_ASSET : edge.token.toLowerCase(),
+      symbol: edge.symbol,
+      decimals: edge.decimals,
+      native: edge.token === null,
+      amount: parseWei(edge.amount),
+    };
+  }
   if (edge.kind === 'swap_leg') return swapSide(edge.token, edge.symbol, edge.decimals, edge.amount);
   if (edge.kind === 'asset_transfer') {
     return {
-      key: `asset:${edge.asset_id}`,
+      key: edge.chain_id !== undefined ? `asset:${remotePlace(edge.chain_id, edge.asset_id)}` : `asset:${edge.asset_id}`,
       symbol: edge.symbol,
       decimals: edge.decimals,
       native: false,
@@ -165,7 +182,8 @@ export function isTransferEdge(edge: GraphEdge): boolean {
 }
 
 export function edgeWei(edge: GraphEdge): bigint {
-  if (!edge.succeeded || edge.kind !== 'native_transfer') return 0n;
+  if (edge.kind === 'crossing' && edge.succeeded && edge.token === null) return parseWei(edge.amount);
+  if (!edge.succeeded || edge.kind !== 'native_transfer' || edge.chain_id !== undefined) return 0n;
   return parseWei(edge.amount);
 }
 
@@ -196,10 +214,14 @@ export function contractAddressesOf(edge: GraphEdge): string[] {
   }
 }
 
+function nativeFor(edge: GraphEdge): string {
+  return edge.chain_id !== undefined ? nativeOf(edge.chain_id).symbol : nativeSymbol();
+}
+
 export function edgeLabel(edge: GraphEdge): string {
   switch (edge.kind) {
     case 'native_transfer':
-      return edge.inner ? `Internal ${nativeSymbol()} transfer` : `${nativeSymbol()} transfer`;
+      return edge.inner ? `Internal ${nativeFor(edge)} transfer` : `${nativeFor(edge)} transfer`;
     case 'asset_transfer':
       return `${edge.symbol} transfer`;
     case 'system_action':
@@ -210,10 +232,12 @@ export function edgeLabel(edge: GraphEdge): string {
       return 'protocol';
     case 'swap_leg':
       return 'swap';
+    case 'crossing':
+      return 'Transfer through a bridge';
     case 'contract_interaction':
       if (edge.action.kind === 'approval') return approvalTitle(edge.action);
-      if (edge.action.kind === 'wrap') return `Wrapping ${nativeSymbol()} (contract event)`;
-      if (edge.action.kind === 'unwrap') return `Unwrapping ${nativeSymbol()} (contract event)`;
+      if (edge.action.kind === 'wrap') return `Wrapping ${nativeFor(edge)} (contract event)`;
+      if (edge.action.kind === 'unwrap') return `Unwrapping ${nativeFor(edge)} (contract event)`;
       if (edge.action.kind === 'swap') return `${edge.action.protocol} swap`;
       return edge.action.kind === 'erc20_transfer'
         ? `${edge.action.token_name} transfer`
