@@ -102,6 +102,9 @@ impl<'a> Flows<'a> {
 
         let mut acted: HashMap<EthAddress, Vec<&'a InteractionEdge>> = HashMap::new();
         for edge in edges {
+            if edge.interaction().kind().is_wrapping() {
+                continue;
+            }
             if let Some((from, _)) = edge.endpoints() {
                 acted.entry(*from).or_default().push(edge);
             }

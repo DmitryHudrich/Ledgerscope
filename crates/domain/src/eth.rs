@@ -58,7 +58,7 @@ pub use block::BlockRef;
 pub use coverage::{BlockBucket, BlockRange, BlockSource, IndexCoverage};
 pub use graph::{
     AssetTransfer, ContractAction, Interaction, InteractionEdge, InteractionId, InteractionKind,
-    TxMeta,
+    TxMeta, Wrapping,
 };
 pub use label::*;
 pub use price::{

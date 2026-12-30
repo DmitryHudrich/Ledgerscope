@@ -7,6 +7,14 @@ use crate::eth::{
 };
 
 #[derive(Clone, Debug)]
+pub struct Wrapping {
+    pub token: EthAddress,
+    pub holder: EthAddress,
+    pub amount: U256,
+    pub source: TagSource,
+}
+
+#[derive(Clone, Debug)]
 pub enum ContractAction {
     Erc20Transfer {
         token: EthAddress,
@@ -23,6 +31,8 @@ pub enum ContractAction {
         amount: U256,
     },
     Swap(Swap),
+    Wrap(Wrapping),
+    Unwrap(Wrapping),
     Other {
         selector: Option<[u8; 4]>,
     },
@@ -167,6 +177,16 @@ pub enum InteractionKind {
 }
 
 impl InteractionKind {
+    pub fn is_wrapping(&self) -> bool {
+        matches!(
+            self,
+            InteractionKind::ContractInteraction {
+                contract_interaction_type: ContractAction::Wrap(_) | ContractAction::Unwrap(_),
+                ..
+            }
+        )
+    }
+
     pub fn endpoints(&self) -> Option<(&EthAddress, &EthAddress)> {
         match self {
             InteractionKind::Protocol => None,
@@ -185,6 +205,8 @@ impl InteractionKind {
                 ContractAction::Erc20Transfer { from, to, .. } => Some((from, to)),
                 ContractAction::Approval { owner, spender, .. } => Some((owner, spender)),
                 ContractAction::Swap(swap) => Some((interactor, swap.pool().address())),
+                ContractAction::Wrap(wrapping) => Some((&wrapping.holder, &wrapping.token)),
+                ContractAction::Unwrap(wrapping) => Some((&wrapping.token, &wrapping.holder)),
                 ContractAction::Other { .. } => Some((interactor, contract_address)),
             },
         }
@@ -220,6 +242,9 @@ impl InteractionKind {
                     ContractAction::Erc20Transfer { token, .. }
                     | ContractAction::Approval { token, .. } => {
                         hints.push((*token, ActorHint::Erc20));
+                    }
+                    ContractAction::Wrap(wrapping) | ContractAction::Unwrap(wrapping) => {
+                        hints.push((wrapping.token, ActorHint::Erc20));
                     }
                     ContractAction::Swap(swap) => {
                         hints.push((*swap.pool().address(), ActorHint::Contract));

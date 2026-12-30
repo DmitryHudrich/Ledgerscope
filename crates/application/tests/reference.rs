@@ -508,6 +508,12 @@ fn kind(kind: &InteractionKind) -> String {
                 swap.token_out(),
                 swap.amount_out()
             ),
+            ContractAction::Wrap(wrapping) => {
+                format!("wrap {} {}", wrapping.token, wrapping.amount)
+            }
+            ContractAction::Unwrap(wrapping) => {
+                format!("unwrap {} {}", wrapping.token, wrapping.amount)
+            }
             ContractAction::Other { selector } => format!("call {selector:?}"),
         },
     }

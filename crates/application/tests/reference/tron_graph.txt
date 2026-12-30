@@ -25,7 +25,7 @@ truncated false
 @e4 depth=1 root=false expanded=true labels=["Uniswap V2 pool"]
 @e5 depth=1 root=false expanded=true labels=[]
 @e6 depth=1 root=false expanded=true labels=[]
-## edges 370
+## edges 408
 1000 1700012000 0x1/0 @07 -> @08 token @e2 26813 via @e2 ok=true unknown=false
 1000 1700012000 0x2/0 @08 -> @04 native 22690 ok=true unknown=false
 1000 1700012000 0x3/0 @02 -> @e6 native 29645 ok=true unknown=false
@@ -34,6 +34,7 @@ truncated false
 1001 1700012012 0x4/2 @0b -> @e4 swap @e2 41939 to @e1 10440 ok=true unknown=false settled @0b @e2 41939 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 10440)]
 1001 1700012012 0x4/3 @e1 -> @e5 native inner 10440 ok=true unknown=false settled @0b @e2 41939 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 10440)]
 1001 1700012012 0x4/4 @e5 -> @0b native inner 10440 ok=true unknown=false settled @0b @e2 41939 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 10440)]
+1001 1700012012 0x4/5 @e1 -> @e5 unwrap @e1 10440 ok=true unknown=false settled @0b @e2 41939 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 10440)]
 1001 1700012012 0x5/0 @02 -> @0c token @e2 14802 via @e2 ok=true unknown=false
 1001 1700012012 0x6/0 @0e -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
 1001 1700012012 0x6/1 @0e -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
@@ -47,13 +48,16 @@ truncated false
 1003 1700012036 0xa/2 @07 -> @e4 swap @e2 66969 to @e1 14358 ok=true unknown=false settled @07 @e2 66969 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 14358)]
 1003 1700012036 0xa/3 @e1 -> @e5 native inner 14358 ok=true unknown=false settled @07 @e2 66969 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 14358)]
 1003 1700012036 0xa/4 @e5 -> @07 native inner 14358 ok=true unknown=false settled @07 @e2 66969 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 14358)]
+1003 1700012036 0xa/5 @e1 -> @e5 unwrap @e1 14358 ok=true unknown=false settled @07 @e2 66969 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 14358)]
 1003 1700012036 0xb/0 @08 -> @06 native 65809 ok=true unknown=false
 1003 1700012036 0xc/0 @08 -> @0a system DelegateResource/ENERGY 19529 to Some(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a")) ok=true unknown=false
 1004 1700012048 0xd/0 @0c -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1004 1700012048 0xd/1 @e1 -> @0c unwrap @e1 87339 ok=true unknown=true
 1004 1700012048 0xe/0 @08 -> @06 token @e2 83200 via @e2 ok=true unknown=false
 1005 1700012060 0x10/0 @0c -> @e4 token @e2 82865 via @e5 ok=true unknown=true
 1005 1700012060 0x10/1 @e4 -> @e5 token @e1 15922 via @e5 ok=true unknown=true
 1005 1700012060 0x10/2 @0c -> @e4 swap @e2 82865 to @e1 15922 ok=true unknown=true
+1005 1700012060 0x10/3 @e1 -> @e5 unwrap @e1 15922 ok=true unknown=true
 1005 1700012060 0x11/0 @0d -> @0a native 73183 ok=true unknown=false
 1005 1700012060 0x12/0 @01 -> @0a system DelegateResource/ENERGY 59190 to Some(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a")) ok=true unknown=false
 1006 1700012072 0x13/0 @0e -> @0d system DelegateResource/ENERGY 48285 to Some(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d")) ok=true unknown=false
@@ -81,6 +85,7 @@ truncated false
 1010 1700012120 0x21/0 @03 -> @e4 token @e2 88590 via @e5 ok=true unknown=true
 1010 1700012120 0x21/1 @e4 -> @e5 token @e1 42560 via @e5 ok=true unknown=true
 1010 1700012120 0x21/2 @03 -> @e4 swap @e2 88590 to @e1 42560 ok=true unknown=true
+1010 1700012120 0x21/3 @e1 -> @e5 unwrap @e1 42560 ok=true unknown=true
 1011 1700012132 0x23/0 @0a -> @04 token @e2 39136 via @e2 ok=true unknown=false
 1011 1700012132 0x24/0 @04 -> @02 token @e3 17290 via @e3 ok=true unknown=false
 1012 1700012144 0x25/0 @0b -> @0b native 15921 ok=true unknown=false
@@ -93,6 +98,7 @@ truncated false
 1013 1700012156 0x2a/0 @05 -> @e4 token @e2 63060 via @e5 ok=true unknown=true
 1013 1700012156 0x2a/1 @e4 -> @e5 token @e1 73309 via @e5 ok=true unknown=true
 1013 1700012156 0x2a/2 @05 -> @e4 swap @e2 63060 to @e1 73309 ok=true unknown=true
+1013 1700012156 0x2a/3 @e1 -> @e5 unwrap @e1 73309 ok=true unknown=true
 1014 1700012168 0x2b/0 @06 -> @06 token @e3 35249 via @e3 ok=true unknown=false
 1014 1700012168 0x2c/0 @07 -> @a6 deployment ok=true unknown=false
 1014 1700012168 0x2d/0 @05 -> @0a token @e2 37923 via @e2 ok=true unknown=false
@@ -108,6 +114,7 @@ truncated false
 1016 1700012192 0x33/0 @0e -> @0e system DelegateResource/ENERGY 58937 to Some(EthAddress("0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e")) ok=true unknown=false
 1017 1700012204 0x34/0 @0d -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1017 1700012204 0x34/1 @0d -> @e1 native 62576 ok=true unknown=true
+1017 1700012204 0x34/2 @0d -> @e1 wrap @e1 62576 ok=true unknown=true
 1017 1700012204 0x35/0 @09 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
 1017 1700012204 0x35/1 @09 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
 1017 1700012204 0x35/2 @09 -> @e5 native 74908 ok=true unknown=false
@@ -129,12 +136,14 @@ truncated false
 1019 1700012228 0x3b/4 @e5 -> @e6 native inner 9587 ok=true unknown=false
 1019 1700012228 0x3c/0 @04 -> @07 token @e2 94262 via @e2 ok=true unknown=false
 1020 1700012240 0x3d/0 @01 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1020 1700012240 0x3d/1 @e1 -> @01 unwrap @e1 69216 ok=true unknown=true
 1020 1700012240 0x3e/0 @0c -> @08 token @e3 60579 via @e3 ok=true unknown=false
 1020 1700012240 0x3f/0 @0b -> @01 native 20305 ok=true unknown=false
 1021 1700012252 0x40/0 @0c -> @05 token @e3 49661 via @e3 ok=true unknown=false
 1021 1700012252 0x41/0 @08 -> @02 native 29675 ok=true unknown=false
 1021 1700012252 0x42/0 @07 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1021 1700012252 0x42/1 @07 -> @e1 native 60534 ok=true unknown=true
+1021 1700012252 0x42/2 @07 -> @e1 wrap @e1 60534 ok=true unknown=true
 1022 1700012264 0x43/0 @0e -> @06 token @e2 66546 via @e2 ok=true unknown=false
 1023 1700012276 0x46/0 @09 -> @01 token @e3 39860 via @e3 ok=true unknown=false
 1023 1700012276 0x47/0 @0e -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
@@ -149,6 +158,7 @@ truncated false
 1024 1700012288 0x4b/2 @03 -> @e4 swap @e2 52229 to @e1 48929 ok=true unknown=false settled @03 @e2 52229 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 48929)]
 1024 1700012288 0x4b/3 @e1 -> @e5 native inner 48929 ok=true unknown=false settled @03 @e2 52229 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 48929)]
 1024 1700012288 0x4b/4 @e5 -> @03 native inner 48929 ok=true unknown=false settled @03 @e2 52229 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 48929)]
+1024 1700012288 0x4b/5 @e1 -> @e5 unwrap @e1 48929 ok=true unknown=false settled @03 @e2 52229 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 48929)]
 1025 1700012300 0x4c/0 @01 -> @0d native 75838 ok=true unknown=false
 1025 1700012300 0x4d/0 @0c -> @09 issued 1002000 57859 ok=true unknown=false
 1025 1700012300 0x4e/0 @09 -> @0a issued 1002000 65721 ok=true unknown=false
@@ -159,6 +169,7 @@ truncated false
 1026 1700012312 0x51/2 @02 -> @e4 swap @e2 25683 to @e1 15177 ok=true unknown=true settled @02 @e2 25683 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 15177)]
 1027 1700012324 0x52/0 @0e -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1027 1700012324 0x52/1 @0e -> @e1 native 37664 ok=true unknown=true
+1027 1700012324 0x52/2 @0e -> @e1 wrap @e1 37664 ok=true unknown=true
 1027 1700012324 0x53/0 @02 -> @04 system DelegateResource/ENERGY 71708 to Some(EthAddress("0404040404040404040404040404040404040404")) ok=true unknown=false
 1027 1700012324 0x54/0 @01 -> @0c issued 1002000 72681 ok=true unknown=false
 1028 1700012336 0x55/0 @0d -> @04 native 63546 ok=true unknown=false
@@ -169,16 +180,20 @@ truncated false
 1029 1700012348 0x59/0 @07 -> @e4 token @e2 25437 via @e5 ok=true unknown=true
 1029 1700012348 0x59/1 @e4 -> @e5 token @e1 41279 via @e5 ok=true unknown=true
 1029 1700012348 0x59/2 @07 -> @e4 swap @e2 25437 to @e1 41279 ok=true unknown=true
+1029 1700012348 0x59/3 @e1 -> @e5 unwrap @e1 41279 ok=true unknown=true
 1029 1700012348 0x5a/0 @01 -> @e6 native 31985 ok=true unknown=false
 1030 1700012360 0x5b/0 @0b -> @02 native 26701 ok=true unknown=false
 1030 1700012360 0x5c/0 @04 -> @06 native 96485 ok=true unknown=false
 1030 1700012360 0x5d/0 @08 -> @e6 native 35326 ok=true unknown=false
 1031 1700012372 0x5f/0 @09 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1031 1700012372 0x5f/1 @e1 -> @09 unwrap @e1 29195 ok=true unknown=true
 1031 1700012372 0x60/0 @01 -> @e4 token @e2 94255 via @e5 ok=true unknown=true
 1031 1700012372 0x60/1 @e4 -> @e5 token @e1 50760 via @e5 ok=true unknown=true
 1031 1700012372 0x60/2 @01 -> @e4 swap @e2 94255 to @e1 50760 ok=true unknown=true
+1031 1700012372 0x60/3 @e1 -> @e5 unwrap @e1 50760 ok=true unknown=true
 1032 1700012384 0x61/0 @0b -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1032 1700012384 0x61/1 @0b -> @e1 native 33985 ok=true unknown=true
+1032 1700012384 0x61/2 @0b -> @e1 wrap @e1 33985 ok=true unknown=true
 1032 1700012384 0x62/0 @01 -> @0c issued 1002000 15661 ok=true unknown=false
 1032 1700012384 0x63/0 @0e -> @0d issued 1002000 67769 ok=true unknown=false
 1033 1700012396 0x64/0 @04 -> @09 issued 1002000 27778 ok=true unknown=false
@@ -187,11 +202,13 @@ truncated false
 1033 1700012396 0x65/2 @07 -> @e4 swap @e2 50624 to @e1 83711 ok=true unknown=false settled @07 @e2 50624 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 83711)]
 1033 1700012396 0x65/3 @e1 -> @e5 native inner 83711 ok=true unknown=false settled @07 @e2 50624 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 83711)]
 1033 1700012396 0x65/4 @e5 -> @07 native inner 83711 ok=true unknown=false settled @07 @e2 50624 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 83711)]
+1033 1700012396 0x65/5 @e1 -> @e5 unwrap @e1 83711 ok=true unknown=false settled @07 @e2 50624 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 83711)]
 1033 1700012396 0x66/0 @0d -> @e4 token @e2 40207 via @e5 ok=true unknown=false settled @0d @e2 40207 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 42622)]
 1033 1700012396 0x66/1 @e4 -> @e5 token @e1 42622 via @e5 ok=true unknown=false settled @0d @e2 40207 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 42622)]
 1033 1700012396 0x66/2 @0d -> @e4 swap @e2 40207 to @e1 42622 ok=true unknown=false settled @0d @e2 40207 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 42622)]
 1033 1700012396 0x66/3 @e1 -> @e5 native inner 42622 ok=true unknown=false settled @0d @e2 40207 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 42622)]
 1033 1700012396 0x66/4 @e5 -> @0d native inner 42622 ok=true unknown=false settled @0d @e2 40207 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 42622)]
+1033 1700012396 0x66/5 @e1 -> @e5 unwrap @e1 42622 ok=true unknown=false settled @0d @e2 40207 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 42622)]
 1034 1700012408 0x67/0 @0b -> @07 native 94733 ok=true unknown=false
 1034 1700012408 0x68/0 @06 -> @0d issued 1002000 89104 ok=true unknown=false
 1034 1700012408 0x69/0 @0a -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
@@ -203,7 +220,9 @@ truncated false
 1035 1700012420 0x6b/0 @05 -> @e4 token @e2 55432 via @e5 ok=true unknown=true
 1035 1700012420 0x6b/1 @e4 -> @e5 token @e1 91723 via @e5 ok=true unknown=true
 1035 1700012420 0x6b/2 @05 -> @e4 swap @e2 55432 to @e1 91723 ok=true unknown=true
+1035 1700012420 0x6b/3 @e1 -> @e5 unwrap @e1 91723 ok=true unknown=true
 1035 1700012420 0x6c/0 @0d -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1035 1700012420 0x6c/1 @e1 -> @0d unwrap @e1 76625 ok=true unknown=true
 1036 1700012432 0x6d/0 @02 -> @e4 token @e2 65425 via @e5 ok=true unknown=true settled @02 @e2 65425 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 21452)]
 1036 1700012432 0x6d/1 @e4 -> @02 token @e1 21452 via @e5 ok=true unknown=true settled @02 @e2 65425 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 21452)]
 1036 1700012432 0x6d/2 @02 -> @e4 swap @e2 65425 to @e1 21452 ok=true unknown=true settled @02 @e2 65425 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 21452)]
@@ -229,14 +248,17 @@ truncated false
 1041 1700012492 0x7d/1 @e4 -> @04 token @e1 26970 via @e5 ok=true unknown=true settled @0e @e2 26161 to @e1 [(EthAddress("0404040404040404040404040404040404040404"), 26970)]
 1041 1700012492 0x7d/2 @0e -> @e4 swap @e2 26161 to @e1 26970 ok=true unknown=true settled @0e @e2 26161 to @e1 [(EthAddress("0404040404040404040404040404040404040404"), 26970)]
 1041 1700012492 0x7e/0 @0d -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1041 1700012492 0x7e/1 @e1 -> @0d unwrap @e1 41235 ok=true unknown=true
 1042 1700012504 0x7f/0 @04 -> @0b native 40984 ok=true unknown=false
 1042 1700012504 0x80/0 @07 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1042 1700012504 0x80/1 @07 -> @e1 native 73745 ok=true unknown=true
+1042 1700012504 0x80/2 @07 -> @e1 wrap @e1 73745 ok=true unknown=true
 1042 1700012504 0x81/0 @0d -> @01 native 51967 ok=true unknown=false
 1043 1700012516 0x82/0 @01 -> @06 system DelegateResource/ENERGY 36691 to Some(EthAddress("0606060606060606060606060606060606060606")) ok=true unknown=false
 1043 1700012516 0x83/0 @02 -> @03 native 75899 ok=true unknown=false
 1043 1700012516 0x84/0 @05 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1043 1700012516 0x84/1 @05 -> @e1 native 30193 ok=true unknown=true
+1043 1700012516 0x84/2 @05 -> @e1 wrap @e1 30193 ok=true unknown=true
 1044 1700012528 0x85/0 @07 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
 1044 1700012528 0x85/1 @07 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
 1044 1700012528 0x85/2 @07 -> @e5 native 49393 ok=true unknown=false
@@ -248,11 +270,13 @@ truncated false
 1045 1700012540 0x88/2 @06 -> @e4 swap @e2 89504 to @e1 27229 ok=true unknown=false settled @06 @e2 89504 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 27229)]
 1045 1700012540 0x88/3 @e1 -> @e5 native inner 27229 ok=true unknown=false settled @06 @e2 89504 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 27229)]
 1045 1700012540 0x88/4 @e5 -> @06 native inner 27229 ok=true unknown=false settled @06 @e2 89504 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 27229)]
+1045 1700012540 0x88/5 @e1 -> @e5 unwrap @e1 27229 ok=true unknown=false settled @06 @e2 89504 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 27229)]
 1045 1700012540 0x89/0 @0d -> @04 native 20930 ok=true unknown=false
 1045 1700012540 0x8a/0 @05 -> @e5 call Some([222, 173, 190, 239]) ok=false unknown=false
 1046 1700012552 0x8b/0 @01 -> @0b native 24880 ok=true unknown=false
 1046 1700012552 0x8c/0 @02 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1046 1700012552 0x8c/1 @02 -> @e1 native 64208 ok=true unknown=true
+1046 1700012552 0x8c/2 @02 -> @e1 wrap @e1 64208 ok=true unknown=true
 1046 1700012552 0x8d/0 @0d -> @01 native 28015 ok=true unknown=false
 1047 1700012564 0x8e/0 @07 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
 1047 1700012564 0x8e/1 @07 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
@@ -271,13 +295,16 @@ truncated false
 1049 1700012588 0x96/3 @e5 -> @05 native inner 29511 ok=true unknown=false
 1049 1700012588 0x96/4 @e5 -> @e6 native inner 29511 ok=true unknown=false
 1050 1700012600 0x97/0 @0e -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1050 1700012600 0x97/1 @e1 -> @0e unwrap @e1 81138 ok=true unknown=true
 1050 1700012600 0x98/0 @03 -> @06 token @e2 81082 via @e2 ok=true unknown=false
 1050 1700012600 0x99/0 @08 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1050 1700012600 0x99/1 @e1 -> @08 unwrap @e1 28357 ok=true unknown=true
 1051 1700012612 0x9a/0 @0a -> @e4 token @e2 25924 via @e5 ok=true unknown=false settled @0a @e2 25924 to @00 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 60360)]
 1051 1700012612 0x9a/1 @e4 -> @e5 token @e1 60360 via @e5 ok=true unknown=false settled @0a @e2 25924 to @00 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 60360)]
 1051 1700012612 0x9a/2 @0a -> @e4 swap @e2 25924 to @e1 60360 ok=true unknown=false settled @0a @e2 25924 to @00 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 60360)]
 1051 1700012612 0x9a/3 @e1 -> @e5 native inner 60360 ok=true unknown=false settled @0a @e2 25924 to @00 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 60360)]
 1051 1700012612 0x9a/4 @e5 -> @0a native inner 60360 ok=true unknown=false settled @0a @e2 25924 to @00 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 60360)]
+1051 1700012612 0x9a/5 @e1 -> @e5 unwrap @e1 60360 ok=true unknown=false settled @0a @e2 25924 to @00 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 60360)]
 1051 1700012612 0x9b/0 @06 -> @05 native 84667 ok=true unknown=false
 1051 1700012612 0x9c/0 @0d -> @03 issued 1002000 78167 ok=true unknown=false
 1052 1700012624 0x9d/0 @06 -> @0a token @e2 69340 via @e2 ok=true unknown=false
@@ -306,17 +333,22 @@ truncated false
 1057 1700012684 0xae/4 @e5 -> @e6 native inner 45182 ok=true unknown=false
 1058 1700012696 0xaf/0 @0c -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1058 1700012696 0xaf/1 @0c -> @e1 native 13318 ok=true unknown=true
+1058 1700012696 0xaf/2 @0c -> @e1 wrap @e1 13318 ok=true unknown=true
 1058 1700012696 0xb0/0 @0e -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1058 1700012696 0xb0/1 @e1 -> @0e unwrap @e1 74285 ok=true unknown=true
 1058 1700012696 0xb1/0 @08 -> @0d token @e3 45146 via @e3 ok=true unknown=false
 1059 1700012708 0xb2/0 @04 -> @08 system DelegateResource/ENERGY 77231 to Some(EthAddress("0808080808080808080808080808080808080808")) ok=true unknown=false
 1059 1700012708 0xb3/0 @0e -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1059 1700012708 0xb3/1 @0e -> @e1 native 10141 ok=true unknown=true
+1059 1700012708 0xb3/2 @0e -> @e1 wrap @e1 10141 ok=true unknown=true
 1059 1700012708 0xb4/0 @02 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1059 1700012708 0xb4/1 @e1 -> @02 unwrap @e1 93074 ok=true unknown=true
 1060 1700012720 0xb5/0 @08 -> @0d issued 1002000 64952 ok=true unknown=false
 1060 1700012720 0xb6/0 @03 -> @09 native 99452 ok=true unknown=false
 1060 1700012720 0xb7/0 @08 -> @06 issued 1002000 53488 ok=true unknown=false
 1061 1700012732 0xb8/0 @03 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1061 1700012732 0xb8/1 @03 -> @e1 native 45801 ok=true unknown=true
+1061 1700012732 0xb8/2 @03 -> @e1 wrap @e1 45801 ok=true unknown=true
 1061 1700012732 0xb9/0 @04 -> @01 native 55149 ok=true unknown=false
 1061 1700012732 0xba/0 @07 -> @09 token @e2 94844 via @e2 ok=true unknown=false
 1062 1700012744 0xbb/0 @0d -> @0c system DelegateResource/ENERGY 47163 to Some(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c")) ok=true unknown=false
@@ -331,6 +363,7 @@ truncated false
 1063 1700012756 0xc0/2 @0d -> @e4 swap @e2 56005 to @e1 70691 ok=true unknown=false settled @0d @e2 56005 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 70691)]
 1063 1700012756 0xc0/3 @e1 -> @e5 native inner 70691 ok=true unknown=false settled @0d @e2 56005 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 70691)]
 1063 1700012756 0xc0/4 @e5 -> @0d native inner 70691 ok=true unknown=false settled @0d @e2 56005 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 70691)]
+1063 1700012756 0xc0/5 @e1 -> @e5 unwrap @e1 70691 ok=true unknown=false settled @0d @e2 56005 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 70691)]
 1064 1700012768 0xc1/0 @05 -> @e4 token @e2 13548 via @e5 ok=true unknown=true settled @05 @e2 13548 to @e1 [(EthAddress("0606060606060606060606060606060606060606"), 26627)]
 1064 1700012768 0xc1/1 @e4 -> @06 token @e1 26627 via @e5 ok=true unknown=true settled @05 @e2 13548 to @e1 [(EthAddress("0606060606060606060606060606060606060606"), 26627)]
 1064 1700012768 0xc1/2 @05 -> @e4 swap @e2 13548 to @e1 26627 ok=true unknown=true settled @05 @e2 13548 to @e1 [(EthAddress("0606060606060606060606060606060606060606"), 26627)]
@@ -360,6 +393,7 @@ truncated false
 1067 1700012804 0xcb/0 @04 -> @e6 native 50909 ok=true unknown=false
 1067 1700012804 0xcc/0 @09 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1067 1700012804 0xcc/1 @09 -> @e1 native 12437 ok=true unknown=true
+1067 1700012804 0xcc/2 @09 -> @e1 wrap @e1 12437 ok=true unknown=true
 1068 1700012816 0xcd/0 @0d -> @0b native 79592 ok=true unknown=false
 1068 1700012816 0xce/0 @07 -> @e6 native 42780 ok=true unknown=false
 1068 1700012816 0xcf/0 @09 -> @06 native 39004 ok=true unknown=false
@@ -368,7 +402,9 @@ truncated false
 1069 1700012828 0xd2/0 @0c -> @e4 token @e2 38572 via @e5 ok=true unknown=true
 1069 1700012828 0xd2/1 @e4 -> @e5 token @e1 97486 via @e5 ok=true unknown=true
 1069 1700012828 0xd2/2 @0c -> @e4 swap @e2 38572 to @e1 97486 ok=true unknown=true
+1069 1700012828 0xd2/3 @e1 -> @e5 unwrap @e1 97486 ok=true unknown=true
 1070 1700012840 0xd3/0 @05 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1070 1700012840 0xd3/1 @e1 -> @05 unwrap @e1 42160 ok=true unknown=true
 1070 1700012840 0xd4/0 @05 -> @a7 deployment ok=true unknown=false
 1070 1700012840 0xd5/0 @09 -> @e4 token @e2 35116 via @e5 ok=true unknown=true settled @09 @e2 35116 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 69320)]
 1070 1700012840 0xd5/1 @e4 -> @05 token @e1 69320 via @e5 ok=true unknown=true settled @09 @e2 35116 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 69320)]
@@ -376,6 +412,7 @@ truncated false
 1071 1700012852 0xd6/0 @0d -> @e4 token @e2 99005 via @e5 ok=true unknown=true
 1071 1700012852 0xd6/1 @e4 -> @e5 token @e1 61070 via @e5 ok=true unknown=true
 1071 1700012852 0xd6/2 @0d -> @e4 swap @e2 99005 to @e1 61070 ok=true unknown=true
+1071 1700012852 0xd6/3 @e1 -> @e5 unwrap @e1 61070 ok=true unknown=true
 1071 1700012852 0xd7/0 @0b -> @09 system DelegateResource/ENERGY 53717 to Some(EthAddress("0909090909090909090909090909090909090909")) ok=true unknown=false
 1071 1700012852 0xd8/0 @01 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
 1071 1700012852 0xd8/1 @01 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
@@ -387,6 +424,7 @@ truncated false
 1072 1700012864 0xd9/2 @0d -> @e4 swap @e2 24349 to @e1 62126 ok=true unknown=false settled @0d @e2 24349 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 62126)]
 1072 1700012864 0xd9/3 @e1 -> @e5 native inner 62126 ok=true unknown=false settled @0d @e2 24349 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 62126)]
 1072 1700012864 0xd9/4 @e5 -> @0d native inner 62126 ok=true unknown=false settled @0d @e2 24349 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 62126)]
+1072 1700012864 0xd9/5 @e1 -> @e5 unwrap @e1 62126 ok=true unknown=false settled @0d @e2 24349 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 62126)]
 1072 1700012864 0xda/0 @0a -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
 1072 1700012864 0xda/1 @0a -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
 1072 1700012864 0xda/2 @0a -> @e5 native 14737 ok=true unknown=false
@@ -512,7 +550,7 @@ truncated false
 @e4 depth=0 root=false expanded=false labels=["Uniswap V2 pool"]
 @e5 depth=0 root=false expanded=false labels=[]
 @e6 depth=0 root=false expanded=false labels=[]
-## edges 370
+## edges 408
 1000 1700012000 0x1/0 @07 -> @08 token @e2 26813 via @e2 ok=true unknown=false
 1000 1700012000 0x2/0 @08 -> @04 native 22690 ok=true unknown=false
 1000 1700012000 0x3/0 @02 -> @e6 native 29645 ok=true unknown=false
@@ -521,6 +559,7 @@ truncated false
 1001 1700012012 0x4/2 @0b -> @e4 swap @e2 41939 to @e1 10440 ok=true unknown=false settled @0b @e2 41939 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 10440)]
 1001 1700012012 0x4/3 @e1 -> @e5 native inner 10440 ok=true unknown=false settled @0b @e2 41939 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 10440)]
 1001 1700012012 0x4/4 @e5 -> @0b native inner 10440 ok=true unknown=false settled @0b @e2 41939 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 10440)]
+1001 1700012012 0x4/5 @e1 -> @e5 unwrap @e1 10440 ok=true unknown=false settled @0b @e2 41939 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 10440)]
 1001 1700012012 0x5/0 @02 -> @0c token @e2 14802 via @e2 ok=true unknown=false
 1001 1700012012 0x6/0 @0e -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
 1001 1700012012 0x6/1 @0e -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
@@ -534,13 +573,16 @@ truncated false
 1003 1700012036 0xa/2 @07 -> @e4 swap @e2 66969 to @e1 14358 ok=true unknown=false settled @07 @e2 66969 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 14358)]
 1003 1700012036 0xa/3 @e1 -> @e5 native inner 14358 ok=true unknown=false settled @07 @e2 66969 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 14358)]
 1003 1700012036 0xa/4 @e5 -> @07 native inner 14358 ok=true unknown=false settled @07 @e2 66969 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 14358)]
+1003 1700012036 0xa/5 @e1 -> @e5 unwrap @e1 14358 ok=true unknown=false settled @07 @e2 66969 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 14358)]
 1003 1700012036 0xb/0 @08 -> @06 native 65809 ok=true unknown=false
 1003 1700012036 0xc/0 @08 -> @0a system DelegateResource/ENERGY 19529 to Some(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a")) ok=true unknown=false
 1004 1700012048 0xd/0 @0c -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1004 1700012048 0xd/1 @e1 -> @0c unwrap @e1 87339 ok=true unknown=true
 1004 1700012048 0xe/0 @08 -> @06 token @e2 83200 via @e2 ok=true unknown=false
 1005 1700012060 0x10/0 @0c -> @e4 token @e2 82865 via @e5 ok=true unknown=true
 1005 1700012060 0x10/1 @e4 -> @e5 token @e1 15922 via @e5 ok=true unknown=true
 1005 1700012060 0x10/2 @0c -> @e4 swap @e2 82865 to @e1 15922 ok=true unknown=true
+1005 1700012060 0x10/3 @e1 -> @e5 unwrap @e1 15922 ok=true unknown=true
 1005 1700012060 0x11/0 @0d -> @0a native 73183 ok=true unknown=false
 1005 1700012060 0x12/0 @01 -> @0a system DelegateResource/ENERGY 59190 to Some(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a")) ok=true unknown=false
 1006 1700012072 0x13/0 @0e -> @0d system DelegateResource/ENERGY 48285 to Some(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d")) ok=true unknown=false
@@ -568,6 +610,7 @@ truncated false
 1010 1700012120 0x21/0 @03 -> @e4 token @e2 88590 via @e5 ok=true unknown=true
 1010 1700012120 0x21/1 @e4 -> @e5 token @e1 42560 via @e5 ok=true unknown=true
 1010 1700012120 0x21/2 @03 -> @e4 swap @e2 88590 to @e1 42560 ok=true unknown=true
+1010 1700012120 0x21/3 @e1 -> @e5 unwrap @e1 42560 ok=true unknown=true
 1011 1700012132 0x23/0 @0a -> @04 token @e2 39136 via @e2 ok=true unknown=false
 1011 1700012132 0x24/0 @04 -> @02 token @e3 17290 via @e3 ok=true unknown=false
 1012 1700012144 0x25/0 @0b -> @0b native 15921 ok=true unknown=false
@@ -580,6 +623,7 @@ truncated false
 1013 1700012156 0x2a/0 @05 -> @e4 token @e2 63060 via @e5 ok=true unknown=true
 1013 1700012156 0x2a/1 @e4 -> @e5 token @e1 73309 via @e5 ok=true unknown=true
 1013 1700012156 0x2a/2 @05 -> @e4 swap @e2 63060 to @e1 73309 ok=true unknown=true
+1013 1700012156 0x2a/3 @e1 -> @e5 unwrap @e1 73309 ok=true unknown=true
 1014 1700012168 0x2b/0 @06 -> @06 token @e3 35249 via @e3 ok=true unknown=false
 1014 1700012168 0x2c/0 @07 -> @a6 deployment ok=true unknown=false
 1014 1700012168 0x2d/0 @05 -> @0a token @e2 37923 via @e2 ok=true unknown=false
@@ -595,6 +639,7 @@ truncated false
 1016 1700012192 0x33/0 @0e -> @0e system DelegateResource/ENERGY 58937 to Some(EthAddress("0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e")) ok=true unknown=false
 1017 1700012204 0x34/0 @0d -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1017 1700012204 0x34/1 @0d -> @e1 native 62576 ok=true unknown=true
+1017 1700012204 0x34/2 @0d -> @e1 wrap @e1 62576 ok=true unknown=true
 1017 1700012204 0x35/0 @09 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
 1017 1700012204 0x35/1 @09 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
 1017 1700012204 0x35/2 @09 -> @e5 native 74908 ok=true unknown=false
@@ -616,12 +661,14 @@ truncated false
 1019 1700012228 0x3b/4 @e5 -> @e6 native inner 9587 ok=true unknown=false
 1019 1700012228 0x3c/0 @04 -> @07 token @e2 94262 via @e2 ok=true unknown=false
 1020 1700012240 0x3d/0 @01 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1020 1700012240 0x3d/1 @e1 -> @01 unwrap @e1 69216 ok=true unknown=true
 1020 1700012240 0x3e/0 @0c -> @08 token @e3 60579 via @e3 ok=true unknown=false
 1020 1700012240 0x3f/0 @0b -> @01 native 20305 ok=true unknown=false
 1021 1700012252 0x40/0 @0c -> @05 token @e3 49661 via @e3 ok=true unknown=false
 1021 1700012252 0x41/0 @08 -> @02 native 29675 ok=true unknown=false
 1021 1700012252 0x42/0 @07 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1021 1700012252 0x42/1 @07 -> @e1 native 60534 ok=true unknown=true
+1021 1700012252 0x42/2 @07 -> @e1 wrap @e1 60534 ok=true unknown=true
 1022 1700012264 0x43/0 @0e -> @06 token @e2 66546 via @e2 ok=true unknown=false
 1023 1700012276 0x46/0 @09 -> @01 token @e3 39860 via @e3 ok=true unknown=false
 1023 1700012276 0x47/0 @0e -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
@@ -636,6 +683,7 @@ truncated false
 1024 1700012288 0x4b/2 @03 -> @e4 swap @e2 52229 to @e1 48929 ok=true unknown=false settled @03 @e2 52229 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 48929)]
 1024 1700012288 0x4b/3 @e1 -> @e5 native inner 48929 ok=true unknown=false settled @03 @e2 52229 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 48929)]
 1024 1700012288 0x4b/4 @e5 -> @03 native inner 48929 ok=true unknown=false settled @03 @e2 52229 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 48929)]
+1024 1700012288 0x4b/5 @e1 -> @e5 unwrap @e1 48929 ok=true unknown=false settled @03 @e2 52229 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 48929)]
 1025 1700012300 0x4c/0 @01 -> @0d native 75838 ok=true unknown=false
 1025 1700012300 0x4d/0 @0c -> @09 issued 1002000 57859 ok=true unknown=false
 1025 1700012300 0x4e/0 @09 -> @0a issued 1002000 65721 ok=true unknown=false
@@ -646,6 +694,7 @@ truncated false
 1026 1700012312 0x51/2 @02 -> @e4 swap @e2 25683 to @e1 15177 ok=true unknown=true settled @02 @e2 25683 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 15177)]
 1027 1700012324 0x52/0 @0e -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1027 1700012324 0x52/1 @0e -> @e1 native 37664 ok=true unknown=true
+1027 1700012324 0x52/2 @0e -> @e1 wrap @e1 37664 ok=true unknown=true
 1027 1700012324 0x53/0 @02 -> @04 system DelegateResource/ENERGY 71708 to Some(EthAddress("0404040404040404040404040404040404040404")) ok=true unknown=false
 1027 1700012324 0x54/0 @01 -> @0c issued 1002000 72681 ok=true unknown=false
 1028 1700012336 0x55/0 @0d -> @04 native 63546 ok=true unknown=false
@@ -656,16 +705,20 @@ truncated false
 1029 1700012348 0x59/0 @07 -> @e4 token @e2 25437 via @e5 ok=true unknown=true
 1029 1700012348 0x59/1 @e4 -> @e5 token @e1 41279 via @e5 ok=true unknown=true
 1029 1700012348 0x59/2 @07 -> @e4 swap @e2 25437 to @e1 41279 ok=true unknown=true
+1029 1700012348 0x59/3 @e1 -> @e5 unwrap @e1 41279 ok=true unknown=true
 1029 1700012348 0x5a/0 @01 -> @e6 native 31985 ok=true unknown=false
 1030 1700012360 0x5b/0 @0b -> @02 native 26701 ok=true unknown=false
 1030 1700012360 0x5c/0 @04 -> @06 native 96485 ok=true unknown=false
 1030 1700012360 0x5d/0 @08 -> @e6 native 35326 ok=true unknown=false
 1031 1700012372 0x5f/0 @09 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1031 1700012372 0x5f/1 @e1 -> @09 unwrap @e1 29195 ok=true unknown=true
 1031 1700012372 0x60/0 @01 -> @e4 token @e2 94255 via @e5 ok=true unknown=true
 1031 1700012372 0x60/1 @e4 -> @e5 token @e1 50760 via @e5 ok=true unknown=true
 1031 1700012372 0x60/2 @01 -> @e4 swap @e2 94255 to @e1 50760 ok=true unknown=true
+1031 1700012372 0x60/3 @e1 -> @e5 unwrap @e1 50760 ok=true unknown=true
 1032 1700012384 0x61/0 @0b -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1032 1700012384 0x61/1 @0b -> @e1 native 33985 ok=true unknown=true
+1032 1700012384 0x61/2 @0b -> @e1 wrap @e1 33985 ok=true unknown=true
 1032 1700012384 0x62/0 @01 -> @0c issued 1002000 15661 ok=true unknown=false
 1032 1700012384 0x63/0 @0e -> @0d issued 1002000 67769 ok=true unknown=false
 1033 1700012396 0x64/0 @04 -> @09 issued 1002000 27778 ok=true unknown=false
@@ -674,11 +727,13 @@ truncated false
 1033 1700012396 0x65/2 @07 -> @e4 swap @e2 50624 to @e1 83711 ok=true unknown=false settled @07 @e2 50624 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 83711)]
 1033 1700012396 0x65/3 @e1 -> @e5 native inner 83711 ok=true unknown=false settled @07 @e2 50624 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 83711)]
 1033 1700012396 0x65/4 @e5 -> @07 native inner 83711 ok=true unknown=false settled @07 @e2 50624 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 83711)]
+1033 1700012396 0x65/5 @e1 -> @e5 unwrap @e1 83711 ok=true unknown=false settled @07 @e2 50624 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 83711)]
 1033 1700012396 0x66/0 @0d -> @e4 token @e2 40207 via @e5 ok=true unknown=false settled @0d @e2 40207 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 42622)]
 1033 1700012396 0x66/1 @e4 -> @e5 token @e1 42622 via @e5 ok=true unknown=false settled @0d @e2 40207 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 42622)]
 1033 1700012396 0x66/2 @0d -> @e4 swap @e2 40207 to @e1 42622 ok=true unknown=false settled @0d @e2 40207 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 42622)]
 1033 1700012396 0x66/3 @e1 -> @e5 native inner 42622 ok=true unknown=false settled @0d @e2 40207 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 42622)]
 1033 1700012396 0x66/4 @e5 -> @0d native inner 42622 ok=true unknown=false settled @0d @e2 40207 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 42622)]
+1033 1700012396 0x66/5 @e1 -> @e5 unwrap @e1 42622 ok=true unknown=false settled @0d @e2 40207 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 42622)]
 1034 1700012408 0x67/0 @0b -> @07 native 94733 ok=true unknown=false
 1034 1700012408 0x68/0 @06 -> @0d issued 1002000 89104 ok=true unknown=false
 1034 1700012408 0x69/0 @0a -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
@@ -690,7 +745,9 @@ truncated false
 1035 1700012420 0x6b/0 @05 -> @e4 token @e2 55432 via @e5 ok=true unknown=true
 1035 1700012420 0x6b/1 @e4 -> @e5 token @e1 91723 via @e5 ok=true unknown=true
 1035 1700012420 0x6b/2 @05 -> @e4 swap @e2 55432 to @e1 91723 ok=true unknown=true
+1035 1700012420 0x6b/3 @e1 -> @e5 unwrap @e1 91723 ok=true unknown=true
 1035 1700012420 0x6c/0 @0d -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1035 1700012420 0x6c/1 @e1 -> @0d unwrap @e1 76625 ok=true unknown=true
 1036 1700012432 0x6d/0 @02 -> @e4 token @e2 65425 via @e5 ok=true unknown=true settled @02 @e2 65425 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 21452)]
 1036 1700012432 0x6d/1 @e4 -> @02 token @e1 21452 via @e5 ok=true unknown=true settled @02 @e2 65425 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 21452)]
 1036 1700012432 0x6d/2 @02 -> @e4 swap @e2 65425 to @e1 21452 ok=true unknown=true settled @02 @e2 65425 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 21452)]
@@ -716,14 +773,17 @@ truncated false
 1041 1700012492 0x7d/1 @e4 -> @04 token @e1 26970 via @e5 ok=true unknown=true settled @0e @e2 26161 to @e1 [(EthAddress("0404040404040404040404040404040404040404"), 26970)]
 1041 1700012492 0x7d/2 @0e -> @e4 swap @e2 26161 to @e1 26970 ok=true unknown=true settled @0e @e2 26161 to @e1 [(EthAddress("0404040404040404040404040404040404040404"), 26970)]
 1041 1700012492 0x7e/0 @0d -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1041 1700012492 0x7e/1 @e1 -> @0d unwrap @e1 41235 ok=true unknown=true
 1042 1700012504 0x7f/0 @04 -> @0b native 40984 ok=true unknown=false
 1042 1700012504 0x80/0 @07 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1042 1700012504 0x80/1 @07 -> @e1 native 73745 ok=true unknown=true
+1042 1700012504 0x80/2 @07 -> @e1 wrap @e1 73745 ok=true unknown=true
 1042 1700012504 0x81/0 @0d -> @01 native 51967 ok=true unknown=false
 1043 1700012516 0x82/0 @01 -> @06 system DelegateResource/ENERGY 36691 to Some(EthAddress("0606060606060606060606060606060606060606")) ok=true unknown=false
 1043 1700012516 0x83/0 @02 -> @03 native 75899 ok=true unknown=false
 1043 1700012516 0x84/0 @05 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1043 1700012516 0x84/1 @05 -> @e1 native 30193 ok=true unknown=true
+1043 1700012516 0x84/2 @05 -> @e1 wrap @e1 30193 ok=true unknown=true
 1044 1700012528 0x85/0 @07 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
 1044 1700012528 0x85/1 @07 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
 1044 1700012528 0x85/2 @07 -> @e5 native 49393 ok=true unknown=false
@@ -735,11 +795,13 @@ truncated false
 1045 1700012540 0x88/2 @06 -> @e4 swap @e2 89504 to @e1 27229 ok=true unknown=false settled @06 @e2 89504 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 27229)]
 1045 1700012540 0x88/3 @e1 -> @e5 native inner 27229 ok=true unknown=false settled @06 @e2 89504 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 27229)]
 1045 1700012540 0x88/4 @e5 -> @06 native inner 27229 ok=true unknown=false settled @06 @e2 89504 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 27229)]
+1045 1700012540 0x88/5 @e1 -> @e5 unwrap @e1 27229 ok=true unknown=false settled @06 @e2 89504 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 27229)]
 1045 1700012540 0x89/0 @0d -> @04 native 20930 ok=true unknown=false
 1045 1700012540 0x8a/0 @05 -> @e5 call Some([222, 173, 190, 239]) ok=false unknown=false
 1046 1700012552 0x8b/0 @01 -> @0b native 24880 ok=true unknown=false
 1046 1700012552 0x8c/0 @02 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1046 1700012552 0x8c/1 @02 -> @e1 native 64208 ok=true unknown=true
+1046 1700012552 0x8c/2 @02 -> @e1 wrap @e1 64208 ok=true unknown=true
 1046 1700012552 0x8d/0 @0d -> @01 native 28015 ok=true unknown=false
 1047 1700012564 0x8e/0 @07 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
 1047 1700012564 0x8e/1 @07 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
@@ -758,13 +820,16 @@ truncated false
 1049 1700012588 0x96/3 @e5 -> @05 native inner 29511 ok=true unknown=false
 1049 1700012588 0x96/4 @e5 -> @e6 native inner 29511 ok=true unknown=false
 1050 1700012600 0x97/0 @0e -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1050 1700012600 0x97/1 @e1 -> @0e unwrap @e1 81138 ok=true unknown=true
 1050 1700012600 0x98/0 @03 -> @06 token @e2 81082 via @e2 ok=true unknown=false
 1050 1700012600 0x99/0 @08 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1050 1700012600 0x99/1 @e1 -> @08 unwrap @e1 28357 ok=true unknown=true
 1051 1700012612 0x9a/0 @0a -> @e4 token @e2 25924 via @e5 ok=true unknown=false settled @0a @e2 25924 to @00 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 60360)]
 1051 1700012612 0x9a/1 @e4 -> @e5 token @e1 60360 via @e5 ok=true unknown=false settled @0a @e2 25924 to @00 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 60360)]
 1051 1700012612 0x9a/2 @0a -> @e4 swap @e2 25924 to @e1 60360 ok=true unknown=false settled @0a @e2 25924 to @00 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 60360)]
 1051 1700012612 0x9a/3 @e1 -> @e5 native inner 60360 ok=true unknown=false settled @0a @e2 25924 to @00 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 60360)]
 1051 1700012612 0x9a/4 @e5 -> @0a native inner 60360 ok=true unknown=false settled @0a @e2 25924 to @00 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 60360)]
+1051 1700012612 0x9a/5 @e1 -> @e5 unwrap @e1 60360 ok=true unknown=false settled @0a @e2 25924 to @00 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 60360)]
 1051 1700012612 0x9b/0 @06 -> @05 native 84667 ok=true unknown=false
 1051 1700012612 0x9c/0 @0d -> @03 issued 1002000 78167 ok=true unknown=false
 1052 1700012624 0x9d/0 @06 -> @0a token @e2 69340 via @e2 ok=true unknown=false
@@ -793,17 +858,22 @@ truncated false
 1057 1700012684 0xae/4 @e5 -> @e6 native inner 45182 ok=true unknown=false
 1058 1700012696 0xaf/0 @0c -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1058 1700012696 0xaf/1 @0c -> @e1 native 13318 ok=true unknown=true
+1058 1700012696 0xaf/2 @0c -> @e1 wrap @e1 13318 ok=true unknown=true
 1058 1700012696 0xb0/0 @0e -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1058 1700012696 0xb0/1 @e1 -> @0e unwrap @e1 74285 ok=true unknown=true
 1058 1700012696 0xb1/0 @08 -> @0d token @e3 45146 via @e3 ok=true unknown=false
 1059 1700012708 0xb2/0 @04 -> @08 system DelegateResource/ENERGY 77231 to Some(EthAddress("0808080808080808080808080808080808080808")) ok=true unknown=false
 1059 1700012708 0xb3/0 @0e -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1059 1700012708 0xb3/1 @0e -> @e1 native 10141 ok=true unknown=true
+1059 1700012708 0xb3/2 @0e -> @e1 wrap @e1 10141 ok=true unknown=true
 1059 1700012708 0xb4/0 @02 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1059 1700012708 0xb4/1 @e1 -> @02 unwrap @e1 93074 ok=true unknown=true
 1060 1700012720 0xb5/0 @08 -> @0d issued 1002000 64952 ok=true unknown=false
 1060 1700012720 0xb6/0 @03 -> @09 native 99452 ok=true unknown=false
 1060 1700012720 0xb7/0 @08 -> @06 issued 1002000 53488 ok=true unknown=false
 1061 1700012732 0xb8/0 @03 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1061 1700012732 0xb8/1 @03 -> @e1 native 45801 ok=true unknown=true
+1061 1700012732 0xb8/2 @03 -> @e1 wrap @e1 45801 ok=true unknown=true
 1061 1700012732 0xb9/0 @04 -> @01 native 55149 ok=true unknown=false
 1061 1700012732 0xba/0 @07 -> @09 token @e2 94844 via @e2 ok=true unknown=false
 1062 1700012744 0xbb/0 @0d -> @0c system DelegateResource/ENERGY 47163 to Some(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c")) ok=true unknown=false
@@ -818,6 +888,7 @@ truncated false
 1063 1700012756 0xc0/2 @0d -> @e4 swap @e2 56005 to @e1 70691 ok=true unknown=false settled @0d @e2 56005 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 70691)]
 1063 1700012756 0xc0/3 @e1 -> @e5 native inner 70691 ok=true unknown=false settled @0d @e2 56005 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 70691)]
 1063 1700012756 0xc0/4 @e5 -> @0d native inner 70691 ok=true unknown=false settled @0d @e2 56005 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 70691)]
+1063 1700012756 0xc0/5 @e1 -> @e5 unwrap @e1 70691 ok=true unknown=false settled @0d @e2 56005 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 70691)]
 1064 1700012768 0xc1/0 @05 -> @e4 token @e2 13548 via @e5 ok=true unknown=true settled @05 @e2 13548 to @e1 [(EthAddress("0606060606060606060606060606060606060606"), 26627)]
 1064 1700012768 0xc1/1 @e4 -> @06 token @e1 26627 via @e5 ok=true unknown=true settled @05 @e2 13548 to @e1 [(EthAddress("0606060606060606060606060606060606060606"), 26627)]
 1064 1700012768 0xc1/2 @05 -> @e4 swap @e2 13548 to @e1 26627 ok=true unknown=true settled @05 @e2 13548 to @e1 [(EthAddress("0606060606060606060606060606060606060606"), 26627)]
@@ -847,6 +918,7 @@ truncated false
 1067 1700012804 0xcb/0 @04 -> @e6 native 50909 ok=true unknown=false
 1067 1700012804 0xcc/0 @09 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
 1067 1700012804 0xcc/1 @09 -> @e1 native 12437 ok=true unknown=true
+1067 1700012804 0xcc/2 @09 -> @e1 wrap @e1 12437 ok=true unknown=true
 1068 1700012816 0xcd/0 @0d -> @0b native 79592 ok=true unknown=false
 1068 1700012816 0xce/0 @07 -> @e6 native 42780 ok=true unknown=false
 1068 1700012816 0xcf/0 @09 -> @06 native 39004 ok=true unknown=false
@@ -855,7 +927,9 @@ truncated false
 1069 1700012828 0xd2/0 @0c -> @e4 token @e2 38572 via @e5 ok=true unknown=true
 1069 1700012828 0xd2/1 @e4 -> @e5 token @e1 97486 via @e5 ok=true unknown=true
 1069 1700012828 0xd2/2 @0c -> @e4 swap @e2 38572 to @e1 97486 ok=true unknown=true
+1069 1700012828 0xd2/3 @e1 -> @e5 unwrap @e1 97486 ok=true unknown=true
 1070 1700012840 0xd3/0 @05 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1070 1700012840 0xd3/1 @e1 -> @05 unwrap @e1 42160 ok=true unknown=true
 1070 1700012840 0xd4/0 @05 -> @a7 deployment ok=true unknown=false
 1070 1700012840 0xd5/0 @09 -> @e4 token @e2 35116 via @e5 ok=true unknown=true settled @09 @e2 35116 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 69320)]
 1070 1700012840 0xd5/1 @e4 -> @05 token @e1 69320 via @e5 ok=true unknown=true settled @09 @e2 35116 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 69320)]
@@ -863,6 +937,7 @@ truncated false
 1071 1700012852 0xd6/0 @0d -> @e4 token @e2 99005 via @e5 ok=true unknown=true
 1071 1700012852 0xd6/1 @e4 -> @e5 token @e1 61070 via @e5 ok=true unknown=true
 1071 1700012852 0xd6/2 @0d -> @e4 swap @e2 99005 to @e1 61070 ok=true unknown=true
+1071 1700012852 0xd6/3 @e1 -> @e5 unwrap @e1 61070 ok=true unknown=true
 1071 1700012852 0xd7/0 @0b -> @09 system DelegateResource/ENERGY 53717 to Some(EthAddress("0909090909090909090909090909090909090909")) ok=true unknown=false
 1071 1700012852 0xd8/0 @01 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
 1071 1700012852 0xd8/1 @01 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
@@ -874,6 +949,7 @@ truncated false
 1072 1700012864 0xd9/2 @0d -> @e4 swap @e2 24349 to @e1 62126 ok=true unknown=false settled @0d @e2 24349 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 62126)]
 1072 1700012864 0xd9/3 @e1 -> @e5 native inner 62126 ok=true unknown=false settled @0d @e2 24349 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 62126)]
 1072 1700012864 0xd9/4 @e5 -> @0d native inner 62126 ok=true unknown=false settled @0d @e2 24349 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 62126)]
+1072 1700012864 0xd9/5 @e1 -> @e5 unwrap @e1 62126 ok=true unknown=false settled @0d @e2 24349 to @00 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 62126)]
 1072 1700012864 0xda/0 @0a -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
 1072 1700012864 0xda/1 @0a -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
 1072 1700012864 0xda/2 @0a -> @e5 native 14737 ok=true unknown=false

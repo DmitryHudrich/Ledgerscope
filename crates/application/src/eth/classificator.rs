@@ -1,20 +1,27 @@
 use std::{fmt, io, sync::Arc};
 
-use alloy_primitives::U256;
+use alloy_primitives::{B256, U256};
 
 use domain::eth::{
-    EthAddress, EthLog, EthReceipt, EthTx, MinedTx, Swap, SwapSettlement,
+    EthAddress, EthLog, EthReceipt, EthTx, MinedTx, SourceKind, Swap, SwapSettlement, TagSource,
+    Wrapping,
     graph::{AssetTransfer, ContractAction, Interaction, InteractionKind, NativeTransfer},
 };
 
 use crate::eth::{
-    logs::{self, APPROVAL_TOPIC, TRANSFER_TOPIC, approval_of, transfer_of},
+    logs::{
+        self, APPROVAL_TOPIC, DEPOSIT_TOPIC, TRANSFER_TOPIC, WITHDRAWAL_TOPIC, approval_of,
+        transfer_of, wrapping_of,
+    },
     methods::{is_token_method, selector_of},
     native_moves::NativeMoves,
     ports::{PoolRegistry, SourcedMoves},
     settlement::{hides_native_moves, settle},
     swaps::decode_swap,
 };
+
+const DEPOSIT_EVENT: &str = "contract_event.deposit";
+const WITHDRAWAL_EVENT: &str = "contract_event.withdrawal";
 
 #[derive(Debug)]
 pub enum ClassificateError {
@@ -173,6 +180,33 @@ fn decode_erc20_transfer(log: &EthLog) -> Option<Erc20Transfer> {
     })
 }
 
+fn wrappings_of(receipt: &EthReceipt, wrapped_native: Option<&EthAddress>) -> Vec<ContractAction> {
+    let Some(wrapped) = wrapped_native.filter(|_| receipt.succeeded()) else {
+        return Vec::new();
+    };
+    let told = |log: &EthLog, topic: B256, event: &str| {
+        let (holder, amount) = wrapping_of(log, topic)?;
+        (!amount.is_zero()).then(|| Wrapping {
+            token: *wrapped,
+            holder,
+            amount,
+            source: TagSource::new(SourceKind::Provider, event, 1),
+        })
+    };
+    receipt
+        .logs()
+        .iter()
+        .filter(|log| log.address() == wrapped)
+        .filter_map(|log| {
+            told(log, DEPOSIT_TOPIC, DEPOSIT_EVENT)
+                .map(ContractAction::Wrap)
+                .or_else(|| {
+                    told(log, WITHDRAWAL_TOPIC, WITHDRAWAL_EVENT).map(ContractAction::Unwrap)
+                })
+        })
+        .collect()
+}
+
 fn is_plain_token_call(tx: &EthTx, receipt: &EthReceipt) -> bool {
     tx.amount().is_zero()
         && selector_of(tx.data()).is_some_and(|selector| is_token_method(&selector))
@@ -281,6 +315,15 @@ impl EthTxClassificator for FulliestEthTxClassificator {
             )]);
         };
 
+        let interactor = *tx.from();
+        let wrappings = wrappings_of(&receipt, self.wrapped_native.as_ref())
+            .into_iter()
+            .map(|action| InteractionKind::ContractInteraction {
+                contract_address,
+                interactor,
+                contract_interaction_type: action,
+            });
+
         if tx.data().is_empty() {
             let forwarded = if receipt.succeeded() {
                 logs::sourced_moves(&tx, &receipt)
@@ -292,13 +335,12 @@ impl EthTxClassificator for FulliestEthTxClassificator {
 
             return Ok(std::iter::once(transfer)
                 .chain(forwarded.iter().flat_map(inner_transfers))
-                .map(|transfer| {
-                    Interaction::new(receipt.clone(), InteractionKind::NativeTransfer(transfer))
-                })
+                .map(InteractionKind::NativeTransfer)
+                .chain(wrappings)
+                .map(|kind| Interaction::new(receipt.clone(), kind))
                 .collect());
         }
 
-        let interactor = *tx.from();
         let transfers: Vec<Erc20Transfer> = receipt
             .logs()
             .iter()
@@ -366,6 +408,7 @@ impl EthTxClassificator for FulliestEthTxClassificator {
                 contract_interaction_type: action,
             })
             .chain(natives.into_iter().map(InteractionKind::NativeTransfer))
+            .chain(wrappings)
             .map(|kind| {
                 Interaction::new(receipt.clone(), kind)
                     .settled(settlement.clone())
@@ -865,5 +908,64 @@ mod tests {
             InteractionKind::NativeTransfer(moved)
                 if moved.is_inner() && moved.source().is_some_and(|source| source.name() == "counting")
         ));
+    }
+
+    fn wrapping_log(emitter: u8, topic: B256, holder: u8, amount: u64) -> EthLog {
+        EthLog::new(
+            address(emitter),
+            vec![topic, address(holder).address().into_word()],
+            Bytes::from(U256::from(amount).to_be_bytes::<32>().to_vec()),
+        )
+    }
+
+    #[tokio::test]
+    async fn wrapping_is_shown_last_and_only_for_the_wrapped_coin() {
+        let (weth, fake) = (12, 13);
+        let classificator = FulliestEthTxClassificator::with_pools(
+            Arc::new(FixedPools(Vec::new())),
+            Some(address(weth)),
+        );
+        let receipt = |ok: bool| {
+            EthReceipt::new(
+                ok,
+                None,
+                vec![
+                    wrapping_log(weth, DEPOSIT_TOPIC, 9, 70),
+                    wrapping_log(fake, DEPOSIT_TOPIC, 9, 71),
+                    transfer_log(address(weth), address(9), address(3), 70),
+                    wrapping_log(weth, WITHDRAWAL_TOPIC, 9, 30),
+                    wrapping_log(weth, WITHDRAWAL_TOPIC, 9, 0),
+                ],
+            )
+        };
+        let run = |tx: EthTx, ok: bool| classificator.classificate(MinedTx::new(tx, receipt(ok)));
+
+        let found = run(call(9, 70, &[1, 2, 3, 4]), true).await.unwrap();
+        assert_eq!(found.len(), 4);
+        assert_eq!(erc20_of(&found[0]).2, U256::from(70));
+        assert!(matches!(
+            found[1].kind(),
+            InteractionKind::NativeTransfer(_)
+        ));
+        assert_eq!(found[2].endpoints(), Some((&address(9), &address(weth))));
+        assert_eq!(found[3].endpoints(), Some((&address(weth), &address(9))));
+        assert!(matches!(
+            found[3].kind(),
+            InteractionKind::ContractInteraction {
+                contract_interaction_type: ContractAction::Unwrap(wrapping),
+                ..
+            } if wrapping.amount == U256::from(30)
+                && wrapping.source.name() == "contract_event.withdrawal"
+        ));
+
+        let plain = run(call(weth, 70, &[]), true).await.unwrap();
+        assert!(matches!(
+            plain[0].kind(),
+            InteractionKind::NativeTransfer(_)
+        ));
+        assert_eq!(plain.len(), 3);
+
+        let failed = run(call(9, 70, &[1, 2, 3, 4]), false).await.unwrap();
+        assert!(failed.iter().all(|line| !line.kind().is_wrapping()));
     }
 }

@@ -750,6 +750,22 @@ pub enum ContractActionResponse {
         token_name: String,
         decimals: Option<u8>,
     },
+    Wrap {
+        token: String,
+        holder: String,
+        amount: String,
+        token_name: String,
+        decimals: Option<u8>,
+        source: TagSourceResponse,
+    },
+    Unwrap {
+        token: String,
+        holder: String,
+        amount: String,
+        token_name: String,
+        decimals: Option<u8>,
+        source: TagSourceResponse,
+    },
     Other {
         method: Option<String>,
         selector: Option<String>,
@@ -879,6 +895,28 @@ impl ContractActionResponse {
                     unlimited: *amount == U256::MAX,
                     token_name,
                     decimals,
+                }
+            }
+            ContractAction::Wrap(wrapping) => {
+                let (token_name, decimals) = token_of(&wrapping.token, tokens);
+                Self::Wrap {
+                    token: wrapping.token.to_string(),
+                    holder: wrapping.holder.to_string(),
+                    amount: wrapping.amount.to_string(),
+                    token_name,
+                    decimals,
+                    source: TagSourceResponse::from(&wrapping.source),
+                }
+            }
+            ContractAction::Unwrap(wrapping) => {
+                let (token_name, decimals) = token_of(&wrapping.token, tokens);
+                Self::Unwrap {
+                    token: wrapping.token.to_string(),
+                    holder: wrapping.holder.to_string(),
+                    amount: wrapping.amount.to_string(),
+                    token_name,
+                    decimals,
+                    source: TagSourceResponse::from(&wrapping.source),
                 }
             }
             ContractAction::Other { selector } => Self::Other {
