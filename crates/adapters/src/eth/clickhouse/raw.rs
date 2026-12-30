@@ -1,8 +1,9 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     io,
 };
 
+use futures::{StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -15,6 +16,7 @@ pub(super) const RAW_TXS_TABLE: &str = "raw_txs";
 pub(super) const RAW_TRACES_TABLE: &str = "raw_traces";
 pub(super) const NODE_DATA_TABLE: &str = "node_data";
 const BLOCKS_PER_INSERT: usize = 100;
+const TRACED_BLOCKS_IN_FLIGHT: usize = 4;
 const MAX_RANGES: usize = 2000;
 
 pub(super) const RAW_SCHEMAS: [&str; 4] = [
@@ -123,10 +125,11 @@ const EVM_PARTIES: [&str; 2] = [
     "lower(JSONExtractString(tx, 'to'))",
 ];
 
-const TRON_PARTIES: [&str; 4] = [
+const TRON_PARTIES: [&str; 5] = [
     "owner_address",
     "to_address",
     "receiver_address",
+    "account_address",
     "contract_address",
 ];
 
@@ -175,8 +178,47 @@ struct TextRow {
     text: String,
 }
 
-fn parsed(text: &str) -> io::Result<Value> {
-    serde_json::from_str(text).map_err(|error| io::Error::other(format!("broken raw row: {error}")))
+fn lenient(text: String) -> Value {
+    serde_json::from_str(&text).unwrap_or(Value::String(text))
+}
+
+struct Wanted {
+    blocks: String,
+    txs: String,
+}
+
+#[derive(Deserialize)]
+struct TraceText {
+    place: u64,
+    hash: String,
+    text: String,
+}
+
+fn trace_query(chain_id: u64, block: u64, txs: &[(&str, u32)]) -> String {
+    let keys: Vec<String> = txs.iter().map(|(key, _)| (*key).to_owned()).collect();
+    let mut keys = listed_hashes(&keys);
+    if keys.is_empty() {
+        keys.push("''".to_owned());
+    }
+    let positions: Vec<String> = txs
+        .iter()
+        .map(|(_, index)| (u64::from(*index) + 1).to_string())
+        .collect();
+    format!(
+        "SELECT place, hash, text FROM ( \
+             SELECT found.1 AS place, found.2 AS text, \
+                 replaceOne(lower(JSONExtractString(found.2, 'txHash')), '0x', '') AS hash \
+             FROM ( \
+                 SELECT arrayJoin(arrayZip(arrayEnumerate(list), list)) AS found FROM ( \
+                     SELECT JSONExtractArrayRaw(trace) AS list FROM {RAW_TRACES_TABLE} \
+                     WHERE chain_id = {chain_id} AND block_number = {block} LIMIT 1 \
+                 ) \
+             ) \
+         ) WHERE (hash != '' AND hash IN ({})) OR (hash = '' AND place IN ({})) \
+         ORDER BY place",
+        keys.join(","),
+        positions.join(",")
+    )
 }
 
 fn timestamp_of(header: &Value) -> u64 {
@@ -285,8 +327,10 @@ impl ClickhouseTxRepository {
                 self.chain_id
             ))
             .await?;
-        rows.first()
-            .map_or(Ok(Value::Null), |row| parsed(&row.text))
+        Ok(rows
+            .into_iter()
+            .next()
+            .map_or(Value::Null, |row| lenient(row.text)))
     }
 
     pub async fn save_node_data(&self, data: &NodeData) -> io::Result<()> {
@@ -363,7 +407,11 @@ impl ClickhouseTxRepository {
         Ok(rows.into_iter().map(|row| row.text).collect())
     }
 
-    pub async fn raw_page(&self, filter: &RawFilter) -> io::Result<RawPage> {
+    pub fn chain_id(&self) -> u64 {
+        self.chain_id
+    }
+
+    fn wanted(&self, filter: &RawFilter) -> Option<Wanted> {
         let mut conditions = vec![format!("chain_id = {}", self.chain_id)];
         if let Some(from) = filter.from_block {
             conditions.push(format!("block_number >= {from}"));
@@ -371,36 +419,51 @@ impl ClickhouseTxRepository {
         if let Some(to) = filter.to_block {
             conditions.push(format!("block_number <= {to}"));
         }
-        let blocks_in_range = conditions.join(" AND ");
+        let blocks = conditions.join(" AND ");
         if let Some(address) = &filter.address {
-            let Some(condition) = party_condition(address) else {
-                return Ok(RawPage::default());
-            };
-            conditions.push(condition);
+            conditions.push(party_condition(address)?);
         }
         if let Some(hashes) = &filter.hashes {
             let listed = listed_hashes(hashes);
             if listed.is_empty() {
-                return Ok(RawPage::default());
+                return None;
             }
             conditions.push(format!("tx_hash IN ({})", listed.join(",")));
         }
-        let wanted = conditions.join(" AND ");
+        Some(Wanted {
+            blocks,
+            txs: conditions.join(" AND "),
+        })
+    }
 
-        let totals: Vec<TotalRow> = self
+    pub async fn raw_totals(&self, filter: &RawFilter) -> io::Result<(u64, u64)> {
+        let Some(Wanted { blocks, txs }) = self.wanted(filter) else {
+            return Ok((0, 0));
+        };
+        let txs: Vec<TotalRow> = self
             .rows(&format!(
-                "SELECT count() AS value FROM {RAW_TXS_TABLE} FINAL WHERE {wanted}"
+                "SELECT count() AS value FROM {RAW_TXS_TABLE} FINAL WHERE {txs}"
             ))
             .await?;
         let blocks: Vec<TotalRow> = self
             .rows(&format!(
-                "SELECT uniqExact(block_number) AS value FROM {RAW_BLOCKS_TABLE} WHERE {blocks_in_range}"
+                "SELECT uniqExact(block_number) AS value FROM {RAW_BLOCKS_TABLE} WHERE {blocks}"
             ))
             .await?;
+        Ok((
+            txs.first().map_or(0, |row| row.value),
+            blocks.first().map_or(0, |row| row.value),
+        ))
+    }
+
+    pub async fn raw_rows(&self, filter: &RawFilter) -> io::Result<Vec<RawRow>> {
+        let Some(Wanted { txs, .. }) = self.wanted(filter) else {
+            return Ok(Vec::new());
+        };
         let rows: Vec<PageRow> = self
             .rows(&format!(
                 "SELECT block_number, tx_index, tx_hash, tx, receipt FROM {RAW_TXS_TABLE} FINAL \
-                 WHERE {wanted} ORDER BY block_number DESC, tx_index DESC LIMIT {} OFFSET {}",
+                 WHERE {txs} ORDER BY block_number DESC, tx_index DESC LIMIT {} OFFSET {}",
                 filter.limit, filter.offset
             ))
             .await?;
@@ -418,31 +481,94 @@ impl ClickhouseTxRepository {
             ))
             .await?
         };
-        let timestamps = headers
+        let timestamps: HashMap<u64, u64> = headers
             .into_iter()
-            .map(|row| Ok((row.block_number, timestamp_of(&parsed(&row.header)?))))
-            .collect::<io::Result<HashMap<u64, u64>>>()?;
+            .map(|row| (row.block_number, timestamp_of(&lenient(row.header))))
+            .collect();
 
+        Ok(rows
+            .into_iter()
+            .map(|row| RawRow {
+                block_number: row.block_number,
+                tx_index: row.tx_index,
+                timestamp: timestamps
+                    .get(&row.block_number)
+                    .copied()
+                    .unwrap_or_default(),
+                tx: lenient(row.tx),
+                receipt: lenient(row.receipt),
+                tx_hash: row.tx_hash,
+            })
+            .collect())
+    }
+
+    pub async fn raw_page(&self, filter: &RawFilter) -> io::Result<RawPage> {
+        let (total, stored_blocks) = self.raw_totals(filter).await?;
         Ok(RawPage {
-            total: totals.first().map_or(0, |row| row.value),
-            stored_blocks: blocks.first().map_or(0, |row| row.value),
-            rows: rows
-                .into_iter()
-                .map(|row| {
-                    Ok(RawRow {
-                        block_number: row.block_number,
-                        tx_index: row.tx_index,
-                        timestamp: timestamps
-                            .get(&row.block_number)
-                            .copied()
-                            .unwrap_or_default(),
-                        tx: parsed(&row.tx)?,
-                        receipt: parsed(&row.receipt)?,
-                        tx_hash: row.tx_hash,
-                    })
-                })
-                .collect::<io::Result<Vec<_>>>()?,
+            total,
+            stored_blocks,
+            rows: self.raw_rows(filter).await?,
         })
+    }
+
+    pub async fn raw_traces_of(&self, rows: &[RawRow]) -> io::Result<HashMap<String, Value>> {
+        let mut wanted: BTreeMap<u64, Vec<(&str, u32)>> = BTreeMap::new();
+        for row in rows {
+            wanted
+                .entry(row.block_number)
+                .or_default()
+                .push((&row.tx_hash, row.tx_index));
+        }
+        if wanted.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let listed: Vec<String> = wanted.keys().map(u64::to_string).collect();
+        let traced: Vec<NumberRow> = self
+            .rows(&format!(
+                "SELECT DISTINCT block_number FROM {RAW_TRACES_TABLE} \
+                 WHERE chain_id = {} AND block_number IN ({})",
+                self.chain_id,
+                listed.join(",")
+            ))
+            .await?;
+        let asked = traced.into_iter().filter_map(|row| {
+            let txs = wanted.get(&row.block_number)?;
+            Some(self.block_traces(row.block_number, txs))
+        });
+        let found: Vec<Vec<(String, Value)>> = futures::stream::iter(asked)
+            .buffer_unordered(TRACED_BLOCKS_IN_FLIGHT)
+            .try_collect()
+            .await?;
+        Ok(found.into_iter().flatten().collect())
+    }
+
+    async fn block_traces(
+        &self,
+        block: u64,
+        txs: &[(&str, u32)],
+    ) -> io::Result<Vec<(String, Value)>> {
+        let rows: Vec<TraceText> = self.rows(&trace_query(self.chain_id, block, txs)).await?;
+        let mut named: HashMap<String, Vec<Value>> = HashMap::new();
+        let mut placed: HashMap<u64, Value> = HashMap::new();
+        for row in rows {
+            let trace = lenient(row.text);
+            if row.hash.is_empty() {
+                placed.insert(row.place, trace);
+            } else {
+                named.entry(row.hash).or_default().push(trace);
+            }
+        }
+        Ok(txs
+            .iter()
+            .filter_map(|(key, index)| {
+                let trace = match named.remove(*key) {
+                    Some(mut own) if own.len() == 1 => own.remove(0),
+                    Some(own) => Value::Array(own),
+                    None => placed.remove(&(u64::from(*index) + 1))?,
+                };
+                Some(((*key).to_owned(), trace))
+            })
+            .collect())
     }
 
     pub async fn raw_transaction(&self, key: &str) -> io::Result<Option<RawTransaction>> {
@@ -456,16 +582,19 @@ impl ClickhouseTxRepository {
                 self.chain_id
             ))
             .await?;
-        let Some(row) = rows.first() else {
+        let Some(row) = rows.into_iter().next() else {
             return Ok(None);
         };
+        let header = self
+            .text_of(RAW_BLOCKS_TABLE, "header", row.block_number)
+            .await?;
         Ok(Some(RawTransaction {
             block_number: row.block_number,
-            header: self
-                .text_of(RAW_BLOCKS_TABLE, "header", row.block_number)
-                .await?,
-            tx: parsed(&row.tx)?,
-            receipt: parsed(&row.receipt)?,
+            tx_index: row.tx_index,
+            timestamp: timestamp_of(&header),
+            header,
+            tx: lenient(row.tx),
+            receipt: lenient(row.receipt),
             trace: own_trace(
                 self.text_of(RAW_TRACES_TABLE, "trace", row.block_number)
                     .await?,
@@ -486,6 +615,21 @@ mod tests {
         assert!(party_condition(&format!("41{}", "ab".repeat(20))).is_some());
         assert!(party_condition("' OR 1 = 1 --").is_none());
         assert!(party_condition("0xabc").is_none());
+    }
+
+    #[test]
+    fn traces_are_asked_only_for_the_wanted_transactions() {
+        let key = "ab".repeat(32);
+        let query = trace_query(1, 7, &[(&key, 0), ("' OR 1 = 1 --", 4)]);
+        assert!(query.contains(&format!("hash IN ('{key}')")));
+        assert!(query.contains("place IN (1,5)"));
+        assert!(!query.contains("OR 1 = 1"));
+    }
+
+    #[test]
+    fn a_broken_row_is_kept_as_text() {
+        assert_eq!(lenient("{\"a\"".to_owned()), "{\"a\"");
+        assert_eq!(lenient("null".to_owned()), Value::Null);
     }
 
     #[test]

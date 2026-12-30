@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -8,10 +8,18 @@ use std::{
     time::Duration,
 };
 
+use application::native::{NativeQuery, NativeStock, NativeTxSource};
+use domain::{
+    eth::EthAddress,
+    native::{NativePlace, NativeTransaction},
+};
 use serde_json::Value;
 use tokio::sync::Notify;
 
-use crate::eth::ClickhouseTxRepository;
+use crate::eth::{
+    ClickhouseTxRepository,
+    native::{self, RawParts},
+};
 
 const WINDOW: u64 = 20;
 const GIVE_UP_AFTER: usize = 5;
@@ -40,6 +48,8 @@ pub struct RawBlock {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RawTransaction {
     pub block_number: u64,
+    pub tx_index: u32,
+    pub timestamp: u64,
     pub header: Value,
     pub tx: Value,
     pub receipt: Value,
@@ -94,6 +104,14 @@ pub trait RawSource: Send + Sync {
 
     async fn traces(&self, _from: u64, _to: u64) -> io::Result<Vec<(u64, Value)>> {
         Ok(Vec::new())
+    }
+
+    fn spelled(&self, address: &EthAddress) -> String {
+        address.hex()
+    }
+
+    fn native(&self, parts: &RawParts<'_>) -> NativeTransaction {
+        native::evm::read(parts)
     }
 }
 
@@ -379,6 +397,42 @@ impl RawArchive {
         self.store.raw_page(filter).await
     }
 
+    pub fn spelled(&self, address: &EthAddress) -> String {
+        self.source.spelled(address)
+    }
+
+    pub async fn native_rows(&self, rows: &[RawRow]) -> io::Result<Vec<NativeTransaction>> {
+        let traces = if self.source.traces_apart() {
+            self.store.raw_traces_of(rows).await?
+        } else {
+            HashMap::new()
+        };
+        Ok(rows
+            .iter()
+            .map(|row| {
+                self.source.native(&RawParts {
+                    chain: self.store.chain_id(),
+                    key: &row.tx_hash,
+                    place: place_of(row.block_number, row.tx_index, row.timestamp),
+                    tx: &row.tx,
+                    receipt: &row.receipt,
+                    trace: traces.get(&row.tx_hash).unwrap_or(&Value::Null),
+                })
+            })
+            .collect())
+    }
+
+    pub fn native(&self, tx_hash: &str, found: &RawTransaction) -> NativeTransaction {
+        self.source.native(&RawParts {
+            chain: self.store.chain_id(),
+            key: &tx_key(tx_hash),
+            place: place_of(found.block_number, found.tx_index, found.timestamp),
+            tx: &found.tx,
+            receipt: &found.receipt,
+            trace: &found.trace,
+        })
+    }
+
     pub async fn missing(&self, hashes: &[String]) -> io::Result<Vec<String>> {
         let stored = self.store.raw_stored(hashes).await?;
         Ok(hashes
@@ -403,6 +457,51 @@ impl RawArchive {
         let blocks = self.source.raw_blocks(block, block).await?;
         self.store.save_raw(&blocks).await?;
         self.store.raw_transaction(&key).await
+    }
+}
+
+fn place_of(block: u64, index: u32, timestamp: u64) -> NativePlace {
+    NativePlace {
+        block,
+        index,
+        timestamp: (timestamp > 0).then_some(timestamp),
+    }
+}
+
+impl RawArchive {
+    fn filter(&self, query: &NativeQuery, offset: u64, limit: u32) -> RawFilter {
+        RawFilter {
+            from_block: query.span.map(|span| span.from_block()),
+            to_block: query.span.map(|span| span.to_block()),
+            address: query.address.as_ref().map(|address| self.spelled(address)),
+            hashes: query.hashes.clone(),
+            limit,
+            offset,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl NativeTxSource for RawArchive {
+    async fn stock(&self, query: &NativeQuery) -> io::Result<NativeStock> {
+        let (transactions, blocks) = self.store.raw_totals(&self.filter(query, 0, 0)).await?;
+        Ok(NativeStock {
+            transactions,
+            blocks,
+        })
+    }
+
+    async fn transactions(
+        &self,
+        query: &NativeQuery,
+        offset: u64,
+        limit: u32,
+    ) -> io::Result<Vec<NativeTransaction>> {
+        let rows = self
+            .store
+            .raw_rows(&self.filter(query, offset, limit))
+            .await?;
+        self.native_rows(&rows).await
     }
 }
 

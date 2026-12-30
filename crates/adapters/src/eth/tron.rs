@@ -13,8 +13,9 @@ use application::{
         ports::{EthRpcSource, EthTxSource, FoundLog, LogQuery, Reverted},
     },
 };
-use domain::eth::{
-    BlockRef, EthAddress, EthLog, EthReceipt, EthTx, IssuedAsset, MinedTx, NativeMove,
+use domain::{
+    eth::{BlockRef, EthAddress, EthLog, EthReceipt, EthTx, IssuedAsset, MinedTx, NativeMove},
+    native::NativeTransaction,
 };
 use futures::{StreamExt, TryStreamExt};
 use reqwest::Url;
@@ -22,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::eth::{
     ClickhouseTxRepository,
+    native::{self, RawParts},
     raw::{RawBlock, RawSource, RawTx, tx_key},
     rpc::RpcPool,
 };
@@ -375,6 +377,14 @@ impl RawSource for TronTxSource {
             .buffered(BLOCKS_IN_FLIGHT)
             .try_collect()
             .await
+    }
+
+    fn spelled(&self, address: &EthAddress) -> String {
+        address.tron_hex()
+    }
+
+    fn native(&self, parts: &RawParts<'_>) -> NativeTransaction {
+        native::tron::read(parts)
     }
 }
 

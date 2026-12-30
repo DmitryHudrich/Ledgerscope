@@ -5,6 +5,7 @@ pub mod clickhouse;
 pub mod crossings;
 pub mod cryptolabel;
 pub mod etherscan;
+pub mod native;
 pub mod networks;
 pub mod online;
 mod rate_limiter;

@@ -184,4 +184,32 @@ async fn raw_data_is_backfilled_once_and_read_back() {
     .unwrap();
     assert_eq!(stuck.status().note.as_deref(), Some("cancelled"));
     assert_eq!(stuck.status().failed, 0);
+
+    let own = |number: u64| format!("0x{number:064x}");
+    let named = json!([
+        { "txHash": own(77), "result": { "type": "CALL" } },
+        { "txHash": own(20), "result": { "type": "STATICCALL" } },
+        { "txHash": own(20), "result": { "type": "CREATE" } },
+    ]);
+    let bare = json!([{ "result": { "type": "CALL" } }]);
+    store
+        .save_raw_traces(&[(20, named), (21, bare)])
+        .await
+        .unwrap();
+    let rows = store
+        .raw_rows(&RawFilter {
+            from_block: Some(20),
+            to_block: Some(22),
+            limit: 10,
+            ..RawFilter::default()
+        })
+        .await
+        .unwrap();
+    let traces = store.raw_traces_of(&rows).await.unwrap();
+    assert_eq!(traces.len(), 2);
+    assert_eq!(
+        traces[&format!("{:064x}", 20)][1]["result"]["type"],
+        "CREATE"
+    );
+    assert_eq!(traces[&format!("{:064x}", 21)]["result"]["type"], "CALL");
 }
