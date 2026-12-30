@@ -37,9 +37,13 @@ impl utoipa::Modify for ObserverAuth {
 #[derive(OpenApi)]
 #[openapi(
     modifiers(&ObserverAuth),
+    components(schemas(
+        crate::dto::label_table::LabelOriginDto,
+        crate::dto::tasks::StoppableKind,
+    )),
     info(
         title = "Ledgerscope API",
-        description = "Address graphs and index coverage over indexed transactions of ethereum and its l2s.",
+        description = "Address graphs and index coverage over indexed transactions of Ethereum, Tron and other EVM chains, with traces across bridges between Ethereum and Tron.",
     ),
     paths(
         routes::chains,
@@ -248,6 +252,32 @@ pub struct ApiDoc;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn named(value: &serde_json::Value, found: &mut std::collections::BTreeSet<String>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if let Some(name) = map
+                    .get("$ref")
+                    .and_then(|name| name.as_str())
+                    .and_then(|name| name.strip_prefix("#/components/schemas/"))
+                {
+                    found.insert(name.to_owned());
+                }
+                map.values().for_each(|value| named(value, found));
+            }
+            serde_json::Value::Array(list) => list.iter().for_each(|value| named(value, found)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn every_schema_the_spec_names_is_described() {
+        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
+        let mut found = Default::default();
+        named(&spec, &mut found);
+        found.retain(|name| !spec["components"]["schemas"][name].is_object());
+        assert!(found.is_empty(), "{found:?}");
+    }
 
     #[test]
     fn every_route_reaches_the_spec() {

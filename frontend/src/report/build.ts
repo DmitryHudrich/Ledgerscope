@@ -9,6 +9,7 @@ import type { Quote } from '../api/valuations';
 import type { AddressLabel, ChainInfo, GraphEdge, TaintAsset, TraceRisk } from '../api/types';
 import { taintAssetKey, type GraphModel, type GraphNode } from '../graph/model';
 import { displayAddress } from '../lib/chain';
+import { crossingNetwork } from '../lib/crossChain';
 import { GAP_TEXT, sourceTitle, type FiatEntry } from '../lib/fiat';
 import type { GraphGroup } from '../lib/groups';
 import { METHOD_TITLE, RISK_TITLE, categoryTitle, directionTitle, percent, shareBps } from '../lib/risk';
@@ -734,6 +735,37 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
       title: `Activity per ${unit}`,
       level: 1,
       blocks: [{ kind: 'table', table: table('timeline', 'Activity over time', [['period', 'Period'], ['asset', 'Asset'], ['count', 'Transfers', true], ['amount', 'Amount', true]], rows) }],
+    });
+  }
+
+  const crossed = touching.flatMap((transfer) => (transfer.edge.kind === 'crossing' ? [{ transfer, link: transfer.edge.crossing }] : []));
+  if (crossed.length > 0) {
+    const rows = crossed.map(({ transfer, link }) => ({
+      time: time(transfer.time),
+      bridge: link.name,
+      direction: link.side === 'departure' ? 'Went to another network' : 'Came from another network',
+      network: crossingNetwork(link) ?? 'Unknown',
+      amount: transfer.amount === null ? '' : `${exactUnits(transfer.amount, transfer.decimals ?? 0, transfer.decimals ?? 0, o.thousands)} ${transfer.symbol}`.trim(),
+      recipient: link.side === 'departure' ? link.recipient ?? link.far?.party ?? '' : link.far?.party ?? '',
+      state: link.far ? 'Found by the order number' : 'Not linked, the trace stops here',
+      order: link.id,
+      hash: transfer.hash,
+      other: link.far?.tx_hash ?? '',
+    }));
+    sections.push({
+      id: 'crossings',
+      title: 'Transfers between networks',
+      level: 1,
+      blocks: [{
+        kind: 'table',
+        table: table(
+          'crossings',
+          'Transfers between networks',
+          [['time', 'Time'], ['bridge', 'Bridge'], ['direction', 'Direction'], ['network', 'Other network'], ['amount', 'Amount', true], ['recipient', 'Address on the other side'], ['state', 'Other side'], ['order', 'Order number'], ['hash', 'Transaction'], ['other', 'Transaction on the other side']],
+          rows,
+          'Both sides are joined only by the order number of the bridge.',
+        ),
+      }],
     });
   }
 

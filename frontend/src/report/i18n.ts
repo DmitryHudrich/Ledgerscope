@@ -3,6 +3,18 @@ import type { Block, ReportDoc, Table } from './build';
 export type ReportLanguage = 'en' | 'ru';
 
 const RU: Record<string, string> = {
+  'Transfers between networks': 'Переводы между сетями',
+  'Other network': 'Другая сеть',
+  'Address on the other side': 'Адрес на другой стороне',
+  'Other side': 'Вторая сторона',
+  'Order number': 'Номер заявки',
+  'Transaction': 'Транзакция',
+  'Transaction on the other side': 'Транзакция на другой стороне',
+  'Went to another network': 'Ушло в другую сеть',
+  'Came from another network': 'Пришло из другой сети',
+  'Found by the order number': 'Найдена по номеру заявки',
+  'Not linked, the trace stops here': 'Не связана, трассировка здесь останавливается',
+  'Both sides are joined only by the order number of the bridge.': 'Стороны связаны только по номеру заявки моста.',
   'Case status': 'Статус дела',
   'Responsible': 'Ответственный',
   'Due date': 'Срок',

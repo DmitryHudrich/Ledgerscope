@@ -100,7 +100,7 @@ Context: analysis of a LedgerScope export (Ethereum, blocks 26306142–26323955)
 - [x] IP ↔ wallet from TLS observations
 - [x] Address label providers: Tronscan (Tron) and CryptoLabel (Ethereum mainnet, Tron)
 - [x] Entities, clusters, attributions and identity claims with provenance; import and export of entities and labels with field mapping
-- [x] Tron bridge addresses as a built-in list
+- [x] Ethereum and Tron bridge addresses as built-in lists
 - [x] MCP server: every documented API operation as a tool, except auth, API keys, public links, streams and TLS intake
 - [ ] Store tags in Postgres (currently computed on the fly per request)
 - [ ] More label providers: Arkham, open label sets
@@ -147,7 +147,7 @@ Context: analysis of a LedgerScope export (Ethereum, blocks 26306142–26323955)
 
 ### 3. Other protocols
 
-- [ ] Bridges (Across, Stargate, LayerZero, Wormhole, native L2 bridges) (partial: known Tron bridge addresses are marked, no matching with the other chain)
+- [ ] Bridges (Across, Stargate, LayerZero, Wormhole, native L2 bridges) (partial: Ethereum and Tron sides are matched by order number for LayerZero OFT, deBridge, Across, Symbiosis, Butter and Allbridge; L2 not yet)
 - [ ] ERC-4337 (bundler ≠ user) and Safe multisigs
 - [ ] EIP-7702: delegated EOAs break the simple EOA / contract split
 - [ ] Lending / staking: Aave, Compound, Morpho, Lido (rebasing tokens, stETH)
@@ -219,7 +219,7 @@ Constraint: few public nodes serve `trace_*` / `debug_trace*`. Inner ETH is take
 - [ ] Case import: key `incident.theft` and a link to the alert for a whole seed list (partial: address lists can be pasted as roots, labels and entities can be imported in bulk)
 - [ ] Follow-the-money traversal: mark exits by kind (CEX, instant exchange, XMR swap, bridge) (partial: tracing goes in time order, through swaps, and stops at chosen addresses)
 - [ ] Label set for instant exchanges and XMR swap services (WellWallet, Kyrrex, Wagyu, FixedFloat, ChangeNOW, SideShift, eXch, …) with `provider` provenance; keys `entity.instant_exchange`, `entity.xmr_swap`
-- [ ] Cross-chain edges from bridge logs: Across `FundsDeposited` (`destinationChainId`, `recipient`), CCTP `DepositForBurn` (`destinationDomain`, `mintRecipient`); edge to the same or another address on the destination chain
+- [ ] Cross-chain edges from bridge logs: Across `FundsDeposited` (`destinationChainId`, `recipient`), CCTP `DepositForBurn` (`destinationDomain`, `mintRecipient`); edge to the same or another address on the destination chain (partial: done between Ethereum and Tron, other networks are only named)
 - [ ] One request across several EVM chains for the same seed list
 - [ ] Window per address from its first incoming transfer instead of one global range (partial: the block limit is optional, the screener suggests ranges by address activity)
 - [ ] Watch seeds and traced addresses for new activity (the actor is still moving funds)
