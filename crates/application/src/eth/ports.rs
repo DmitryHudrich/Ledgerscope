@@ -217,7 +217,7 @@ pub fn reverted(error: &io::Error) -> bool {
 pub struct LogQuery {
     pub addresses: Vec<EthAddress>,
     pub events: Vec<B256>,
-    pub topic: Option<B256>,
+    pub topics: [Option<B256>; 3],
     pub from_block: u64,
     pub to_block: u64,
 }
@@ -241,6 +241,10 @@ pub trait EthRpcSource: Send + Sync {
     async fn code(&self, address: &EthAddress, block: BlockRef) -> Result<Bytes, io::Error>;
 
     async fn receipt(&self, tx_hash: &TxHash) -> Result<Option<EthReceipt>, io::Error>;
+
+    async fn mined(&self, _tx: &TxHash) -> Result<Option<MinedTx>, io::Error> {
+        Ok(None)
+    }
 
     async fn native_moves(&self, _tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error> {
         Ok(None)
@@ -343,4 +347,21 @@ pub trait AddressScreener: Send + Sync {
         until_ms: Option<u64>,
         max_events: usize,
     ) -> Result<ScreenedActivity, ScreenerError>;
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct HistoryPage {
+    pub txs: Vec<MinedTx>,
+    pub complete: bool,
+}
+
+#[async_trait::async_trait]
+pub trait AddressHistory: Send + Sync {
+    async fn txs(
+        &self,
+        address: &EthAddress,
+        from_time: u64,
+        to_time: u64,
+        limit: usize,
+    ) -> Result<HistoryPage, io::Error>;
 }

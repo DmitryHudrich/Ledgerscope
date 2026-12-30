@@ -399,27 +399,22 @@ impl EthRpcSource for RpcTxSource {
         if !query.events.is_empty() {
             filter = filter.event_signature(query.events.clone());
         }
-        if let Some(topic) = query.topic {
+        let [first, second, third] = query.topics;
+        if let Some(topic) = first {
             filter = filter.topic1(topic);
+        }
+        if let Some(topic) = second {
+            filter = filter.topic2(topic);
+        }
+        if let Some(topic) = third {
+            filter = filter.topic3(topic);
         }
         let found = self
             .provider
             .get_logs(&filter)
             .await
             .map_err(|error| io::Error::other(format!("eth_getLogs failed: {error}")))?;
-        Ok(Some(
-            found
-                .iter()
-                .filter(|log| !log.removed)
-                .filter_map(|log| {
-                    Some(FoundLog {
-                        log: parse::log(log),
-                        block: log.block_number?,
-                        tx_hash: log.transaction_hash?,
-                    })
-                })
-                .collect(),
-        ))
+        Ok(Some(parse::found_logs(&found)))
     }
 
     async fn block_time(&self, block: u64) -> Result<Option<u64>, io::Error> {
@@ -441,6 +436,31 @@ impl EthRpcSource for RpcTxSource {
             })?;
 
         Ok(found.as_ref().map(parse::receipt))
+    }
+
+    async fn mined(&self, hash: &TxHash) -> Result<Option<MinedTx>, io::Error> {
+        let failed = |error: TransportError| {
+            io::Error::other(format!("a transaction could not be read: {error}"))
+        };
+        let (tx, receipt) = futures::future::try_join(
+            self.provider.get_transaction_by_hash(*hash).into_future(),
+            self.provider.get_transaction_receipt(*hash).into_future(),
+        )
+        .await
+        .map_err(failed)?;
+        let (Some(tx), Some(receipt)) = (tx, receipt) else {
+            return Ok(None);
+        };
+        let Some(block) = tx.block_number else {
+            return Ok(None);
+        };
+        let Some(time) = self.block_time(block).await? else {
+            return Ok(None);
+        };
+        Ok(Some(MinedTx::new(
+            parse::tx(&tx, block, time),
+            parse::receipt(&receipt),
+        )))
     }
 
     async fn native_moves(&self, tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error> {

@@ -3,11 +3,13 @@ use std::collections::BTreeSet;
 use alloy_primitives::U256;
 use serde::{Deserialize, Serialize};
 
-use domain::{eth::EthAddress, registry::Risk};
+use domain::{chain::Bucket, registry::Risk};
 
-use crate::eth::{
-    exposure::{Exposure, part_bps},
-    marks::{Mark, Marks},
+use crate::{
+    eth::{
+        exposure::{Exposure, part_bps},
+        marks::{BucketMarks, Mark},
+    },
     taint::{Asset, Direction, FULL_SHARE_BPS},
 };
 
@@ -77,7 +79,7 @@ pub struct Verdict {
     pub amount: U256,
     pub share_bps: u64,
     pub nearest: Option<u32>,
-    pub addresses: Vec<EthAddress>,
+    pub addresses: Vec<Bucket>,
     pub grounds: Vec<Mark>,
 }
 
@@ -215,7 +217,7 @@ impl RuleSet {
         Ok(())
     }
 
-    pub fn judge(&self, exposures: &[Exposure], marks: &Marks) -> Vec<Verdict> {
+    pub fn judge(&self, exposures: &[Exposure], marks: &BucketMarks) -> Vec<Verdict> {
         let mut verdicts = Vec::new();
         for exposure in exposures {
             for rule in self
@@ -294,14 +296,14 @@ mod tests {
     use domain::eth::TagSource;
 
     use super::*;
-    use crate::eth::{
-        exposure::{ExposureRow, Standing},
+    use crate::{
+        eth::exposure::{ExposureRow, Standing},
         taint::TaintMethod,
     };
 
     fn row(byte: u8, amount: u64, hops: u32) -> ExposureRow {
         ExposureRow {
-            address: EthAddress::from([byte; 20]),
+            address: Bucket::of_eth(1, &domain::eth::EthAddress::from([byte; 20])),
             standing: Standing::Source,
             amount: U256::from(amount),
             share_bps: amount,
@@ -315,7 +317,7 @@ mod tests {
         Exposure {
             direction: Direction::Backward,
             method: TaintMethod::Haircut,
-            asset: Asset::Native,
+            asset: Asset::native(1),
             total: U256::from(10_000),
             unattributed: U256::ZERO,
             rows,
@@ -323,9 +325,9 @@ mod tests {
         }
     }
 
-    fn marked(byte: u8, category: &str, risk: Risk, until: Option<u64>) -> Marks {
-        Marks::from([(
-            EthAddress::from([byte; 20]),
+    fn marked(byte: u8, category: &str, risk: Risk, until: Option<u64>) -> BucketMarks {
+        BucketMarks::from([(
+            Bucket::of_eth(1, &domain::eth::EthAddress::from([byte; 20])),
             vec![Mark {
                 category: category.to_owned(),
                 name: "x".to_owned(),

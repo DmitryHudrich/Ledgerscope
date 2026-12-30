@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use alloy_primitives::U256;
 
-use domain::{eth::EthAddress, registry::Risk};
+use domain::{chain::Bucket, registry::Risk};
 
-use crate::eth::{
-    marks::{Marks, UNLABELED, leading},
+use crate::{
+    eth::marks::{BucketMarks, UNLABELED, leading},
     taint::{Asset, Backtrace, Direction, FULL_SHARE_BPS, TaintMethod, TaintTrace, share},
 };
 
@@ -30,7 +30,7 @@ impl Standing {
 
 #[derive(Clone, Debug)]
 pub struct ExposureRow {
-    pub address: EthAddress,
+    pub address: Bucket,
     pub standing: Standing,
     pub amount: U256,
     pub share_bps: u64,
@@ -72,23 +72,27 @@ struct Draft {
     row: ExposureRow,
 }
 
-type Seen = HashMap<EthAddress, (u32, u64, u64)>;
+type Seen = HashMap<Bucket, (u32, u64, u64)>;
 
 fn along(
     trace: &TaintTrace,
-    seeds: &HashSet<EthAddress>,
-    peer: impl Fn(&crate::eth::taint::TaintedMove) -> (EthAddress, EthAddress),
+    seeds: &HashSet<Bucket>,
+    peer: impl Fn(&crate::taint::TaintedMove) -> (Bucket, Bucket),
 ) -> Seen {
-    let mut near: HashMap<EthAddress, u32> = seeds.iter().map(|seed| (*seed, 0)).collect();
-    let mut times: HashMap<EthAddress, (u64, u64)> = HashMap::new();
-    let mut hops: Vec<(EthAddress, EthAddress, bool)> = Vec::new();
+    let mut near: HashMap<Bucket, u32> = seeds.iter().map(|seed| (*seed, 0)).collect();
+    let mut times: HashMap<Bucket, (u64, u64)> = HashMap::new();
+    let mut hops: Vec<(Bucket, Bucket, bool)> = Vec::new();
     for moved in trace.moves() {
         let (known, next) = peer(moved);
-        let at = moved.meta().timestamp();
+        let at = moved.meta().time;
         let time = times.entry(next).or_insert((at, at));
         time.0 = time.0.min(at);
         time.1 = time.1.max(at);
-        hops.push((known, next, trace.transit().contains(&next)));
+        hops.push((
+            known,
+            next,
+            trace.transit().contains(&next) || next.is_bridge(),
+        ));
     }
     loop {
         let mut changed = false;
@@ -121,8 +125,8 @@ fn along(
 
 pub fn forward(
     trace: &TaintTrace,
-    seeds: &HashSet<EthAddress>,
-    marks: &Marks,
+    seeds: &HashSet<Bucket>,
+    marks: &BucketMarks,
     method: TaintMethod,
 ) -> Vec<Exposure> {
     let seen = along(trace, seeds, |moved| (*moved.from(), *moved.to()));
@@ -161,8 +165,8 @@ pub fn forward(
 
 pub fn backward(
     back: &Backtrace,
-    targets: &HashSet<EthAddress>,
-    marks: &Marks,
+    targets: &HashSet<Bucket>,
+    marks: &BucketMarks,
     method: TaintMethod,
 ) -> Vec<Exposure> {
     let seen = along(back.trace(), targets, |moved| (*moved.to(), *moved.from()));
@@ -203,7 +207,7 @@ fn settle(
     method: TaintMethod,
     drafts: Vec<Draft>,
     received: Option<&[(Asset, U256)]>,
-    marks: &Marks,
+    marks: &BucketMarks,
 ) -> Vec<Exposure> {
     let mut grouped: HashMap<Asset, Vec<ExposureRow>> = HashMap::new();
     for (asset, _) in received.into_iter().flatten() {
@@ -244,12 +248,12 @@ fn settle(
             }
         })
         .collect();
-    exposures.sort_by_key(|exposure| crate::eth::taint::asset_order(&exposure.asset));
+    exposures.sort_by(|left, right| left.asset.cmp(&right.asset));
     exposures
 }
 
-fn by_category(rows: &[ExposureRow], total: U256, marks: &Marks) -> Vec<CategoryShare> {
-    let mut found: BTreeMap<String, (CategoryShare, HashSet<EthAddress>)> = BTreeMap::new();
+fn by_category(rows: &[ExposureRow], total: U256, marks: &BucketMarks) -> Vec<CategoryShare> {
+    let mut found: BTreeMap<String, (CategoryShare, HashSet<Bucket>)> = BTreeMap::new();
     for row in rows {
         let lead = marks.get(&row.address).and_then(|marks| leading(marks));
         let category = lead.map_or(UNLABELED, |mark| mark.category.as_str());
@@ -303,13 +307,13 @@ mod tests {
     use super::*;
     use crate::eth::marks::Mark;
 
-    fn address(byte: u8) -> EthAddress {
-        EthAddress::from([byte; 20])
+    fn address(byte: u8) -> Bucket {
+        Bucket::of_eth(1, &domain::eth::EthAddress::from([byte; 20]))
     }
 
     fn draft(byte: u8, amount: u64, hops: u32) -> Draft {
         Draft {
-            asset: Asset::Native,
+            asset: Asset::native(1),
             row: ExposureRow {
                 address: address(byte),
                 standing: Standing::Source,
@@ -337,12 +341,12 @@ mod tests {
 
     #[test]
     fn shares_are_of_all_that_came_and_the_rest_stays_visible() {
-        let marks = Marks::from([
+        let marks = BucketMarks::from([
             (address(1), vec![mark("exchange", Risk::Low)]),
             (address(2), vec![mark("mixer", Risk::High)]),
             (address(3), vec![mark("mixer", Risk::High)]),
         ]);
-        let received = [(Asset::Native, U256::from(1_000))];
+        let received = [(Asset::native(1), U256::from(1_000))];
         let found = settle(
             Direction::Backward,
             TaintMethod::Haircut,
@@ -374,13 +378,13 @@ mod tests {
 
     #[test]
     fn an_asset_with_no_known_source_is_wholly_unexplained() {
-        let received = [(Asset::Native, U256::from(9))];
+        let received = [(Asset::native(1), U256::from(9))];
         let found = settle(
             Direction::Backward,
             TaintMethod::Fifo,
             Vec::new(),
             Some(&received),
-            &Marks::new(),
+            &BucketMarks::new(),
         );
         assert_eq!(found[0].unattributed, U256::from(9));
         assert!(found[0].categories.is_empty());

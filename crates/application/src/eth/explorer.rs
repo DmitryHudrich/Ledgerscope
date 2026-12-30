@@ -29,7 +29,9 @@ use crate::eth::{
 
 mod trace;
 
-pub use trace::{MAX_ORIGINS, TaintGraph, TraceDirection, TraceRequest};
+pub use trace::{
+    Across, ChainGraph, MAX_ORIGINS, PeerChain, TaintGraph, TraceDirection, TraceRequest,
+};
 
 const ASKING_CHUNK: usize = 128;
 const CLASSIFY_CONCURRENCY: usize = 20;
@@ -476,6 +478,7 @@ pub struct EthExplorer {
     tagger: Arc<TagEngine>,
     fill: FillPlan,
     balances: Option<Arc<dyn EthRpcSource>>,
+    chain: u64,
 }
 
 impl EthExplorer {
@@ -500,6 +503,7 @@ impl EthExplorer {
             fill: FillPlan::default(),
             tagger: Arc::new(TagEngine::standard()),
             balances: None,
+            chain: domain::chain::ETHEREUM,
         }
     }
 
@@ -508,6 +512,10 @@ impl EthExplorer {
             balances: Some(balances),
             ..self
         }
+    }
+
+    pub fn on_chain(self, chain: u64) -> Self {
+        Self { chain, ..self }
     }
 
     pub fn with_scans(self, scans: Arc<dyn ScanObserver>) -> Self {
@@ -1577,7 +1585,7 @@ mod tests {
         );
 
         let marker = Markers::default();
-        let tracing = explorer.trace(request, TraceRequest::default(), &marker);
+        let tracing = explorer.trace(request, TraceRequest::default(), &marker, None);
         let stopping = async {
             while board.jobs(None).is_empty() {
                 tokio::task::yield_now().await;

@@ -2,7 +2,7 @@ mod dataset;
 mod networks;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -11,7 +11,7 @@ use std::{
 use anyhow::Context;
 
 use adapters::account::{Argon2Hasher, PgAccounts, RandomTokens, SecretBox};
-use adapters::eth::crossings::{EvmCrossings, TronCrossings};
+use adapters::eth::crossings::{DatasetCrossings, LogCrossings};
 use adapters::eth::{
     Chainlist, ClickhouseTxRepository, Dialect, EtherscanScreener, FleetChain, FleetControl,
     NodeHeader, NodeSurvey, PersonalNodes, PersonalProbe, RawArchive, RawSource, RedisTxCache,
@@ -27,12 +27,13 @@ use application::account::{
     AuthService, CanvasService, CaseService, JournalStore, LabelService, RpcNodeService,
     SharedRpcNode, SharedRpcService, SharedRpcStore, TeamService, User,
 };
+use application::crossings::{CrossingFinder, CrossingResolver, PeerHistory, Reach};
+use application::eth::{Across, PeerChain};
 use application::eth::{
     BuildBoard, CachingActorResolver, ChainPoolRegistry, EthExplorer, ExploreLimits,
     FetchingTxIndex, FillPlan, FxStore, JsonLabelProvider, MemoryQuotes, PriceSource, PriceStore,
     ScanBoard, StoringEthTxSource, ValuationService,
     classificator::FulliestEthTxClassificator,
-    crossings::CrossingFinder,
     native_moves::NativeMoves,
     ports::{
         ActorRepository, AddressScreener, EthRpcSource, EthTxCache, EthTxIndex, EthTxRepository,
@@ -108,7 +109,8 @@ pub struct ChainState {
     meta: ChainMeta,
     explorer: Arc<EthExplorer>,
     rpc: Arc<dyn EthRpcSource>,
-    crossings: Option<Arc<dyn CrossingFinder>>,
+    history: Arc<PeerHistory>,
+    dataset: Option<Arc<dyn EthTxSource>>,
     index_repo: Option<Arc<dyn EthTxRepository>>,
     pool: Arc<RpcPool>,
     screener: Option<Arc<dyn AddressScreener>>,
@@ -126,8 +128,19 @@ impl ChainState {
         &self.rpc
     }
 
-    pub fn crossings(&self) -> Option<&dyn CrossingFinder> {
-        self.crossings.as_deref()
+    fn reach(&self, dataset: bool) -> Reach {
+        let mut finders: Vec<Arc<dyn CrossingFinder>> =
+            vec![Arc::new(LogCrossings::new(self.rpc.clone()))];
+        if let Some(source) = self.dataset.as_ref().filter(|_| dataset) {
+            finders.push(Arc::new(DatasetCrossings::new(
+                source.clone(),
+                self.rpc.clone(),
+            )));
+        }
+        Reach {
+            finders,
+            rpc: self.rpc.clone(),
+        }
     }
 
     pub fn rpc(&self) -> &dyn EthRpcSource {
@@ -290,6 +303,51 @@ impl Registry {
 }
 
 impl AppState {
+    fn connected(&self) -> impl Iterator<Item = (u64, &ChainState)> {
+        self.chains.iter().filter_map(|(id, chain)| {
+            domain::chain::profile(*id)
+                .is_some_and(|profile| profile.traced)
+                .then_some((*id, chain))
+        })
+    }
+
+    pub fn crossing_resolver(&self, dataset: bool) -> CrossingResolver {
+        CrossingResolver::new(
+            self.connected()
+                .map(|(id, chain)| (id, chain.reach(dataset)))
+                .collect(),
+        )
+    }
+
+    pub async fn across(
+        &self,
+        near: u64,
+        dataset: bool,
+        reach_secs: u64,
+        actor: Option<&application::registry::Actor>,
+    ) -> Result<Option<Across>, crate::routes::ApiError> {
+        if !self.connected().any(|(id, _)| id == near) {
+            return Ok(None);
+        }
+        let mut peers = HashMap::new();
+        for (id, chain) in self.connected().filter(|(id, _)| *id != near) {
+            peers.insert(
+                id,
+                PeerChain {
+                    explorer: chain.explorer.clone(),
+                    marker: Arc::new(crate::risk::markers(self, id, actor).await?),
+                    wrapped_native: wrapped_native(id),
+                    history: Some(chain.history.clone()),
+                },
+            );
+        }
+        Ok(Some(Across {
+            peers,
+            resolver: self.crossing_resolver(dataset),
+            reach_secs,
+        }))
+    }
+
     pub async fn from_config(config: &Config) -> anyhow::Result<Self> {
         let proxy = config.proxy.trim();
         let proxy_url = (!proxy.is_empty()).then(|| proxy.to_owned());
@@ -593,22 +651,6 @@ fn tron_grid(
         base,
         (!key.is_empty()).then(|| key.to_owned()),
     ))
-}
-
-fn crossings(
-    config: &Config,
-    chain_id: u64,
-    http_client: &reqwest::Client,
-    rpc: &Arc<dyn EthRpcSource>,
-) -> Option<Arc<dyn CrossingFinder>> {
-    if Family::of(chain_id) == Family::Tron {
-        if chain_id != tron::TRON_MAINNET || !config.screener.enabled {
-            return None;
-        }
-        return tron_grid(config, chain_id, http_client)
-            .map(|grid| Arc::new(TronCrossings::new(grid)) as Arc<dyn CrossingFinder>);
-    }
-    Some(Arc::new(EvmCrossings::new(rpc.clone())))
 }
 
 fn sources(

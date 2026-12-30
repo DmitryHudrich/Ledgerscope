@@ -10,6 +10,7 @@ mod survey;
 pub use client::{DEFAULT_RATE_LIMIT_RPS, RpcTxSource};
 pub use fleet::{FleetChain, RpcFleet};
 pub use monitor::{CallOutcome, NodeStats, RpcCall, RpcMonitor};
+pub(crate) use parse::found_logs;
 pub use personal::{PersonalNodes, PersonalProbe};
 pub use pool::probe::served_chain;
 pub use pool::{

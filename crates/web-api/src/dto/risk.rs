@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use utoipa::{IntoParams, ToSchema};
@@ -5,24 +7,20 @@ use utoipa::{IntoParams, ToSchema};
 use application::{
     eth::{
         TaintGraph,
-        crossings::{Crossing, Peer},
         exposure::{CategoryShare, Exposure, ExposureRow},
-        marks::{Mark, Marks},
+        marks::Mark,
         rules::{Rule, RuleDirection, RuleSet, Verdict},
-        taint::TaintMethod,
     },
     risk::{FeedState, StoredRuleSet, Watch, WatchEvent},
+    taint::TaintMethod,
 };
-use domain::{
-    eth::{EthAddress, TagSource},
-    registry::{Risk, RuleSetId},
-};
+use domain::registry::{Risk, RuleSetId};
 
 use crate::dto::{
     TagSourceResponse,
     account::OwnerResponse,
     registry::{ChainRef, display_address, kind_schema},
-    taint::AssetResponse,
+    taint::{AssetResponse, Home},
 };
 
 const MAX_ROWS: usize = 500;
@@ -71,9 +69,9 @@ pub struct AddressMarksResponse {
     marks: Vec<MarkResponse>,
 }
 
-pub fn marks_response(
-    marks: &Marks,
-    show: impl Fn(&EthAddress) -> String,
+pub fn marks_response<K>(
+    marks: &HashMap<K, Vec<Mark>>,
+    show: impl Fn(&K) -> String,
 ) -> Vec<AddressMarksResponse> {
     let mut rows: Vec<AddressMarksResponse> = marks
         .iter()
@@ -99,10 +97,10 @@ pub struct ExposureRowResponse {
     last: Option<u64>,
 }
 
-impl From<&ExposureRow> for ExposureRowResponse {
-    fn from(row: &ExposureRow) -> Self {
+impl ExposureRowResponse {
+    fn new(home: Home, row: &ExposureRow) -> Self {
         Self {
-            address: row.address.to_string(),
+            address: home.place(&row.address),
             standing: row.standing.as_str(),
             amount: row.amount.to_string(),
             share_bps: row.share_bps,
@@ -154,7 +152,7 @@ pub struct ExposureResponse {
 }
 
 impl ExposureResponse {
-    fn new(exposure: &Exposure, rows: usize) -> Self {
+    fn new(home: Home, exposure: &Exposure, rows: usize) -> Self {
         Self {
             direction: exposure.direction.as_str(),
             method: exposure.method.as_str(),
@@ -170,7 +168,7 @@ impl ExposureResponse {
                 .rows
                 .iter()
                 .take(rows)
-                .map(ExposureRowResponse::from)
+                .map(|row| ExposureRowResponse::new(home, row))
                 .collect(),
             rows_total: exposure.rows.len(),
         }
@@ -309,8 +307,8 @@ pub struct VerdictResponse {
     grounds: Vec<MarkResponse>,
 }
 
-impl From<&Verdict> for VerdictResponse {
-    fn from(verdict: &Verdict) -> Self {
+impl VerdictResponse {
+    fn new(home: Home, verdict: &Verdict) -> Self {
         Self {
             rule: verdict.rule.clone(),
             title: verdict.title.clone(),
@@ -320,7 +318,11 @@ impl From<&Verdict> for VerdictResponse {
             amount: verdict.amount.to_string(),
             share_bps: verdict.share_bps,
             nearest: verdict.nearest,
-            addresses: verdict.addresses.iter().map(ToString::to_string).collect(),
+            addresses: verdict
+                .addresses
+                .iter()
+                .map(|address| home.place(address))
+                .collect(),
             grounds: verdict.grounds.iter().map(MarkResponse::from).collect(),
         }
     }
@@ -346,33 +348,33 @@ pub struct TraceRiskResponse {
 }
 
 impl TraceRiskResponse {
-    pub fn new(traced: &TaintGraph, method: TaintMethod, rules: &UsedRules) -> Self {
+    pub fn new(home: Home, traced: &TaintGraph, method: TaintMethod, rules: &UsedRules) -> Self {
         Self {
             method: method.as_str(),
-            seeds: traced.seeds().iter().map(ToString::to_string).collect(),
+            seeds: traced.seeds().iter().map(|seed| home.place(seed)).collect(),
             exposures: traced
                 .exposures()
                 .iter()
-                .map(|exposure| ExposureResponse::new(exposure, MAX_ROWS))
+                .map(|exposure| ExposureResponse::new(home, exposure, MAX_ROWS))
                 .collect(),
             compared: traced
                 .compared()
                 .iter()
-                .map(|exposure| ExposureResponse::new(exposure, 0))
+                .map(|exposure| ExposureResponse::new(home, exposure, 0))
                 .collect(),
-            marks: marks_response(traced.marks(), ToString::to_string),
+            marks: marks_response(traced.marks(), |bucket| home.place(bucket)),
             verdicts: rules
                 .set
                 .judge(traced.exposures(), traced.marks())
                 .iter()
-                .map(VerdictResponse::from)
+                .map(|verdict| VerdictResponse::new(home, verdict))
                 .collect(),
             rule_set: RuleSetResponse::used(rules),
             unopened: traced
                 .unopened()
                 .iter()
                 .map(|(address, asset)| UnopenedResponse {
-                    address: address.to_string(),
+                    address: home.place(address),
                     asset: asset.into(),
                 })
                 .collect(),
@@ -414,82 +416,8 @@ impl From<&FeedState> for FeedResponse {
 pub struct CrossingsQuery {
     pub chain: Option<String>,
     pub tx_hash: String,
-    #[param(example = 1_798_316_214)]
-    pub timestamp: u64,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct CrossingSideResponse {
-    chain_id: u64,
-    tx_hash: String,
-    #[schema(example = "departure")]
-    side: &'static str,
-    contract: String,
-    party: Option<String>,
-    amount: Option<String>,
-}
-
-impl CrossingSideResponse {
-    pub fn new(chain_id: u64, tx_hash: String, crossing: &Crossing) -> Self {
-        Self {
-            chain_id,
-            tx_hash,
-            side: crossing.side.as_str(),
-            contract: display_address(chain_id, &crossing.contract),
-            party: crossing
-                .party
-                .as_ref()
-                .map(|party| display_address(chain_id, party)),
-            amount: crossing.amount.map(|amount| amount.to_string()),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Serialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum CrossingStatus {
-    Linked,
-    NotFound,
-    ChainNotServed,
-    Failed,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct CrossingResponse {
-    #[schema(example = "layerzero_oft")]
-    protocol: &'static str,
-    id: String,
-    here: CrossingSideResponse,
-    peer_chain: Option<u64>,
-    peer_foreign: Option<u64>,
-    status: CrossingStatus,
-    there: Option<CrossingSideResponse>,
-    source: TagSourceResponse,
-}
-
-impl CrossingResponse {
-    pub fn new(
-        here: CrossingSideResponse,
-        crossing: &Crossing,
-        status: CrossingStatus,
-        there: Option<CrossingSideResponse>,
-    ) -> Self {
-        let (peer_chain, peer_foreign) = match crossing.peer {
-            Some(Peer::Chain(chain)) => (Some(chain), None),
-            Some(Peer::Foreign(raw)) => (None, Some(raw)),
-            None => (None, None),
-        };
-        Self {
-            protocol: crossing.protocol.as_str(),
-            id: crossing.id.to_string(),
-            here,
-            peer_chain,
-            peer_foreign,
-            status,
-            there,
-            source: (&TagSource::heuristic("bridge_order_id", 1)).into(),
-        }
-    }
+    #[serde(default)]
+    pub dataset: bool,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

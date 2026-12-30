@@ -13,14 +13,12 @@ use application::{
     eth::{
         ActorResolver, EthExplorer, EthRpcSource, EthTxSource, Exploration, ExploreLimits,
         ExploreRequest, FetchingTxIndex, GraphRoot, LabelProvider, PoolRegistry, TaintGraph,
-        TraceDirection, TraceRequest,
-        classificator::FulliestEthTxClassificator,
-        exposure::Exposure,
-        marks::LabelMarker,
-        native_moves::NativeMoves,
-        taint::{Asset, TaintMethod, TaintPolicy, TaintTrace},
+        TraceDirection, TraceRequest, classificator::FulliestEthTxClassificator,
+        exposure::Exposure, marks::LabelMarker, native_moves::NativeMoves,
     },
+    taint::{Asset, TaintMethod, TaintPolicy, TaintTrace},
 };
+use domain::chain::{AssetKind, Bucket};
 use domain::eth::{
     Actor, ActorHint, AddressLabel, BlockRange, BlockRef, ContractAction, EthAddress, EthLog,
     EthReceipt, EthTx, InteractionEdge, InteractionKind, IssuedAsset, MinedTx, NativeMove,
@@ -466,11 +464,15 @@ fn unfold<G>(found: Exploration<G>) -> G {
 }
 
 fn asset(asset: &Asset) -> String {
-    match asset {
-        Asset::Native => "native".to_owned(),
-        Asset::Token(token) => format!("token {token}"),
-        Asset::Issued(id) => format!("issued {id}"),
+    match &asset.kind {
+        AssetKind::Native => "native".to_owned(),
+        AssetKind::Token(token) => format!("token {}", token.eth().unwrap()),
+        AssetKind::Issued(id) => format!("issued {id}"),
     }
+}
+
+fn place(bucket: &Bucket) -> String {
+    bucket.eth().unwrap().to_string()
 }
 
 fn kind(kind: &InteractionKind) -> String {
@@ -602,12 +604,12 @@ fn trace(out: &mut String, title: &str, trace: &TaintTrace) {
             .map(|moved| {
                 format!(
                     "{:#x}/{} {} {} {} -> {} {} of {} {}bps",
-                    U256::from_be_bytes(moved.tx_hash().0),
+                    U256::from_be_bytes(moved.tx().hash().unwrap().0),
                     moved.slot(),
                     moved.kind().as_str(),
                     asset(moved.asset()),
-                    moved.from(),
-                    moved.to(),
+                    place(moved.from()),
+                    place(moved.to()),
                     moved.tainted(),
                     moved.amount(),
                     moved.share_bps()
@@ -623,7 +625,8 @@ fn trace(out: &mut String, title: &str, trace: &TaintTrace) {
             .iter()
             .map(|(address, held, holding)| {
                 format!(
-                    "{address} {} {} of {}",
+                    "{} {} {} of {}",
+                    place(address),
                     asset(held),
                     holding.tainted(),
                     holding.total()
@@ -640,7 +643,7 @@ fn trace(out: &mut String, title: &str, trace: &TaintTrace) {
             .map(|landing| {
                 format!(
                     "{} {} {} {}..{}",
-                    landing.address,
+                    place(&landing.address),
                     asset(&landing.asset),
                     landing.tainted,
                     landing.first,
@@ -658,9 +661,9 @@ fn trace(out: &mut String, title: &str, trace: &TaintTrace) {
             .map(|swap| {
                 format!(
                     "{:#x}/{} {}",
-                    U256::from_be_bytes(swap.meta.tx_hash().0),
+                    U256::from_be_bytes(swap.meta.tx.hash().unwrap().0),
                     swap.slot,
-                    swap.pool
+                    place(&swap.pool)
                 )
             })
             .collect(),
@@ -680,7 +683,7 @@ fn exposures(out: &mut String, title: &str, exposures: &[Exposure]) {
                     .map(|row| {
                         format!(
                             "{} {:?} {} {}bps {:?} {:?} {:?}",
-                            row.address,
+                            place(&row.address),
                             row.standing.as_str(),
                             row.amount,
                             row.share_bps,
@@ -722,7 +725,8 @@ fn exposures(out: &mut String, title: &str, exposures: &[Exposure]) {
 }
 
 fn tainted(out: &mut String, found: &TaintGraph) {
-    graph(out, found.graph());
+    assert!(found.peers().is_empty());
+    graph(out, &found.near().graph);
     if let Some(forward) = found.forward() {
         trace(out, "forward", forward);
     }
@@ -737,7 +741,7 @@ fn tainted(out: &mut String, found: &TaintGraph) {
                 .map(|origin| {
                     format!(
                         "{} {} {} upstream={}",
-                        origin.address(),
+                        place(origin.address()),
                         asset(origin.asset()),
                         origin.amount(),
                         origin.upstream()
@@ -758,18 +762,14 @@ fn tainted(out: &mut String, found: &TaintGraph) {
     }
     exposures(out, "exposures", found.exposures());
     exposures(out, "compared", found.compared());
-    section(
-        out,
-        "sinks",
-        found.sinks().iter().map(ToString::to_string).collect(),
-    );
+    section(out, "sinks", found.sinks().iter().map(place).collect());
     section(
         out,
         "unopened",
         found
             .unopened()
             .iter()
-            .map(|(address, held)| format!("{address} {}", asset(held)))
+            .map(|(address, held)| format!("{} {}", place(address), asset(held)))
             .collect(),
     );
     let _ = writeln!(out, "gapped {}", found.gapped());
@@ -841,7 +841,12 @@ async fn traces(family: Family, name: &str) {
         };
         let found = unfold(
             explorer
-                .trace(rooted(2), request, &LabelMarker::new(Arc::new(Labels)))
+                .trace(
+                    rooted(2),
+                    request,
+                    &LabelMarker::new(Arc::new(Labels)),
+                    None,
+                )
                 .await
                 .unwrap(),
         );

@@ -23,6 +23,8 @@ pub(crate) mod teams;
 pub(crate) mod tls;
 pub(crate) mod valuations;
 
+use std::collections::HashMap;
+
 use axum::{
     Json, Router,
     extract::{Query, State},
@@ -38,9 +40,9 @@ use application::account::{AccountError, User};
 use application::eth::{
     Exploration, ExploreError, ExploreRequest, GraphRoot, MAX_ORIGINS, RpcPlan, SpanChoice,
     TraceRequest,
-    taint::{self, TaintPolicy},
 };
 use application::registry::Actor;
+use application::taint::{self, TaintPolicy};
 use domain::{chain::wrapped_native, eth::BlockRange};
 
 use crate::{
@@ -57,6 +59,8 @@ use crate::{
 
 const DEFAULT_BUCKETS: u32 = 120;
 const MAX_BUCKETS: u32 = 1_000;
+const DEFAULT_REACH_DAYS: u64 = 7;
+const MAX_REACH_DAYS: u64 = 90;
 
 pub fn router(state: AppState) -> Router {
     let max_document_bytes = state.accounts().map_or(1024 * 1024, |accounts| {
@@ -455,17 +459,39 @@ async fn trace_taint(
     let rules = crate::risk::rule_set(state, actor, request.rule_set.as_deref()).await?;
     let marker = crate::risk::markers(state, chain_id, actor).await?;
 
-    match chain.explorer().trace(asked, taint, &marker).await? {
+    let reach_secs = request
+        .reach_days
+        .unwrap_or(DEFAULT_REACH_DAYS)
+        .clamp(1, MAX_REACH_DAYS)
+        * 86_400;
+    let across = if request.follow_bridges.unwrap_or(true) {
+        state
+            .across(chain_id, request.bridge_dataset, reach_secs, actor)
+            .await?
+    } else {
+        None
+    };
+
+    match chain
+        .explorer()
+        .trace(asked, taint, &marker, across.as_ref())
+        .await?
+    {
         Exploration::Graph(traced) => {
-            let addresses = traced
-                .graph()
-                .nodes()
-                .iter()
-                .map(|node| *node.address())
-                .collect();
-            let mine =
-                labels::graph_labels(state, actor.map(|actor| &actor.user), chain_id, addresses)
-                    .await;
+            let mut mine = HashMap::new();
+            for leg in traced.chains() {
+                let addresses = leg
+                    .graph
+                    .nodes()
+                    .iter()
+                    .map(|node| *node.address())
+                    .collect();
+                let user = actor.map(|actor| &actor.user);
+                mine.insert(
+                    leg.chain,
+                    labels::graph_labels(state, user, leg.chain, addresses).await,
+                );
+            }
             Ok(Json(TaintGraphResponse::new(
                 &traced,
                 span,

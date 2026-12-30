@@ -2,16 +2,13 @@ use std::sync::Arc;
 
 use adapters::{
     account::{Argon2Hasher, PgAccounts, RandomTokens},
-    eth::{TronGridScreener, crossings::TronCrossings, trongrid},
+    eth::{TronGridScreener, trongrid},
     risk::{OfacList, PgRisk, TronFreezes},
 };
-use alloy_primitives::{B256, TxHash, U256};
+use alloy_primitives::{TxHash, U256};
 use application::{
     account::{AccountError, AuthService, CaseService, NewCase, TeamService},
-    eth::{
-        crossings::{Crossing, CrossingFinder, CrossingProtocol, Side},
-        rules::RuleSet,
-    },
+    eth::rules::RuleSet,
     registry::{Actor, Gate},
     risk::{
         FreezeEvent, FreezeSource, ListingStore, NewListing, NewRuleSet, NewWatch, OFAC,
@@ -344,7 +341,7 @@ async fn the_ofac_list_holds_evm_and_tron_addresses() {
 }
 
 #[tokio::test]
-async fn tether_freezes_and_a_bridge_order_are_found_on_tron() {
+async fn tether_freezes_are_found_on_tron() {
     if std::env::var(FEEDS).is_err() {
         eprintln!("{FEEDS} is not set, skipping");
         return;
@@ -354,31 +351,4 @@ async fn tether_freezes_and_a_bridge_order_are_found_on_tron() {
     assert!(first.more && first.events.iter().any(|event| event.frozen));
     let second = source.page(&first.cursor).await.unwrap();
     assert_ne!(first.cursor, second.cursor);
-
-    let info: serde_json::Value = reqwest::Client::new()
-        .get("https://api.trongrid.io/v1/contracts/TFG4wBaDQ8sHWWP1ACeSGnoNR6RRzevLPt/events?event_name=OFTSent&limit=1&only_confirmed=true")
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    let sent = &info["data"][0];
-    let id: B256 = sent["result"]["guid"].as_str().unwrap().parse().unwrap();
-    let crossing = Crossing {
-        protocol: CrossingProtocol::LayerZeroOft,
-        id,
-        side: Side::Arrival,
-        contract: address(1),
-        peer: None,
-        party: None,
-        amount: None,
-    };
-    let time = sent["block_timestamp"].as_u64().unwrap() / 1_000;
-    let found = TronCrossings::new(grid())
-        .candidates(&crossing.hunt(time))
-        .await
-        .unwrap();
-    let hash: TxHash = sent["transaction_id"].as_str().unwrap().parse().unwrap();
-    assert_eq!(found, vec![hash]);
 }

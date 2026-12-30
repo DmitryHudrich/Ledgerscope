@@ -1,21 +1,16 @@
 use std::collections::HashMap;
 
 use alloy_primitives::TxHash;
+use application::{
+    crossings::{self, CrossingLink, LinkSide},
+    eth::marks::Marker,
+    risk::{NewRuleSet, NewWatch},
+};
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
     routing::{delete, get, post},
-};
-use futures::StreamExt;
-
-use application::{
-    eth::{
-        crossings::{self, Crossing, Peer},
-        marks::Marker,
-        ports::EthRpcSource,
-    },
-    risk::{NewRuleSet, NewWatch},
 };
 use domain::{
     account::{CaseId, TeamId},
@@ -28,10 +23,11 @@ use crate::{
         account::parse_id,
         registry::display_address,
         risk::{
-            AddWatchesRequest, AddedWatchesResponse, AddressMarksResponse, CrossingResponse,
-            CrossingSideResponse, CrossingStatus, CrossingsQuery, FeedResponse, RiskLookupRequest,
-            RuleSetResponse, SaveRuleSetRequest, WatchEventResponse, WatchResponse, marks_response,
+            AddWatchesRequest, AddedWatchesResponse, AddressMarksResponse, CrossingsQuery,
+            FeedResponse, RiskLookupRequest, RuleSetResponse, SaveRuleSetRequest,
+            WatchEventResponse, WatchResponse, marks_response,
         },
+        taint::CrossingLinkResponse,
     },
     risk,
     routes::{ApiError, ErrorResponse, chain, registry::parse_addresses},
@@ -39,7 +35,6 @@ use crate::{
 };
 
 const MAX_CROSSINGS: usize = 8;
-const RECEIPTS_AT_ONCE: usize = 4;
 const SHOWN_EVENTS: usize = 200;
 
 pub fn router() -> Router<AppState> {
@@ -201,7 +196,7 @@ pub(crate) async fn save_team_rule_set(
     tag = "risk",
     params(CrossingsQuery),
     responses(
-        (status = OK, description = "The bridge crossings a transaction holds and their other side, matched only by the order or message id both chains carry. Reads LayerZero OFT and deBridge DLN", body = Vec<CrossingResponse>),
+        (status = OK, description = "The bridge crossings a transaction holds and their other side, matched only by the order or message id both chains carry. Reads LayerZero OFT, deBridge, Across, Symbiosis, Butter, Allbridge and THORChain deposits. The dataset flag also searches the public AWS files, about 2 GB per day of blocks", body = Vec<CrossingLinkResponse>),
         (status = BAD_REQUEST, description = "The hash is malformed", body = ErrorResponse),
         (status = NOT_FOUND, description = "The chain is not served here or the node does not know the transaction", body = ErrorResponse),
         (status = BAD_GATEWAY, description = "The node did not answer", body = ErrorResponse),
@@ -211,7 +206,7 @@ pub(crate) async fn crossings(
     State(state): State<AppState>,
     MaybeUser(user): MaybeUser,
     Query(query): Query<CrossingsQuery>,
-) -> Result<Json<Vec<CrossingResponse>>, ApiError> {
+) -> Result<Json<Vec<CrossingLinkResponse>>, ApiError> {
     let personal = state.personal_rpc(user.as_ref()).await;
     personal.scope(cross(&state, query)).await
 }
@@ -219,82 +214,43 @@ pub(crate) async fn crossings(
 async fn cross(
     state: &AppState,
     query: CrossingsQuery,
-) -> Result<Json<Vec<CrossingResponse>>, ApiError> {
+) -> Result<Json<Vec<CrossingLinkResponse>>, ApiError> {
     let here = chain(state, query.chain.as_deref())?;
     let raw = query.tx_hash.trim();
     let hash: TxHash = raw
         .parse()
         .map_err(|_| ApiError::bad_request(format!("{raw} is not a transaction hash")))?;
-    let receipt = here
+    let mined = here
         .rpc()
-        .receipt(&hash)
+        .mined(&hash)
         .await
         .map_err(|error| ApiError::upstream(error.to_string()))?
         .ok_or_else(|| ApiError::not_found("the node does not know this transaction"))?;
     let chain_id = here.meta().chain_id;
+    let at = mined.tx().timestamp();
+    let resolver = state.crossing_resolver(query.dataset);
     let mut answers = Vec::new();
-    for crossing in crossings::read(&receipt).into_iter().take(MAX_CROSSINGS) {
-        let side = CrossingSideResponse::new(chain_id, hash.to_string(), &crossing);
-        let (status, there) = other_side(state, &crossing, query.timestamp).await;
-        answers.push(CrossingResponse::new(side, &crossing, status, there));
+    for crossing in crossings::read(chain_id, &mined)
+        .into_iter()
+        .take(MAX_CROSSINGS)
+    {
+        let found = resolver.other_side(chain_id, &crossing, at).await;
+        let far = found.side.map(|far| {
+            LinkSide::new(
+                far.chain,
+                *far.mined.tx().tx_hash(),
+                far.mined.tx().timestamp(),
+                &far.crossing,
+            )
+        });
+        answers.push(CrossingLinkResponse::new(&CrossingLink::new(
+            &crossing,
+            LinkSide::new(chain_id, hash, at, &crossing),
+            found.status,
+            far,
+        )));
     }
     Ok(Json(answers))
-}
-
-async fn other_side(
-    state: &AppState,
-    crossing: &Crossing,
-    at: u64,
-) -> (CrossingStatus, Option<CrossingSideResponse>) {
-    let Some(Peer::Chain(peer)) = crossing.peer else {
-        return (CrossingStatus::ChainNotServed, None);
-    };
-    let Some(there) = state.chain(Some(&peer.to_string())) else {
-        return (CrossingStatus::ChainNotServed, None);
-    };
-    let Some(finder) = there.crossings() else {
-        return (CrossingStatus::ChainNotServed, None);
-    };
-    let hunt = crossing.hunt(at);
-    let candidates = match finder.candidates(&hunt).await {
-        Ok(candidates) => candidates,
-        Err(error) => {
-            tracing::warn!("chain {peer}: could not look for a bridge crossing: {error}");
-            return (CrossingStatus::Failed, None);
-        }
-    };
-    let rpc: &dyn EthRpcSource = there.rpc();
-    let mut receipts = futures::stream::iter(candidates)
-        .map(|hash| async move { (hash, rpc.receipt(&hash).await) })
-        .buffered(RECEIPTS_AT_ONCE);
-    let mut failed = false;
-    while let Some((hash, receipt)) = receipts.next().await {
-        match receipt {
-            Ok(Some(receipt)) => {
-                let found = crossings::read(&receipt).into_iter().find(|found| {
-                    found.protocol == crossing.protocol
-                        && found.id == crossing.id
-                        && found.side == hunt.side
-                });
-                if let Some(found) = found {
-                    return (
-                        CrossingStatus::Linked,
-                        Some(CrossingSideResponse::new(peer, hash.to_string(), &found)),
-                    );
-                }
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!("chain {peer}: no receipt of a crossing candidate: {error}");
-                failed = true;
-            }
-        }
-    }
-    if failed {
-        (CrossingStatus::Failed, None)
-    } else {
-        (CrossingStatus::NotFound, None)
-    }
 }
 
 async fn list(

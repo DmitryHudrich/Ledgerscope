@@ -65,6 +65,7 @@ impl ChainBuilder<'_> {
         ));
 
         let index_repo = storage.repository.clone();
+        let kept_index = storage.index.clone();
         let index = storage.index.unwrap_or_else(|| {
             Arc::new(FetchingTxIndex::new(storage.source.clone())) as Arc<dyn EthTxIndex>
         });
@@ -94,21 +95,28 @@ impl ChainBuilder<'_> {
         .with_tagger(Arc::new(TagEngine::of_chain(chain_id)))
         .with_scans(scans.for_chain(chain_id))
         .with_builds(builds.for_chain(chain_id))
+        .on_chain(chain_id)
         .with_balances(rpc_source.clone())
         .with_fill(FillPlan {
             window_blocks: config.indexer.window_blocks.max(1),
             parallel_windows: config.indexer.parallel_windows,
         });
-        let explorer = Arc::new(match dataset {
-            Some(dataset) => explorer.with_dataset(dataset),
+        let explorer = Arc::new(match &dataset {
+            Some(dataset) => explorer.with_dataset(dataset.clone()),
             None => explorer,
         });
 
         let screener = screener(config, &meta, http_client);
+        let history = Arc::new(PeerHistory::new(
+            kept_index,
+            screener.clone(),
+            rpc_source.clone(),
+        ));
         ChainState {
             meta,
             explorer,
-            crossings: crossings(config, chain_id, http_client, &rpc_source),
+            history,
+            dataset,
             rpc: rpc_source,
             index_repo,
             pool,

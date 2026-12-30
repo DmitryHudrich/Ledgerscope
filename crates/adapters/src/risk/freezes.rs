@@ -165,7 +165,7 @@ impl FreezeSource for EvmFreezes {
         let query = LogQuery {
             addresses: self.contracts.keys().copied().collect(),
             events: self.topics.keys().copied().collect(),
-            topic: None,
+            topics: [None; 3],
             from_block: from,
             to_block: to,
         };

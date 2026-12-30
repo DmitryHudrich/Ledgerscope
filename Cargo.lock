@@ -3192,6 +3192,7 @@ dependencies = [
  "alloy-primitives",
  "async-stream",
  "async-trait",
+ "bs58",
  "futures",
  "ledgerscope-domain",
  "rangemap",

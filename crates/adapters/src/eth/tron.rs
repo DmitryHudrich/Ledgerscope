@@ -10,7 +10,7 @@ use application::{
     BoxStream,
     eth::{
         methods::{is_token_method, selector_of},
-        ports::{EthRpcSource, EthTxSource, Reverted},
+        ports::{EthRpcSource, EthTxSource, FoundLog, LogQuery, Reverted},
     },
 };
 use domain::eth::{
@@ -194,7 +194,7 @@ impl TronTxSource {
         for tx in block["transactions"].as_array().into_iter().flatten() {
             let id = tx["txID"].as_str().unwrap_or_default();
             match self
-                .mined(tx, infos.get(id).copied(), number, timestamp)
+                .read_tx(tx, infos.get(id).copied(), number, timestamp)
                 .await
             {
                 Ok(found) => {
@@ -212,7 +212,19 @@ impl TronTxSource {
         Ok((mined, inner))
     }
 
-    async fn mined(
+    async fn json_rpc(&self, method: &str, params: Value) -> io::Result<Value> {
+        let mut answer = self
+            .pool
+            .post_json(
+                "jsonrpc",
+                &json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }),
+                |answer| answer.get("result").is_some(),
+            )
+            .await?;
+        Ok(answer["result"].take())
+    }
+
+    async fn read_tx(
         &self,
         tx: &Value,
         info: Option<&Value>,
@@ -599,6 +611,63 @@ impl EthRpcSource for TronTxSource {
             .as_str()
             .is_none_or(|result| result == SUCCESS);
         receipt(Some(&answer), succeeded, false).map(Some)
+    }
+
+    async fn mined(&self, hash: &TxHash) -> Result<Option<MinedTx>, io::Error> {
+        let body = json!({ "value": hex::encode(hash) });
+        let (tx, info) = futures::future::try_join(
+            self.pool
+                .post_json("wallet/gettransactionbyid", &body, Value::is_object),
+            self.pool
+                .post_json("wallet/gettransactioninfobyid", &body, Value::is_object),
+        )
+        .await?;
+        let (Some(_), Some(block)) = (tx.get("txID"), info["blockNumber"].as_u64()) else {
+            return Ok(None);
+        };
+        let time = info["blockTimeStamp"].as_u64().unwrap_or_default() / 1_000;
+        self.read_tx(&tx, Some(&info), block, time).await.map(Some)
+    }
+
+    async fn logs(&self, query: &LogQuery) -> Result<Option<Vec<FoundLog>>, io::Error> {
+        let mut topics = vec![json!(query.events)];
+        topics.extend(query.topics.iter().map(|topic| json!(topic)));
+        while topics.last().is_some_and(Value::is_null) {
+            topics.pop();
+        }
+        let addresses: Vec<String> = query
+            .addresses
+            .iter()
+            .map(|address| format!("0x{}", hex::encode(address.address())))
+            .collect();
+        let found = self
+            .json_rpc(
+                "eth_getLogs",
+                json!([{
+                    "fromBlock": format!("{:#x}", query.from_block),
+                    "toBlock": format!("{:#x}", query.to_block),
+                    "address": addresses,
+                    "topics": topics,
+                }]),
+            )
+            .await?;
+        let found: Vec<alloy::rpc::types::Log> = serde_json::from_value(found)
+            .map_err(|error| io::Error::other(format!("odd logs from a tron node: {error}")))?;
+        Ok(Some(crate::eth::rpc::found_logs(&found)))
+    }
+
+    async fn block_time(&self, block: u64) -> Result<Option<u64>, io::Error> {
+        let answer = self
+            .pool
+            .post_json(
+                "wallet/getblock",
+                &json!({ "id_or_num": block.to_string(), "detail": false }),
+                |answer| answer.get("block_header").is_some(),
+            )
+            .await?;
+        Ok(answer["block_header"]["raw_data"]["timestamp"]
+            .as_u64()
+            .map(|time| time / 1_000))
     }
 
     fn tells_moves_by_block(&self) -> bool {

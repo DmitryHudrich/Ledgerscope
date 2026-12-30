@@ -1,28 +1,37 @@
 use std::{
     collections::{HashMap, HashSet},
     io,
+    sync::Arc,
 };
 
 use alloy_primitives::{TxHash, U256};
 use futures::StreamExt;
 
-use domain::eth::{
-    EthAddress, Interaction, InteractionEdge, InteractionId, InteractionKind, MinedTx,
-    graph::NativeTransfer,
+use domain::{
+    chain::{AssetKind, Bucket, TxRef},
+    eth::{
+        EthAddress, Interaction, InteractionEdge, InteractionId, InteractionKind, MinedTx, TxMeta,
+        graph::NativeTransfer,
+    },
+    registry::Risk,
 };
-use domain::registry::Risk;
 
 use super::{
     ASKING_CHUNK, AddressGraph, CANCELLED, Drawn, EthExplorer, Exploration, ExploreError,
     ExploreRequest, Ready, Walked,
 };
-use crate::eth::{
-    build::{BuildRun, BuildStage},
-    exposure::{self, Exposure},
-    marks::{Marker, Marks},
+use crate::{
+    crossings::{self, Crossing, CrossingLink, CrossingStatus, LinkSide, Side},
+    eth::{
+        build::{BuildRun, BuildStage},
+        exposure::{self, Exposure},
+        flows,
+        marks::{BucketMarks, Marker},
+        ports::AddressHistory,
+    },
     taint::{
         self, Asset, Backtrace, Direction, Openings, SYNTHETIC_SLOT, TaintMethod, TaintPolicy,
-        TaintScope, TaintTrace, TaintedMove, TxFlow,
+        TaintScope, TaintTrace, TaintedMove, TxFlow, Upstream,
     },
 };
 
@@ -56,6 +65,11 @@ pub const DEFAULT_MAX_ORIGINS: usize = 48;
 pub const MAX_ORIGINS: usize = 256;
 const MAX_OPENINGS: usize = 256;
 const OPENING_CONCURRENCY: usize = 8;
+const MAX_CROSSINGS: usize = 32;
+const CROSSINGS_AT_ONCE: usize = 4;
+const HISTORIES_AT_ONCE: usize = 4;
+const HISTORY_TXS: usize = 300;
+const CLOCK_SLACK_SECS: u64 = 120;
 
 #[derive(Clone, Debug)]
 pub struct TraceRequest {
@@ -80,23 +94,45 @@ impl Default for TraceRequest {
     }
 }
 
+#[derive(Clone)]
+pub struct PeerChain {
+    pub explorer: Arc<EthExplorer>,
+    pub marker: Arc<dyn Marker>,
+    pub wrapped_native: Option<EthAddress>,
+    pub history: Option<Arc<dyn AddressHistory>>,
+}
+
+pub struct Across {
+    pub peers: HashMap<u64, PeerChain>,
+    pub resolver: crossings::CrossingResolver,
+    pub reach_secs: u64,
+}
+
+#[derive(Debug)]
+pub struct ChainGraph {
+    pub chain: u64,
+    pub graph: AddressGraph,
+}
+
 #[derive(Debug)]
 pub struct TaintGraph {
-    graph: AddressGraph,
+    near: ChainGraph,
+    peers: Vec<ChainGraph>,
+    links: Vec<CrossingLink>,
     direction: TraceDirection,
     forward: Option<TaintTrace>,
     backward: Option<Backtrace>,
-    seeds: Vec<EthAddress>,
-    sinks: Vec<EthAddress>,
-    marks: Marks,
+    seeds: Vec<Bucket>,
+    sinks: Vec<Bucket>,
+    marks: BucketMarks,
     exposures: Vec<Exposure>,
     compared: Vec<Exposure>,
-    unopened: Vec<(EthAddress, Asset)>,
+    unopened: Vec<(Bucket, Asset)>,
     gapped: bool,
 }
 
 impl TaintGraph {
-    pub fn marks(&self) -> &Marks {
+    pub fn marks(&self) -> &BucketMarks {
         &self.marks
     }
 
@@ -108,7 +144,7 @@ impl TaintGraph {
         &self.compared
     }
 
-    pub fn unopened(&self) -> &[(EthAddress, Asset)] {
+    pub fn unopened(&self) -> &[(Bucket, Asset)] {
         &self.unopened
     }
 
@@ -116,8 +152,20 @@ impl TaintGraph {
         self.gapped
     }
 
-    pub fn graph(&self) -> &AddressGraph {
-        &self.graph
+    pub fn near(&self) -> &ChainGraph {
+        &self.near
+    }
+
+    pub fn peers(&self) -> &[ChainGraph] {
+        &self.peers
+    }
+
+    pub fn chains(&self) -> impl Iterator<Item = &ChainGraph> {
+        std::iter::once(&self.near).chain(&self.peers)
+    }
+
+    pub fn links(&self) -> &[CrossingLink] {
+        &self.links
     }
 
     pub fn direction(&self) -> TraceDirection {
@@ -132,11 +180,11 @@ impl TaintGraph {
         self.backward.as_ref()
     }
 
-    pub fn seeds(&self) -> &[EthAddress] {
+    pub fn seeds(&self) -> &[Bucket] {
         &self.seeds
     }
 
-    pub fn sinks(&self) -> &[EthAddress] {
+    pub fn sinks(&self) -> &[Bucket] {
         &self.sinks
     }
 }
@@ -145,18 +193,30 @@ struct Known {
     mined: MinedTx,
     interactions: Vec<Interaction>,
     flow: Option<TxFlow>,
+    crossings: Vec<Crossing>,
+}
+
+struct Leg<'a> {
+    chain: u64,
+    explorer: &'a EthExplorer,
+    marker: &'a dyn Marker,
+    wrapped_native: Option<EthAddress>,
+    history: Option<&'a dyn AddressHistory>,
+    window: Option<(u64, u64)>,
+    known: HashMap<TxHash, Known>,
+    fetched: HashSet<EthAddress>,
+    truncated: bool,
 }
 
 #[derive(Default)]
 struct Gathered {
-    fetched: HashSet<EthAddress>,
-    known: HashMap<TxHash, Known>,
-    depth: HashMap<EthAddress, u32>,
-    sinks: HashSet<EthAddress>,
-    marks: Marks,
-    openings: Openings,
-    asked: HashSet<(EthAddress, Asset)>,
-    truncated: bool,
+    depth: HashMap<Bucket, u32>,
+    sinks: HashSet<Bucket>,
+    marks: BucketMarks,
+    openings: Arc<Openings>,
+    asked: HashSet<(Bucket, Asset)>,
+    links: Vec<CrossingLink>,
+    crossed: HashSet<Bucket>,
 }
 
 struct Spread<T> {
@@ -165,29 +225,24 @@ struct Spread<T> {
 }
 
 struct Scope {
-    tracked: HashSet<EthAddress>,
-    sinks: HashSet<EthAddress>,
-}
-
-impl Gathered {
-    fn flows(&self) -> Vec<TxFlow> {
-        let mut flows: Vec<TxFlow> = self
-            .known
-            .values()
-            .filter_map(|known| known.flow.clone())
-            .collect();
-        taint::order(&mut flows);
-        flows
-    }
+    tracked: Arc<HashSet<Bucket>>,
+    sinks: Arc<HashSet<Bucket>>,
 }
 
 struct Walk<'a> {
     request: &'a ExploreRequest,
     taint: &'a TraceRequest,
     run: &'a BuildRun<'a>,
-    seeds: &'a HashSet<EthAddress>,
+    across: Option<&'a Across>,
+    seeds: &'a HashSet<Bucket>,
     hops: u32,
-    marker: &'a dyn Marker,
+    max_nodes: usize,
+}
+
+struct Journey<'a> {
+    walk: Walk<'a>,
+    legs: Vec<Leg<'a>>,
+    gathered: Gathered,
 }
 
 impl EthExplorer {
@@ -196,6 +251,7 @@ impl EthExplorer {
         request: ExploreRequest,
         taint: TraceRequest,
         marker: &dyn Marker,
+        across: Option<&Across>,
     ) -> Result<Exploration<TaintGraph>, ExploreError> {
         if request.roots().is_empty() {
             return Err(ExploreError::NoRoots);
@@ -204,7 +260,7 @@ impl EthExplorer {
         let run = BuildRun::begin(self.builds.as_ref(), request.spans());
         let stop = run.stop_signal();
         let traced = tokio::select! {
-            traced = self.follow(&request, &taint, &run, marker) => traced,
+            traced = self.follow(&request, &taint, &run, marker, across) => traced,
             () = stop.notified() => Err(ExploreError::Io(io::Error::other(CANCELLED))),
         };
         run.finish(traced.as_ref().err().map(ToString::to_string));
@@ -217,6 +273,7 @@ impl EthExplorer {
         taint: &TraceRequest,
         run: &BuildRun<'_>,
         marker: &dyn Marker,
+        across: Option<&Across>,
     ) -> Result<Exploration<TaintGraph>, ExploreError> {
         let missing = match self.prepare(request, run).await? {
             Ready::Confirm(plan) => return Ok(Exploration::RpcNeeded(plan)),
@@ -229,49 +286,66 @@ impl EthExplorer {
             .map(|root| root.depth())
             .max()
             .unwrap_or_default();
-        let seeds: HashSet<EthAddress> =
-            request.roots().iter().map(|root| *root.address()).collect();
-        let walk = Walk {
-            request,
-            taint,
-            run,
-            seeds: &seeds,
-            hops,
-            marker,
-        };
-        let mut gathered = Gathered {
-            depth: seeds.iter().map(|address| (*address, 0)).collect(),
-            sinks: taint.stops.iter().copied().collect(),
-            ..Gathered::default()
-        };
+        let place = |address: &EthAddress| Bucket::of_eth(self.chain, address);
+        let seeds: HashSet<Bucket> = request
+            .roots()
+            .iter()
+            .map(|root| place(root.address()))
+            .collect();
         run.stage(BuildStage::Walk, 0);
+        let mut journey = Journey {
+            walk: Walk {
+                request,
+                taint,
+                run,
+                across,
+                seeds: &seeds,
+                hops,
+                max_nodes: self.limits.max_nodes,
+            },
+            legs: vec![Leg {
+                chain: self.chain,
+                explorer: self,
+                marker,
+                wrapped_native: taint.wrapped_native,
+                history: None,
+                window: None,
+                known: HashMap::new(),
+                fetched: HashSet::new(),
+                truncated: false,
+            }],
+            gathered: Gathered {
+                depth: seeds.iter().map(|address| (*address, 0)).collect(),
+                sinks: taint.stops.iter().map(place).collect(),
+                ..Gathered::default()
+            },
+        };
 
         let forward = if taint.direction.forward() {
-            Some(self.spread_forward(&walk, &mut gathered).await?)
+            Some(journey.spread_forward().await?)
         } else {
             None
         };
         let backward = if taint.direction.backward() {
-            Some(self.spread_backward(&walk, &mut gathered).await?)
+            Some(journey.spread_backward().await?)
         } else {
             None
         };
+        journey.name_ends(&forward, &backward).await?;
 
-        self.name_ends(&walk, &mut gathered, &forward, &backward)
-            .await?;
         let exposures = measure(
             &seeds,
-            &gathered.marks,
+            &journey.gathered.marks,
             taint.policy.method,
             forward.as_ref().map(|spread| &spread.traced),
             backward.as_ref().map(|spread| &spread.traced),
         );
         let compared = if taint.compare {
-            compare(&walk, &gathered, &forward, &backward)
+            journey.compare(&forward, &backward).await?
         } else {
             Vec::new()
         };
-        let unopened = unopened(&gathered, &forward, &backward);
+        let unopened = unopened(&journey.gathered, &forward, &backward);
         let forward = forward.map(|spread| spread.traced);
         let backward = backward.map(|spread| spread.traced);
 
@@ -279,352 +353,119 @@ impl EthExplorer {
             .iter()
             .chain(backward.iter().map(Backtrace::trace))
             .collect();
-        let (edges, nodes, cut) = self.draw(&traces, &gathered.known, &gathered.depth, hops);
-        let mut graph = self
-            .assemble(
-                Drawn {
-                    lines: edges,
-                    seen: nodes,
-                    roots: seeds.clone(),
-                    expanded: gathered.fetched.clone(),
-                    truncated: gathered.truncated || cut,
-                },
-                run,
-            )
-            .await
-            .map_err(ExploreError::Io)?;
-        graph.filled = missing;
-        run.stage(BuildStage::Tags, 1);
-        graph.tags = self.tagger.tag(&graph.edges, &graph.actors);
-        run.advance(1, 0);
+        let mut drawn = Vec::with_capacity(journey.legs.len());
+        for leg in &journey.legs {
+            drawn.push(ChainGraph {
+                chain: leg.chain,
+                graph: leg
+                    .graph(&traces, &journey.gathered.depth, hops, run)
+                    .await?,
+            });
+        }
+        let mut drawn = drawn.into_iter();
+        let Some(mut near) = drawn.next() else {
+            return Err(ExploreError::NoRoots);
+        };
+        near.graph.filled = missing;
+        let peers = drawn.collect();
 
-        let mut seeds: Vec<EthAddress> = seeds.into_iter().collect();
+        let mut seeds: Vec<Bucket> = seeds.iter().copied().collect();
         seeds.sort();
-        let mut sinks: Vec<EthAddress> = gathered.sinks.into_iter().collect();
+        let Gathered {
+            sinks,
+            marks,
+            links,
+            ..
+        } = journey.gathered;
+        let mut sinks: Vec<Bucket> = sinks.into_iter().collect();
         sinks.sort();
 
         Ok(Exploration::Graph(Box::new(TaintGraph {
-            graph,
+            near,
+            peers,
+            links,
             direction: taint.direction,
             forward,
             backward,
             seeds,
             sinks,
-            marks: gathered.marks,
+            marks,
             exposures,
             compared,
             unopened,
             gapped: gapped(request),
         })))
     }
+}
 
-    async fn spread_forward(
+impl<'a> Leg<'a> {
+    async fn touching(
         &self,
-        walk: &Walk<'_>,
-        gathered: &mut Gathered,
-    ) -> Result<Spread<TaintTrace>, ExploreError> {
-        let mut scope = TaintScope {
-            seeds: walk.seeds.clone(),
-            tracked: walk.seeds.clone(),
-            sinks: gathered.sinks.clone(),
-            ..TaintScope::default()
+        request: &ExploreRequest,
+        chunk: &[EthAddress],
+    ) -> Result<(Vec<MinedTx>, bool), io::Error> {
+        let Some((from, to)) = self.window else {
+            return self
+                .explorer
+                .touching(chunk, request.spans(), self.explorer.limits.max_edges)
+                .await;
         };
-        let mut traced = TaintTrace::default();
-
-        for hop in 0..=walk.hops {
-            let asking: Vec<EthAddress> = scope
-                .tracked
-                .iter()
-                .filter(|address| !scope.sinks.contains(*address))
-                .copied()
-                .collect();
-            self.gather(walk, asking, gathered).await?;
-            let flows = gathered.flows();
-            scope.openings = gathered.openings.clone();
-            traced = taint::trace(&flows, &scope, walk.taint.policy);
-            let spending: HashSet<(EthAddress, Asset)> = traced
-                .moves()
-                .iter()
-                .filter(|moved| scope.tracked.contains(moved.from()))
-                .filter(|moved| !walk.seeds.contains(moved.from()))
-                .map(|moved| (*moved.from(), moved.asset().clone()))
-                .collect();
-            if self.open(walk, spending, gathered).await {
-                scope.openings = gathered.openings.clone();
-                traced = taint::trace(&flows, &scope, walk.taint.policy);
-            }
-
-            if hop == walk.hops {
-                break;
-            }
-            let reached: Vec<EthAddress> = traced.reached(&scope).collect();
-            if reached.is_empty() {
-                break;
-            }
-            if self
-                .admit_reached(
-                    walk,
-                    Direction::Forward,
-                    reached,
-                    hop,
-                    (&mut scope.tracked, &mut scope.sinks),
-                    gathered,
-                )
-                .await?
-            {
-                break;
-            }
-        }
-
-        gathered.sinks.extend(scope.sinks.iter().copied());
-        Ok(Spread {
-            traced,
-            scope: Scope {
-                tracked: scope.tracked,
-                sinks: scope.sinks,
-            },
-        })
-    }
-
-    async fn spread_backward(
-        &self,
-        walk: &Walk<'_>,
-        gathered: &mut Gathered,
-    ) -> Result<Spread<Backtrace>, ExploreError> {
-        let targets = walk.seeds;
-        let mut tracked: HashSet<EthAddress> = HashSet::new();
-        let mut sinks = gathered.sinks.clone();
-
-        for hop in 0..=walk.hops {
-            let asking: Vec<EthAddress> = targets
-                .iter()
-                .chain(tracked.iter())
-                .filter(|address| !sinks.contains(*address))
-                .copied()
-                .collect();
-            self.gather(walk, asking, gathered).await?;
-
-            if hop == walk.hops {
-                break;
-            }
-            let reached: Vec<EthAddress> = taint::upstream(&gathered.flows(), targets, &tracked)
-                .into_iter()
-                .filter(|address| !sinks.contains(address) && *address != EthAddress::ZERO)
-                .collect();
-            if reached.is_empty() {
-                break;
-            }
-            if self
-                .admit_reached(
-                    walk,
-                    Direction::Backward,
-                    reached,
-                    hop,
-                    (&mut tracked, &mut sinks),
-                    gathered,
-                )
-                .await?
-            {
-                break;
-            }
-        }
-
-        let flows = gathered.flows();
-        let spending: HashSet<(EthAddress, Asset)> =
-            taint::spending(&flows, &tracked).into_keys().collect();
-        self.open(walk, spending, gathered).await;
-        let traced = taint::trace_back(
-            &flows,
-            targets,
-            &tracked,
-            &sinks,
-            &gathered.openings,
-            walk.taint.policy,
-            walk.taint.max_origins,
-        );
-        gathered.sinks.extend(sinks.iter().copied());
-        Ok(Spread {
-            traced,
-            scope: Scope { tracked, sinks },
-        })
-    }
-
-    async fn admit_reached(
-        &self,
-        walk: &Walk<'_>,
-        direction: Direction,
-        reached: Vec<EthAddress>,
-        hop: u32,
-        (tracked, sinks): (&mut HashSet<EthAddress>, &mut HashSet<EthAddress>),
-        gathered: &mut Gathered,
-    ) -> Result<bool, ExploreError> {
-        self.mark(walk, &reached, gathered).await?;
-        let labels = self
-            .label_provider
-            .fetch_labels_for(&reached)
-            .await
-            .map_err(ExploreError::Io)?;
-        let vague: HashMap<EthAddress, _> = reached
-            .iter()
-            .filter(|address| !gathered.marks.contains_key(*address))
-            .filter(|address| {
-                labels
-                    .get(*address)
-                    .is_some_and(|labels| labels.iter().any(|label| !label.is_warning()))
-            })
-            .map(|address| (*address, None))
-            .collect();
-        let named = if vague.is_empty() {
-            HashMap::new()
-        } else {
-            self.actors.resolve(vague).await
+        let Some(history) = self.history else {
+            return Ok((Vec::new(), true));
         };
-        for address in reached {
-            let stops = gathered.marks.get(&address).is_some_and(|marks| {
-                marks.iter().any(|mark| {
-                    mark.pooled()
-                        || (direction == Direction::Backward
-                            && mark.open()
-                            && mark.risk >= Risk::High)
-                })
-            }) || named.get(&address).is_some_and(|actor| actor.is_contract());
-            if stops {
-                sinks.insert(address);
-                continue;
-            }
-            if tracked.len() >= self.limits.max_nodes {
-                gathered.truncated = true;
-                return Ok(true);
-            }
-            tracked.insert(address);
-            gathered.depth.entry(address).or_insert(hop + 1);
-        }
-        Ok(false)
-    }
-
-    async fn mark(
-        &self,
-        walk: &Walk<'_>,
-        addresses: &[EthAddress],
-        gathered: &mut Gathered,
-    ) -> Result<(), ExploreError> {
-        let found = walk
-            .marker
-            .marks(addresses)
-            .await
-            .map_err(ExploreError::Io)?;
-        gathered
-            .marks
-            .extend(found.into_iter().filter(|(_, marks)| !marks.is_empty()));
-        Ok(())
-    }
-
-    async fn name_ends(
-        &self,
-        walk: &Walk<'_>,
-        gathered: &mut Gathered,
-        forward: &Option<Spread<TaintTrace>>,
-        backward: &Option<Spread<Backtrace>>,
-    ) -> Result<(), ExploreError> {
-        let mut ends: HashSet<EthAddress> = walk.seeds.clone();
-        if let Some(spread) = forward {
-            ends.extend(spread.traced.landed().iter().map(|landing| landing.address));
-            ends.extend(spread.traced.held().iter().map(|(address, _, _)| *address));
-        }
-        if let Some(spread) = backward {
-            ends.extend(
-                spread
-                    .traced
-                    .origins()
-                    .iter()
-                    .map(|origin| *origin.address()),
-            );
-        }
-        let mut ends: Vec<EthAddress> = ends
-            .into_iter()
-            .filter(|address| !gathered.marks.contains_key(address))
-            .collect();
-        ends.sort();
-        self.mark(walk, &ends, gathered).await
-    }
-
-    async fn open(
-        &self,
-        walk: &Walk<'_>,
-        wanted: HashSet<(EthAddress, Asset)>,
-        gathered: &mut Gathered,
-    ) -> bool {
-        let Some(balances) = &self.balances else {
-            return false;
-        };
-        let start = walk.request.span().from_block();
-        let mut wanted: Vec<(EthAddress, Asset)> = wanted
-            .into_iter()
-            .filter(|key| !gathered.asked.contains(key))
-            .collect();
-        wanted.sort_by_key(|(address, asset)| (*address, taint::asset_order(asset)));
-        wanted.truncate(MAX_OPENINGS.saturating_sub(gathered.asked.len()));
-        gathered.asked.extend(wanted.iter().cloned());
-
-        let mut answers = futures::stream::iter(wanted)
-            .map(|key| async move {
-                let Some(before) = start.checked_sub(1) else {
-                    return Some((key, U256::ZERO));
-                };
-                let token = match &key.1 {
-                    Asset::Native => None,
-                    Asset::Token(token) => Some(token),
-                    Asset::Issued(_) => return None,
-                };
-                match balances.balance_at(&key.0, token, before).await {
-                    Ok(found) => found.map(|amount| (key, amount)),
-                    Err(error) => {
-                        tracing::debug!("no opening balance of {}: {error}", key.0);
-                        None
-                    }
+        let mut pages = futures::stream::iter(chunk.to_vec())
+            .map(|address| async move { history.txs(&address, from, to, HISTORY_TXS).await })
+            .buffered(HISTORIES_AT_ONCE);
+        let mut found = Vec::new();
+        let mut cut = false;
+        while let Some(page) = pages.next().await {
+            match page {
+                Ok(page) => {
+                    cut |= !page.complete;
+                    found.extend(page.txs);
                 }
-            })
-            .buffer_unordered(OPENING_CONCURRENCY);
-        let mut learned = false;
-        while let Some(answer) = answers.next().await {
-            if let Some((key, amount)) = answer {
-                gathered.openings.insert(key, amount);
-                learned = true;
+                Err(error) => {
+                    tracing::warn!("chain {}: no history of an address: {error}", self.chain);
+                    cut = true;
+                }
             }
         }
-        learned
+        Ok((found, cut))
     }
 
     async fn gather(
-        &self,
+        &mut self,
         walk: &Walk<'_>,
         mut asking: Vec<EthAddress>,
-        gathered: &mut Gathered,
     ) -> Result<(), ExploreError> {
-        asking.retain(|address| !gathered.fetched.contains(address));
+        asking.retain(|address| !self.fetched.contains(address));
         asking.sort();
         asking.dedup();
-        gathered.fetched.extend(asking.iter().copied());
+        self.fetched.extend(asking.iter().copied());
         walk.run.grow(asking.len() as u64);
 
         for chunk in asking.chunks(ASKING_CHUNK) {
-            let room = self.limits.max_edges.saturating_sub(gathered.known.len());
+            let room = self
+                .explorer
+                .limits
+                .max_edges
+                .saturating_sub(self.known.len());
             let (touched, cut) = self
-                .touching(chunk, walk.request.spans(), self.limits.max_edges)
+                .touching(walk.request, chunk)
                 .await
                 .map_err(ExploreError::Io)?;
-            gathered.truncated |= cut;
+            self.truncated |= cut;
 
             let mut fresh: HashMap<TxHash, MinedTx> = HashMap::new();
             for mined in touched {
                 let hash = *mined.tx().tx_hash();
-                if !gathered.known.contains_key(&hash) {
+                if !self.known.contains_key(&hash) {
                     fresh.insert(hash, mined);
                 }
             }
 
             if fresh.len() > room {
-                gathered.truncated = true;
+                self.truncated = true;
                 let mut kept: Vec<TxHash> = fresh.keys().copied().collect();
                 kept.sort();
                 for hash in kept.into_iter().skip(room) {
@@ -632,21 +473,15 @@ impl EthExplorer {
                 }
             }
             walk.run.advance(chunk.len() as u64, fresh.len() as u64);
-            self.read_flows(fresh, walk.taint, &mut gathered.known)
-                .await;
+            self.read(fresh, walk.across.is_some()).await;
         }
         Ok(())
     }
 
-    async fn read_flows(
-        &self,
-        fresh: HashMap<TxHash, MinedTx>,
-        taint: &TraceRequest,
-        known: &mut HashMap<TxHash, Known>,
-    ) {
+    async fn read(&mut self, fresh: HashMap<TxHash, MinedTx>, across: bool) {
         let mined: Vec<MinedTx> = fresh.values().cloned().collect();
         let mut grouped: HashMap<TxHash, Vec<(u32, Interaction)>> = HashMap::new();
-        for (meta, slot, interaction) in self.classify(mined, None).await {
+        for (meta, slot, interaction) in self.explorer.classify(mined, None).await {
             grouped
                 .entry(*meta.tx_hash())
                 .or_default()
@@ -660,32 +495,123 @@ impl EthExplorer {
                 .into_iter()
                 .map(|(_, interaction)| interaction)
                 .collect();
-            let flow = TxFlow::read(&mined, &interactions, taint.wrapped_native.as_ref());
-            known.insert(
+            let mut flow = flows::read(
+                self.chain,
+                &mined,
+                &interactions,
+                self.wrapped_native.as_ref(),
+            );
+            let mut crossings = if across {
+                crossings::read(self.chain, &mined)
+            } else {
+                Vec::new()
+            };
+            if let Some(flow) = &mut flow {
+                crossings.retain(|crossing| crossing.thread(flow));
+            }
+            self.known.insert(
                 hash,
                 Known {
                     mined,
                     interactions,
                     flow,
+                    crossings,
                 },
             );
         }
     }
 
+    fn widen(&mut self, from: u64, to: u64) {
+        if let Some((known_from, known_to)) = self.window {
+            let wider = (known_from.min(from), known_to.max(to));
+            if wider != (known_from, known_to) {
+                self.window = Some(wider);
+                self.fetched.clear();
+            }
+        }
+    }
+
+    async fn opening(
+        &self,
+        request: &ExploreRequest,
+        owner: &EthAddress,
+        asset: &Asset,
+    ) -> Option<U256> {
+        let balances = self.explorer.balances.as_ref()?;
+        if self.window.is_some() {
+            return None;
+        }
+        let Some(before) = request.span().from_block().checked_sub(1) else {
+            return Some(U256::ZERO);
+        };
+        let token = match &asset.kind {
+            AssetKind::Native => None,
+            AssetKind::Token(token) => Some(token.eth()?),
+            AssetKind::Issued(_) => return None,
+        };
+        match balances.balance_at(owner, token.as_ref(), before).await {
+            Ok(found) => found,
+            Err(error) => {
+                tracing::debug!("no opening balance of {owner}: {error}");
+                None
+            }
+        }
+    }
+
+    async fn graph(
+        &self,
+        traces: &[&TaintTrace],
+        depth: &HashMap<Bucket, u32>,
+        hops: u32,
+        run: &BuildRun<'_>,
+    ) -> Result<AddressGraph, ExploreError> {
+        let (edges, nodes, cut) = self.draw(traces, depth, hops);
+        let roots = depth
+            .iter()
+            .filter(|(_, depth)| **depth == 0)
+            .filter_map(|(bucket, _)| self.local(bucket))
+            .collect();
+        let mut graph = self
+            .explorer
+            .assemble(
+                Drawn {
+                    lines: edges,
+                    seen: nodes,
+                    roots,
+                    expanded: self.fetched.clone(),
+                    truncated: self.truncated || cut,
+                },
+                run,
+            )
+            .await
+            .map_err(ExploreError::Io)?;
+        run.stage(BuildStage::Tags, 1);
+        graph.tags = self.explorer.tagger.tag(&graph.edges, &graph.actors);
+        run.advance(1, 0);
+        Ok(graph)
+    }
+
+    fn local(&self, bucket: &Bucket) -> Option<EthAddress> {
+        bucket
+            .account()
+            .filter(|account| account.chain() == self.chain)?
+            .eth()
+    }
+
     fn draw(
         &self,
         traces: &[&TaintTrace],
-        known: &HashMap<TxHash, Known>,
-        depth: &HashMap<EthAddress, u32>,
+        depth: &HashMap<Bucket, u32>,
         hops: u32,
     ) -> (Vec<InteractionEdge>, HashMap<EthAddress, Walked>, bool) {
         let mut edges: HashMap<InteractionId, InteractionEdge> = HashMap::new();
         let mut nodes: HashMap<EthAddress, Walked> = depth
             .iter()
             .filter(|(_, depth)| **depth == 0)
-            .map(|(address, _)| {
+            .filter_map(|(bucket, _)| self.local(bucket))
+            .map(|address| {
                 (
-                    *address,
+                    address,
                     Walked {
                         depth: 0,
                         budget: 0,
@@ -694,18 +620,19 @@ impl EthExplorer {
             })
             .collect();
         let mut cut = false;
+        let max_edges = self.explorer.limits.max_edges;
 
+        let known_depth =
+            |address: &EthAddress| depth.get(&Bucket::of_eth(self.chain, address)).copied();
         let depth_of = |address: &EthAddress, from: &EthAddress| {
-            depth.get(address).copied().unwrap_or_else(|| {
-                depth
-                    .get(from)
-                    .map_or(hops.saturating_add(1), |depth| depth.saturating_add(1))
+            known_depth(address).unwrap_or_else(|| {
+                known_depth(from).map_or(hops.saturating_add(1), |depth| depth.saturating_add(1))
             })
         };
 
         let mut place = |edge: InteractionEdge, ends: [(EthAddress, u32); 2]| {
             let id = edge.id();
-            if !edges.contains_key(&id) && edges.len() >= self.limits.max_edges {
+            if !edges.contains_key(&id) && edges.len() >= max_edges {
                 cut = true;
                 return;
             }
@@ -720,20 +647,24 @@ impl EthExplorer {
             if !moved.kind().shown() {
                 continue;
             }
-            let Some(known) = known.get(moved.tx_hash()) else {
+            let Some(known) = self.known_of(moved.tx()) else {
                 continue;
             };
             let Some(edge) = edge_of(moved, known) else {
                 continue;
             };
-            let from = *moved.from();
-            let to = *moved.to();
+            let ends = edge.endpoints().map(|(from, to)| (*from, *to));
+            let from = self.local(moved.from()).or(ends.map(|(from, _)| from));
+            let to = self.local(moved.to()).or(ends.map(|(_, to)| to));
+            let (Some(from), Some(to)) = (from, to) else {
+                continue;
+            };
             let from_depth = depth_of(&from, &from);
             place(edge, [(from, from_depth), (to, depth_of(&to, &from))]);
         }
 
         for swap in traces.iter().flat_map(|traced| traced.swaps()) {
-            let Some(known) = known.get(swap.meta.tx_hash()) else {
+            let Some(known) = self.known_of(&swap.meta.tx) else {
                 continue;
             };
             let Some(interaction) = known.interactions.get(swap.slot as usize) else {
@@ -742,7 +673,11 @@ impl EthExplorer {
             let Some((interactor, pool)) = interaction.endpoints().map(|(a, b)| (*a, *b)) else {
                 continue;
             };
-            let edge = InteractionEdge::new(swap.meta.clone(), swap.slot, interaction.clone());
+            let edge = InteractionEdge::new(
+                TxMeta::from(known.mined.tx()),
+                swap.slot,
+                interaction.clone(),
+            );
             let interactor_depth = depth_of(&interactor, &interactor);
             place(
                 edge,
@@ -755,11 +690,538 @@ impl EthExplorer {
 
         (edges.into_values().collect(), nodes, cut)
     }
+
+    fn known_of(&self, tx: &TxRef) -> Option<&Known> {
+        if tx.chain() != self.chain {
+            return None;
+        }
+        self.known.get(&tx.hash()?)
+    }
+}
+
+impl<'a> Journey<'a> {
+    fn flows(&self) -> Vec<TxFlow> {
+        let mut flows: Vec<TxFlow> = self
+            .legs
+            .iter()
+            .flat_map(|leg| leg.known.values())
+            .filter_map(|known| known.flow.clone())
+            .collect();
+        taint::order(&mut flows);
+        flows
+    }
+
+    async fn gather(
+        &mut self,
+        asking: impl IntoIterator<Item = Bucket>,
+    ) -> Result<(), ExploreError> {
+        let mut by_chain: HashMap<u64, Vec<EthAddress>> = HashMap::new();
+        for account in asking
+            .into_iter()
+            .filter_map(|bucket| bucket.account().copied())
+        {
+            if let Some(address) = account.eth() {
+                by_chain.entry(account.chain()).or_default().push(address);
+            }
+        }
+        for leg in &mut self.legs {
+            if let Some(asking) = by_chain.remove(&leg.chain) {
+                leg.gather(&self.walk, asking).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn spread_forward(&mut self) -> Result<Spread<TaintTrace>, ExploreError> {
+        let policy = self.walk.taint.policy;
+        let mut scope = TaintScope {
+            seeds: self.walk.seeds.clone(),
+            tracked: Arc::new(self.walk.seeds.clone()),
+            sinks: Arc::new(self.gathered.sinks.clone()),
+            ..TaintScope::default()
+        };
+        let mut traced = TaintTrace::default();
+
+        for hop in 0..=self.walk.hops {
+            let asking: Vec<Bucket> = scope
+                .tracked
+                .iter()
+                .filter(|address| !scope.sinks.contains(*address))
+                .copied()
+                .collect();
+            self.gather(asking).await?;
+            let mut flows = self.flows();
+            scope.openings = self.gathered.openings.clone();
+            traced = taint::trace(&flows, &scope, policy);
+            let spending: HashSet<(Bucket, Asset)> = traced
+                .moves()
+                .iter()
+                .filter(|moved| scope.tracked.contains(moved.from()))
+                .filter(|moved| !self.walk.seeds.contains(moved.from()))
+                .map(|moved| (*moved.from(), moved.asset().clone()))
+                .collect();
+            if self.open(spending).await {
+                scope.openings = self.gathered.openings.clone();
+                traced = taint::trace(&flows, &scope, policy);
+            }
+            let left: HashSet<Bucket> = traced
+                .moves()
+                .iter()
+                .map(|moved| *moved.to())
+                .filter(Bucket::is_bridge)
+                .collect();
+            if self.cross(Side::Departure, &left).await {
+                flows = self.flows();
+                traced = taint::trace(&flows, &scope, policy);
+            }
+
+            if hop == self.walk.hops {
+                break;
+            }
+            let reached: Vec<Bucket> = traced.reached(&scope).collect();
+            if reached.is_empty() {
+                break;
+            }
+            let full = self
+                .admit_reached(
+                    Direction::Forward,
+                    reached,
+                    hop,
+                    Arc::make_mut(&mut scope.tracked),
+                    Arc::make_mut(&mut scope.sinks),
+                )
+                .await?;
+            if full {
+                break;
+            }
+        }
+
+        self.gathered.sinks.extend(scope.sinks.iter().copied());
+        Ok(Spread {
+            traced,
+            scope: Scope {
+                tracked: scope.tracked,
+                sinks: scope.sinks,
+            },
+        })
+    }
+
+    async fn spread_backward(&mut self) -> Result<Spread<Backtrace>, ExploreError> {
+        let targets = self.walk.seeds;
+        let mut tracked: HashSet<Bucket> = HashSet::new();
+        let mut sinks = self.gathered.sinks.clone();
+
+        for hop in 0..=self.walk.hops {
+            let asking: Vec<Bucket> = targets
+                .iter()
+                .chain(tracked.iter())
+                .filter(|address| !sinks.contains(*address))
+                .copied()
+                .collect();
+            self.gather(asking).await?;
+            let arrived: HashSet<Bucket> = taint::upstream(&self.flows(), targets, &tracked)
+                .into_iter()
+                .filter(Bucket::is_bridge)
+                .collect();
+            tracked.extend(arrived.iter().copied());
+            self.cross(Side::Arrival, &arrived).await;
+
+            if hop == self.walk.hops {
+                break;
+            }
+            let reached: Vec<Bucket> = taint::upstream(&self.flows(), targets, &tracked)
+                .into_iter()
+                .filter(|address| !sinks.contains(address) && !address.is_nowhere())
+                .filter(|address| !address.is_bridge())
+                .collect();
+            if reached.is_empty() {
+                break;
+            }
+            if self
+                .admit_reached(Direction::Backward, reached, hop, &mut tracked, &mut sinks)
+                .await?
+            {
+                break;
+            }
+        }
+
+        let flows = self.flows();
+        let spending: HashSet<(Bucket, Asset)> =
+            taint::spending(&flows, &tracked).into_keys().collect();
+        self.open(spending).await;
+        self.gathered.sinks.extend(sinks.iter().copied());
+        let scope = Scope {
+            tracked: Arc::new(tracked),
+            sinks: Arc::new(sinks),
+        };
+        let traced = self
+            .trace_back(Arc::new(flows), &scope, self.walk.taint.policy)
+            .await?;
+        Ok(Spread { traced, scope })
+    }
+
+    async fn trace_back(
+        &self,
+        flows: Arc<Vec<TxFlow>>,
+        scope: &Scope,
+        policy: TaintPolicy,
+    ) -> Result<Backtrace, ExploreError> {
+        let upstream = Upstream {
+            targets: Arc::new(self.walk.seeds.clone()),
+            tracked: scope.tracked.clone(),
+            sinks: scope.sinks.clone(),
+            openings: self.gathered.openings.clone(),
+            policy,
+            max_origins: self.walk.taint.max_origins,
+        };
+        tokio::task::spawn_blocking(move || taint::trace_back(&flows, &upstream))
+            .await
+            .map_err(|error| ExploreError::Io(io::Error::other(error)))
+    }
+
+    async fn cross(&mut self, side: Side, wanted: &HashSet<Bucket>) -> bool {
+        let Some(across) = self.walk.across else {
+            return false;
+        };
+        let mut open: Vec<(u64, u64, TxHash, Crossing)> = self
+            .legs
+            .iter()
+            .flat_map(|leg| {
+                leg.known
+                    .iter()
+                    .map(move |(hash, known)| (leg.chain, hash, known))
+            })
+            .flat_map(|(chain, hash, known)| {
+                known.crossings.iter().map(move |crossing| {
+                    (known.mined.tx().timestamp(), chain, *hash, crossing.clone())
+                })
+            })
+            .filter(|(_, _, _, crossing)| {
+                crossing.side == side
+                    && wanted.contains(&crossing.bucket())
+                    && !self.gathered.crossed.contains(&crossing.bucket())
+            })
+            .collect();
+        open.sort_by_key(|(at, chain, hash, _)| (*at, *chain, *hash));
+        let room = MAX_CROSSINGS.saturating_sub(self.gathered.links.len());
+        let mut changed = false;
+        for (at, chain, hash, crossing) in open.iter().skip(room) {
+            self.gathered.crossed.insert(crossing.bucket());
+            self.gathered.links.push(CrossingLink::new(
+                crossing,
+                LinkSide::new(*chain, *hash, *at, crossing),
+                CrossingStatus::LimitReached,
+                None,
+            ));
+        }
+        open.truncate(room);
+
+        let mut answers = futures::stream::iter(open)
+            .map(|(at, chain, hash, crossing)| async move {
+                let found = across.resolver.other_side(chain, &crossing, at).await;
+                (at, chain, hash, crossing, found)
+            })
+            .buffered(CROSSINGS_AT_ONCE);
+        let mut linked = Vec::new();
+        while let Some(answer) = answers.next().await {
+            linked.push(answer);
+        }
+        drop(answers);
+        for (at, chain, hash, crossing, found) in linked {
+            self.gathered.crossed.insert(crossing.bucket());
+            let near = LinkSide::new(chain, hash, at, &crossing);
+            let mut status = found.status;
+            let far = found.side.map(|far| {
+                let there = LinkSide::new(
+                    far.chain,
+                    *far.mined.tx().tx_hash(),
+                    far.mined.tx().timestamp(),
+                    &far.crossing,
+                );
+                (there, far)
+            });
+            let there = match far {
+                Some((there, far)) => {
+                    if self
+                        .arrive(crossing.bucket(), far.chain, far.mined, side, at)
+                        .await
+                    {
+                        changed = true;
+                    } else {
+                        status = CrossingStatus::NotFollowed;
+                    }
+                    Some(there)
+                }
+                None => None,
+            };
+            self.gathered
+                .links
+                .push(CrossingLink::new(&crossing, near, status, there));
+        }
+        changed
+    }
+
+    async fn arrive(
+        &mut self,
+        order: Bucket,
+        chain: u64,
+        mined: MinedTx,
+        side: Side,
+        at: u64,
+    ) -> bool {
+        let Some(across) = self.walk.across else {
+            return false;
+        };
+        let there = mined.tx().timestamp();
+        let (from, to) = match side {
+            Side::Departure => (
+                at.min(there).saturating_sub(CLOCK_SLACK_SECS),
+                there.saturating_add(across.reach_secs),
+            ),
+            Side::Arrival => (
+                there.saturating_sub(across.reach_secs),
+                at.max(there).saturating_add(CLOCK_SLACK_SECS),
+            ),
+        };
+        if !self.legs.iter().any(|leg| leg.chain == chain) {
+            let Some(peer) = across.peers.get(&chain) else {
+                return false;
+            };
+            self.legs.push(Leg {
+                chain,
+                explorer: &peer.explorer,
+                marker: peer.marker.as_ref(),
+                wrapped_native: peer.wrapped_native,
+                history: peer.history.as_deref(),
+                window: Some((from, to)),
+                known: HashMap::new(),
+                fetched: HashSet::new(),
+                truncated: false,
+            });
+        }
+        let Some(leg) = self.legs.iter_mut().find(|leg| leg.chain == chain) else {
+            return false;
+        };
+        leg.widen(from, to);
+        let hash = *mined.tx().tx_hash();
+        if !leg.known.contains_key(&hash) {
+            leg.read(HashMap::from([(hash, mined)]), true).await;
+        }
+        leg.known.get(&hash).is_some_and(|known| {
+            known
+                .crossings
+                .iter()
+                .any(|known| known.bucket() == order && known.side == side.other())
+        })
+    }
+
+    async fn admit_reached(
+        &mut self,
+        direction: Direction,
+        reached: Vec<Bucket>,
+        hop: u32,
+        tracked: &mut HashSet<Bucket>,
+        sinks: &mut HashSet<Bucket>,
+    ) -> Result<bool, ExploreError> {
+        self.mark(&reached).await?;
+        let mut contracts: HashSet<Bucket> = HashSet::new();
+        for leg in &self.legs {
+            let here: Vec<EthAddress> = reached
+                .iter()
+                .filter_map(|bucket| leg.local(bucket))
+                .collect();
+            if here.is_empty() {
+                continue;
+            }
+            let labels = leg
+                .explorer
+                .label_provider
+                .fetch_labels_for(&here)
+                .await
+                .map_err(ExploreError::Io)?;
+            let vague: HashMap<EthAddress, _> = here
+                .iter()
+                .filter(|address| {
+                    !self
+                        .gathered
+                        .marks
+                        .contains_key(&Bucket::of_eth(leg.chain, address))
+                })
+                .filter(|address| {
+                    labels
+                        .get(*address)
+                        .is_some_and(|labels| labels.iter().any(|label| !label.is_warning()))
+                })
+                .map(|address| (*address, None))
+                .collect();
+            if !vague.is_empty() {
+                contracts.extend(
+                    leg.explorer
+                        .actors
+                        .resolve(vague)
+                        .await
+                        .into_iter()
+                        .filter(|(_, actor)| actor.is_contract())
+                        .map(|(address, _)| Bucket::of_eth(leg.chain, &address)),
+                );
+            }
+        }
+        for address in reached {
+            let stops = self.gathered.marks.get(&address).is_some_and(|marks| {
+                marks.iter().any(|mark| {
+                    mark.pooled()
+                        || (direction == Direction::Backward
+                            && mark.open()
+                            && mark.risk >= Risk::High)
+                })
+            }) || contracts.contains(&address);
+            if stops {
+                sinks.insert(address);
+                continue;
+            }
+            if tracked.len() >= self.walk.max_nodes {
+                if let Some(leg) = self.legs.first_mut() {
+                    leg.truncated = true;
+                }
+                return Ok(true);
+            }
+            tracked.insert(address);
+            self.gathered.depth.entry(address).or_insert(hop + 1);
+        }
+        Ok(false)
+    }
+
+    async fn mark(&mut self, addresses: &[Bucket]) -> Result<(), ExploreError> {
+        for leg in &self.legs {
+            let here: Vec<EthAddress> = addresses
+                .iter()
+                .filter_map(|bucket| leg.local(bucket))
+                .collect();
+            if here.is_empty() {
+                continue;
+            }
+            let found = leg.marker.marks(&here).await.map_err(ExploreError::Io)?;
+            self.gathered.marks.extend(
+                found
+                    .into_iter()
+                    .filter(|(_, marks)| !marks.is_empty())
+                    .map(|(address, marks)| (Bucket::of_eth(leg.chain, &address), marks)),
+            );
+        }
+        for bucket in addresses {
+            if let Bucket::Bridge(crossing) = bucket {
+                self.gathered
+                    .marks
+                    .insert(*bucket, vec![crossings::mark_of(crossing)]);
+            }
+        }
+        Ok(())
+    }
+
+    async fn name_ends(
+        &mut self,
+        forward: &Option<Spread<TaintTrace>>,
+        backward: &Option<Spread<Backtrace>>,
+    ) -> Result<(), ExploreError> {
+        let mut ends: HashSet<Bucket> = self.walk.seeds.clone();
+        if let Some(spread) = forward {
+            ends.extend(spread.traced.landed().iter().map(|landing| landing.address));
+            ends.extend(spread.traced.held().iter().map(|(address, _, _)| *address));
+        }
+        if let Some(spread) = backward {
+            ends.extend(
+                spread
+                    .traced
+                    .origins()
+                    .iter()
+                    .map(|origin| *origin.address()),
+            );
+        }
+        let mut ends: Vec<Bucket> = ends
+            .into_iter()
+            .filter(|address| !self.gathered.marks.contains_key(address))
+            .collect();
+        ends.sort();
+        self.mark(&ends).await
+    }
+
+    async fn open(&mut self, wanted: HashSet<(Bucket, Asset)>) -> bool {
+        let mut wanted: Vec<(Bucket, Asset)> = wanted
+            .into_iter()
+            .filter(|key| !self.gathered.asked.contains(key))
+            .collect();
+        wanted.sort();
+        wanted.truncate(MAX_OPENINGS.saturating_sub(self.gathered.asked.len()));
+        self.gathered.asked.extend(wanted.iter().cloned());
+
+        let legs = &self.legs;
+        let request = self.walk.request;
+        let mut answers = futures::stream::iter(wanted)
+            .map(|key| async move {
+                let (leg, owner) = legs
+                    .iter()
+                    .find_map(|leg| leg.local(&key.0).map(|owner| (leg, owner)))?;
+                let amount = leg.opening(request, &owner, &key.1).await?;
+                Some((key, amount))
+            })
+            .buffer_unordered(OPENING_CONCURRENCY);
+        let mut learned = Vec::new();
+        while let Some(answer) = answers.next().await {
+            learned.extend(answer);
+        }
+        drop(answers);
+        if learned.is_empty() {
+            return false;
+        }
+        Arc::make_mut(&mut self.gathered.openings).extend(learned);
+        true
+    }
+
+    async fn compare(
+        &self,
+        forward: &Option<Spread<TaintTrace>>,
+        backward: &Option<Spread<Backtrace>>,
+    ) -> Result<Vec<Exposure>, ExploreError> {
+        let flows = Arc::new(self.flows());
+        let chosen = self.walk.taint.policy;
+        let mut compared = Vec::new();
+        for method in TaintMethod::ALL {
+            if method == chosen.method {
+                continue;
+            }
+            let policy = TaintPolicy { method, ..chosen };
+            let there = forward.as_ref().map(|spread| {
+                let scope = TaintScope {
+                    seeds: self.walk.seeds.clone(),
+                    tracked: spread.scope.tracked.clone(),
+                    sinks: spread.scope.sinks.clone(),
+                    openings: self.gathered.openings.clone(),
+                    ..TaintScope::default()
+                };
+                taint::trace(&flows, &scope, policy)
+            });
+            let back = match backward {
+                Some(spread) => Some(
+                    self.trace_back(flows.clone(), &spread.scope, policy)
+                        .await?,
+                ),
+                None => None,
+            };
+            compared.extend(measure(
+                self.walk.seeds,
+                &self.gathered.marks,
+                method,
+                there.as_ref(),
+                back.as_ref(),
+            ));
+        }
+        Ok(compared)
+    }
 }
 
 fn measure(
-    seeds: &HashSet<EthAddress>,
-    marks: &Marks,
+    seeds: &HashSet<Bucket>,
+    marks: &BucketMarks,
     method: TaintMethod,
     forward: Option<&TaintTrace>,
     backward: Option<&Backtrace>,
@@ -774,56 +1236,11 @@ fn measure(
     exposures
 }
 
-fn compare(
-    walk: &Walk<'_>,
-    gathered: &Gathered,
-    forward: &Option<Spread<TaintTrace>>,
-    backward: &Option<Spread<Backtrace>>,
-) -> Vec<Exposure> {
-    let flows = gathered.flows();
-    let chosen = walk.taint.policy;
-    TaintMethod::ALL
-        .into_iter()
-        .filter(|method| *method != chosen.method)
-        .flat_map(|method| {
-            let policy = TaintPolicy { method, ..chosen };
-            let there = forward.as_ref().map(|spread| {
-                let scope = TaintScope {
-                    seeds: walk.seeds.clone(),
-                    tracked: spread.scope.tracked.clone(),
-                    sinks: spread.scope.sinks.clone(),
-                    openings: gathered.openings.clone(),
-                    ..TaintScope::default()
-                };
-                taint::trace(&flows, &scope, policy)
-            });
-            let back = backward.as_ref().map(|spread| {
-                taint::trace_back(
-                    &flows,
-                    walk.seeds,
-                    &spread.scope.tracked,
-                    &spread.scope.sinks,
-                    &gathered.openings,
-                    policy,
-                    walk.taint.max_origins,
-                )
-            });
-            measure(
-                walk.seeds,
-                &gathered.marks,
-                method,
-                there.as_ref(),
-                back.as_ref(),
-            )
-        })
-        .collect()
-}
-
 fn unopened(
     gathered: &Gathered,
     forward: &Option<Spread<TaintTrace>>,
     backward: &Option<Spread<Backtrace>>,
-) -> Vec<(EthAddress, Asset)> {
+) -> Vec<(Bucket, Asset)> {
     let traces = forward
         .iter()
         .map(|spread| (&spread.traced, &spread.scope))
@@ -832,12 +1249,13 @@ fn unopened(
                 .iter()
                 .map(|spread| (spread.traced.trace(), &spread.scope)),
         );
-    let mut found: HashSet<(EthAddress, Asset)> = HashSet::new();
+    let mut found: HashSet<(Bucket, Asset)> = HashSet::new();
     for (trace, scope) in traces {
         for moved in trace.moves() {
             let key = (*moved.from(), moved.asset().clone());
             let seed = gathered.depth.get(moved.from()) == Some(&0);
             if !seed
+                && !moved.from().is_bridge()
                 && scope.tracked.contains(moved.from())
                 && !gathered.openings.contains_key(&key)
             {
@@ -845,8 +1263,8 @@ fn unopened(
             }
         }
     }
-    let mut found: Vec<(EthAddress, Asset)> = found.into_iter().collect();
-    found.sort_by_key(|(address, asset)| (*address, taint::asset_order(asset)));
+    let mut found: Vec<(Bucket, Asset)> = found.into_iter().collect();
+    found.sort();
     found
 }
 
@@ -862,22 +1280,29 @@ fn edge_of(moved: &TaintedMove, known: &Known) -> Option<InteractionEdge> {
     if moved.slot() < SYNTHETIC_SLOT {
         let interaction = known.interactions.get(moved.slot() as usize)?;
         return Some(InteractionEdge::new(
-            moved.meta().clone(),
+            TxMeta::from(known.mined.tx()),
             moved.slot(),
             interaction.clone(),
         ));
     }
 
+    let contract = |bucket: &Bucket| {
+        known
+            .crossings
+            .iter()
+            .find(|crossing| crossing.bucket() == *bucket)
+            .map(|crossing| crossing.contract)
+    };
     let interaction = Interaction::new(
         known.mined.receipt().clone(),
         InteractionKind::NativeTransfer(NativeTransfer::new(
-            *moved.from(),
-            *moved.to(),
+            moved.from().eth().or_else(|| contract(moved.from()))?,
+            moved.to().eth().or_else(|| contract(moved.to()))?,
             moved.amount(),
         )),
     );
     Some(InteractionEdge::new(
-        moved.meta().clone(),
+        TxMeta::from(known.mined.tx()),
         moved.slot(),
         interaction,
     ))

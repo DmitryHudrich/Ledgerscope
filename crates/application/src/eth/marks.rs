@@ -1,6 +1,7 @@
 use std::{collections::HashMap, io, sync::Arc};
 
 use domain::{
+    chain::Bucket,
     eth::{EthAddress, TagSource},
     registry::Risk,
 };
@@ -51,6 +52,7 @@ impl Mark {
 }
 
 pub type Marks = HashMap<EthAddress, Vec<Mark>>;
+pub type BucketMarks = HashMap<Bucket, Vec<Mark>>;
 
 #[async_trait::async_trait]
 pub trait Marker: Send + Sync {

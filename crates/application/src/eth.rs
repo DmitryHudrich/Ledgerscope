@@ -1,9 +1,9 @@
 pub mod actor;
 pub mod build;
 pub mod classificator;
-pub mod crossings;
 pub mod explorer;
 pub mod exposure;
+pub mod flows;
 pub mod index;
 pub mod jobs;
 pub mod logs;
@@ -20,7 +20,6 @@ pub mod settlement;
 pub mod store;
 pub mod swaps;
 pub mod tags;
-pub mod taint;
 pub mod valuation;
 pub mod etherscan_json_labels {
     use std::{collections::HashMap, io, path::Path, str::FromStr};
@@ -164,9 +163,9 @@ pub use actor::CachingActorResolver;
 pub use build::{BuildBoard, BuildJob, BuildObserver, BuildStage, NoBuilds};
 pub use etherscan_json_labels::JsonLabelProvider;
 pub use explorer::{
-    AddressGraph, EthExplorer, Exploration, ExploreError, ExploreLimits, ExploreRequest,
-    ExploreScope, FillPlan, GraphNode, GraphRoot, MAX_ORIGINS, RpcPlan, SourceChoice, SpanChoice,
-    TaintGraph, TraceDirection, TraceRequest,
+    Across, AddressGraph, ChainGraph, EthExplorer, Exploration, ExploreError, ExploreLimits,
+    ExploreRequest, ExploreScope, FillPlan, GraphNode, GraphRoot, MAX_ORIGINS, PeerChain, RpcPlan,
+    SourceChoice, SpanChoice, TaintGraph, TraceDirection, TraceRequest,
 };
 pub use index::FetchingTxIndex;
 pub use lowlevel::{LowLevelGraph, LowLevelNode};

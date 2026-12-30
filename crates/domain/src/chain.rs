@@ -1,6 +1,6 @@
 use std::fmt;
 
-use alloy_primitives::{Address, address};
+use alloy_primitives::{Address, TxHash, address};
 
 use crate::eth::EthAddress;
 
@@ -10,6 +10,7 @@ pub const TRON_SHASTA: u64 = 2_494_104_990;
 pub const TRON_NILE: u64 = 3_448_148_188;
 
 const LONGEST_ACCOUNT: usize = 36;
+const LONGEST_TX_ID: usize = 64;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ChainFamily {
@@ -257,10 +258,83 @@ pub struct ChainAsset {
     pub kind: AssetKind,
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+impl ChainAsset {
+    pub fn native(chain: u64) -> Self {
+        Self {
+            chain,
+            kind: AssetKind::Native,
+        }
+    }
+
+    pub fn issued(chain: u64, id: impl Into<String>) -> Self {
+        Self {
+            chain,
+            kind: AssetKind::Issued(id.into()),
+        }
+    }
+
+    pub fn of_eth(chain: u64, token: &EthAddress) -> Self {
+        if *token == EthAddress::ZERO {
+            return Self::native(chain);
+        }
+        Self {
+            chain,
+            kind: AssetKind::Token(ChainAddress::of_eth(chain, token)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct TxRef {
-    pub chain: u64,
-    pub id: Box<[u8]>,
+    chain: u64,
+    length: u8,
+    id: [u8; LONGEST_TX_ID],
+}
+
+impl TxRef {
+    pub fn new(chain: u64, raw: &[u8]) -> Option<Self> {
+        let mut id = [0; LONGEST_TX_ID];
+        id.get_mut(..raw.len())?.copy_from_slice(raw);
+        Some(Self {
+            chain,
+            length: u8::try_from(raw.len()).ok()?,
+            id,
+        })
+    }
+
+    pub fn of_hash(chain: u64, hash: &TxHash) -> Self {
+        let mut id = [0; LONGEST_TX_ID];
+        id[..32].copy_from_slice(hash.as_slice());
+        Self {
+            chain,
+            length: 32,
+            id,
+        }
+    }
+
+    pub fn chain(&self) -> u64 {
+        self.chain
+    }
+
+    pub fn id(&self) -> &[u8] {
+        &self.id[..usize::from(self.length)]
+    }
+
+    pub fn hash(&self) -> Option<TxHash> {
+        <[u8; 32]>::try_from(self.id()).ok().map(TxHash::from)
+    }
+}
+
+impl fmt::Display for TxRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "0x{}", hex::encode(self.id()))
+    }
+}
+
+impl fmt::Debug for TxRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{self}", self.chain)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -269,18 +343,50 @@ pub struct CrossingId {
     pub id: [u8; 32],
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Bucket {
     Account(ChainAddress),
-    Output { tx: TxRef, index: u32 },
+    Output {
+        chain: u64,
+        tx: [u8; 32],
+        index: u32,
+    },
     Bridge(CrossingId),
 }
 
 impl Bucket {
+    pub fn of_eth(chain: u64, address: &EthAddress) -> Self {
+        Bucket::Account(ChainAddress::of_eth(chain, address))
+    }
+
     pub fn account(&self) -> Option<&ChainAddress> {
         match self {
             Bucket::Account(address) => Some(address),
             Bucket::Output { .. } | Bucket::Bridge(_) => None,
+        }
+    }
+
+    pub fn eth(&self) -> Option<EthAddress> {
+        self.account()?.eth()
+    }
+
+    pub fn is_nowhere(&self) -> bool {
+        self.account().is_some_and(ChainAddress::is_zero)
+    }
+
+    pub fn is_bridge(&self) -> bool {
+        matches!(self, Bucket::Bridge(_))
+    }
+}
+
+impl fmt::Display for Bucket {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Bucket::Account(address) => write!(f, "{address}"),
+            Bucket::Output { tx, index, .. } => write!(f, "{}:{index}", hex::encode(tx)),
+            Bucket::Bridge(crossing) => {
+                write!(f, "{}:0x{}", crossing.protocol, hex::encode(crossing.id))
+            }
         }
     }
 }

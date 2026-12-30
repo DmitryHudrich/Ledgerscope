@@ -1,32 +1,32 @@
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-
-use alloy_primitives::{TxHash, U256, U512};
-
-use domain::eth::{
-    ContractAction, EthAddress, Interaction, InteractionKind, MinedTx, TagSource, TxMeta,
-    graph::NativeTransfer,
+use std::{
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
+    sync::Arc,
+    thread,
 };
 
-use crate::eth::logs::{DEPOSIT_TOPIC, WITHDRAWAL_TOPIC, transfer_of, wrapping_of};
+use alloy_primitives::{U256, U512};
+
+use domain::{
+    chain::{Bucket, ChainAsset, TxRef},
+    eth::TagSource,
+};
 
 pub const SYNTHETIC_SLOT: u32 = 1 << 31;
 pub const FULL_SHARE_BPS: u64 = 10_000;
 const SETTLE_PASSES: usize = 6;
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub enum Asset {
-    Native,
-    Token(EthAddress),
-    Issued(String),
+pub type Asset = ChainAsset;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Moment {
+    pub tx: TxRef,
+    pub height: u64,
+    pub time: u64,
 }
 
-impl Asset {
-    fn of_token(token: &EthAddress) -> Self {
-        if *token == EthAddress::ZERO {
-            Asset::Native
-        } else {
-            Asset::Token(*token)
-        }
+impl Moment {
+    fn clock(&self) -> (u64, u64) {
+        (self.time, self.height)
     }
 }
 
@@ -59,226 +59,37 @@ impl MoveKind {
 
 #[derive(Clone, Debug)]
 pub struct Move {
-    slot: u32,
-    kind: MoveKind,
-    asset: Asset,
-    from: EthAddress,
-    to: EthAddress,
-    amount: U256,
+    pub slot: u32,
+    pub kind: MoveKind,
+    pub asset: Asset,
+    pub from: Bucket,
+    pub to: Bucket,
+    pub amount: U256,
 }
 
 #[derive(Clone, Debug)]
 pub struct Conversion {
-    slot: u32,
-    pool: EthAddress,
-    asset_in: Asset,
-    asset_out: Asset,
-    amount_out: U256,
+    pub slot: u32,
+    pub pool: Bucket,
+    pub asset_in: Asset,
+    pub asset_out: Asset,
+    pub amount_out: U256,
 }
 
 #[derive(Clone, Debug)]
 pub struct TxFlow {
-    meta: TxMeta,
-    sender: EthAddress,
-    moves: Vec<Move>,
-    conversions: Vec<Conversion>,
+    pub meta: Moment,
+    pub senders: Vec<Bucket>,
+    pub moves: Vec<Move>,
+    pub conversions: Vec<Conversion>,
 }
 
 impl TxFlow {
-    pub fn read(
-        mined: &MinedTx,
-        interactions: &[Interaction],
-        wrapped_native: Option<&EthAddress>,
-    ) -> Option<Self> {
-        let tx = mined.tx();
-        let receipt = mined.receipt();
-        if !receipt.succeeded() || tx.action().is_some() {
-            return None;
-        }
-
-        let sender = *tx.from();
-        let mut flow = TxFlow {
-            meta: TxMeta::from(tx),
-            sender,
-            moves: Vec::new(),
-            conversions: Vec::new(),
-        };
-
-        if let Some(asset) = tx.asset() {
-            let to = *tx.to()?;
-            flow.moves.push(Move {
-                slot: 0,
-                kind: MoveKind::Issued,
-                asset: Asset::Issued(asset.id().to_owned()),
-                from: sender,
-                to,
-                amount: tx.amount(),
-            });
-            return Some(flow);
-        }
-
-        let mut synthetic = SYNTHETIC_SLOT;
-        let mut next_synthetic = || {
-            let slot = synthetic;
-            synthetic = synthetic.saturating_add(1);
-            slot
-        };
-
-        let receiver = tx.to().or(receipt.contract_address()).copied();
-        if let Some(to) = receiver
-            && !tx.amount().is_zero()
-        {
-            let plain = tx.to().is_some() && tx.data().is_empty() && to != EthAddress::ZERO;
-            let sent = (0u32..).zip(interactions).find_map(|(slot, interaction)| {
-                matches!(
-                    interaction.kind(),
-                    InteractionKind::NativeTransfer(native) if !native.is_inner()
-                )
-                .then_some(slot)
-            });
-            flow.moves.push(Move {
-                slot: sent
-                    .or(plain.then_some(0))
-                    .unwrap_or_else(&mut next_synthetic),
-                kind: MoveKind::Value,
-                asset: Asset::Native,
-                from: sender,
-                to,
-                amount: tx.amount(),
-            });
-        }
-
-        let inner: Vec<(u32, &NativeTransfer)> = (0u32..)
-            .zip(interactions)
-            .filter_map(|(slot, interaction)| match interaction.kind() {
-                InteractionKind::NativeTransfer(native) if native.is_inner() => {
-                    Some((slot, native))
-                }
-                _ => None,
-            })
-            .collect();
-
-        let mut transfers = 0u32;
-        for log in receipt.logs() {
-            if let Some((from, to, amount)) = transfer_of(log) {
-                flow.moves.push(Move {
-                    slot: transfers,
-                    kind: MoveKind::Transfer,
-                    asset: Asset::Token(*log.address()),
-                    from,
-                    to,
-                    amount,
-                });
-                transfers += 1;
-                continue;
-            }
-
-            let Some(weth) = wrapped_native.filter(|weth| *weth == log.address()) else {
-                continue;
-            };
-            if let Some((holder, amount)) = wrapping_of(log, DEPOSIT_TOPIC) {
-                if tx.to() != Some(weth) {
-                    flow.moves.push(Move {
-                        slot: next_synthetic(),
-                        kind: MoveKind::Wrap,
-                        asset: Asset::Native,
-                        from: holder,
-                        to: *weth,
-                        amount,
-                    });
-                }
-                flow.moves.push(Move {
-                    slot: next_synthetic(),
-                    kind: MoveKind::Wrap,
-                    asset: Asset::Token(*weth),
-                    from: *weth,
-                    to: holder,
-                    amount,
-                });
-                flow.conversions.push(Conversion {
-                    slot: SYNTHETIC_SLOT,
-                    pool: *weth,
-                    asset_in: Asset::Native,
-                    asset_out: Asset::Token(*weth),
-                    amount_out: amount,
-                });
-            } else if let Some((holder, amount)) = wrapping_of(log, WITHDRAWAL_TOPIC) {
-                flow.moves.push(Move {
-                    slot: next_synthetic(),
-                    kind: MoveKind::Unwrap,
-                    asset: Asset::Token(*weth),
-                    from: holder,
-                    to: *weth,
-                    amount,
-                });
-                flow.moves.push(Move {
-                    slot: next_synthetic(),
-                    kind: MoveKind::Unwrap,
-                    asset: Asset::Native,
-                    from: *weth,
-                    to: holder,
-                    amount,
-                });
-                flow.conversions.push(Conversion {
-                    slot: SYNTHETIC_SLOT,
-                    pool: *weth,
-                    asset_in: Asset::Token(*weth),
-                    asset_out: Asset::Native,
-                    amount_out: amount,
-                });
-                if inner.is_empty() && holder != sender && tx.to() == Some(&holder) {
-                    flow.moves.push(Move {
-                        slot: next_synthetic(),
-                        kind: MoveKind::Payout,
-                        asset: Asset::Native,
-                        from: holder,
-                        to: sender,
-                        amount,
-                    });
-                }
-            }
-        }
-
-        for (slot, native) in inner {
-            let wraps =
-                wrapped_native.is_some_and(|weth| weth == native.from() || weth == native.to());
-            if wraps {
-                continue;
-            }
-            flow.moves.push(Move {
-                slot,
-                kind: MoveKind::Value,
-                asset: Asset::Native,
-                from: *native.from(),
-                to: *native.to(),
-                amount: native.amount(),
-            });
-        }
-
-        for (slot, interaction) in (0u32..).zip(interactions) {
-            if let InteractionKind::ContractInteraction {
-                contract_interaction_type: ContractAction::Swap(swap),
-                ..
-            } = interaction.kind()
-            {
-                flow.conversions.push(Conversion {
-                    slot,
-                    pool: *swap.pool().address(),
-                    asset_in: Asset::of_token(swap.token_in()),
-                    asset_out: Asset::of_token(swap.token_out()),
-                    amount_out: swap.amount_out(),
-                });
-            }
-        }
-
-        Some(flow)
-    }
-
-    pub fn meta(&self) -> &TxMeta {
+    pub fn meta(&self) -> &Moment {
         &self.meta
     }
 
-    pub fn pools(&self) -> impl Iterator<Item = &EthAddress> {
+    pub fn pools(&self) -> impl Iterator<Item = &Bucket> {
         self.conversions.iter().map(|conversion| &conversion.pool)
     }
 }
@@ -344,25 +155,26 @@ impl Direction {
 
 #[derive(Debug, Default)]
 pub struct TaintScope {
-    pub seeds: HashSet<EthAddress>,
-    pub tracked: HashSet<EthAddress>,
-    pub sinks: HashSet<EthAddress>,
-    pub owners: HashSet<EthAddress>,
-    pub openings: Openings,
+    pub seeds: HashSet<Bucket>,
+    pub tracked: Arc<HashSet<Bucket>>,
+    pub sinks: Arc<HashSet<Bucket>>,
+    pub passable: Option<Bucket>,
+    pub owners: HashSet<Bucket>,
+    pub openings: Arc<Openings>,
     pub loose: bool,
 }
 
 impl TaintScope {
-    fn holds(&self, address: &EthAddress) -> bool {
+    fn holds(&self, address: &Bucket) -> bool {
         (self.tracked.contains(address) || self.seeds.contains(address))
-            && !self.sinks.contains(address)
+            && (self.passable.as_ref() == Some(address) || !self.sinks.contains(address))
     }
 
-    fn unseen_tainted(&self, from: &EthAddress, sender: &EthAddress) -> bool {
-        self.seeds.contains(from) && (self.loose || from == sender)
+    fn unseen_tainted(&self, from: &Bucket, senders: &[Bucket]) -> bool {
+        self.seeds.contains(from) && (self.loose || senders.contains(from))
     }
 
-    fn receipt_tainted(&self, to: &EthAddress) -> bool {
+    fn receipt_tainted(&self, to: &Bucket) -> bool {
         self.seeds.contains(to) && !self.owners.contains(to)
     }
 
@@ -500,23 +312,23 @@ pub fn share(amount: U256, part: U256, whole: U256) -> U256 {
 
 #[derive(Clone, Debug)]
 pub struct TaintedMove {
-    meta: TxMeta,
+    meta: Moment,
     slot: u32,
     kind: MoveKind,
     asset: Asset,
-    from: EthAddress,
-    to: EthAddress,
+    from: Bucket,
+    to: Bucket,
     amount: U256,
     tainted: U256,
 }
 
 impl TaintedMove {
-    pub fn meta(&self) -> &TxMeta {
+    pub fn meta(&self) -> &Moment {
         &self.meta
     }
 
-    pub fn tx_hash(&self) -> &TxHash {
-        self.meta.tx_hash()
+    pub fn tx(&self) -> &TxRef {
+        &self.meta.tx
     }
 
     pub fn slot(&self) -> u32 {
@@ -531,11 +343,11 @@ impl TaintedMove {
         &self.asset
     }
 
-    pub fn from(&self) -> &EthAddress {
+    pub fn from(&self) -> &Bucket {
         &self.from
     }
 
-    pub fn to(&self) -> &EthAddress {
+    pub fn to(&self) -> &Bucket {
         &self.to
     }
 
@@ -562,24 +374,24 @@ impl TaintedMove {
 
 #[derive(Clone, Debug)]
 pub struct SwapThrough {
-    pub meta: TxMeta,
+    pub meta: Moment,
     pub slot: u32,
-    pub pool: EthAddress,
+    pub pool: Bucket,
 }
 
 #[derive(Debug, Default)]
 pub struct TaintTrace {
     moves: Vec<TaintedMove>,
     swaps: Vec<SwapThrough>,
-    held: Vec<(EthAddress, Asset, Holding)>,
-    transit: HashSet<EthAddress>,
-    stranded: Vec<EthAddress>,
+    held: Vec<(Bucket, Asset, Holding)>,
+    transit: Arc<HashSet<Bucket>>,
+    stranded: Vec<Bucket>,
     landed: Vec<Landing>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Landing {
-    pub address: EthAddress,
+    pub address: Bucket,
     pub asset: Asset,
     pub tainted: U256,
     pub first: u64,
@@ -595,7 +407,7 @@ impl TaintTrace {
         &self.swaps
     }
 
-    pub fn held(&self) -> &[(EthAddress, Asset, Holding)] {
+    pub fn held(&self) -> &[(Bucket, Asset, Holding)] {
         &self.held
     }
 
@@ -603,26 +415,27 @@ impl TaintTrace {
         &self.landed
     }
 
-    pub fn transit(&self) -> &HashSet<EthAddress> {
+    pub fn transit(&self) -> &HashSet<Bucket> {
         &self.transit
     }
 
-    pub fn reached<'a>(&'a self, scope: &'a TaintScope) -> impl Iterator<Item = EthAddress> + 'a {
+    pub fn reached<'a>(&'a self, scope: &'a TaintScope) -> impl Iterator<Item = Bucket> + 'a {
         self.stranded.iter().copied().filter(move |to| {
             !scope.tracked.contains(to)
                 && !scope.seeds.contains(to)
                 && !scope.sinks.contains(to)
                 && !self.transit.contains(to)
-                && *to != EthAddress::ZERO
+                && !to.is_nowhere()
+                && !to.is_bridge()
         })
     }
 }
 
-type Key = (EthAddress, Asset);
+type Key = (Bucket, Asset);
 
-pub type Openings = HashMap<(EthAddress, Asset), U256>;
+pub type Openings = HashMap<(Bucket, Asset), U256>;
 
-pub fn spending(flows: &[TxFlow], tracked: &HashSet<EthAddress>) -> HashMap<Key, usize> {
+pub fn spending(flows: &[TxFlow], tracked: &HashSet<Bucket>) -> HashMap<Key, usize> {
     let mut found: HashMap<Key, usize> = HashMap::new();
     for moved in flows.iter().flat_map(|flow| &flow.moves) {
         if tracked.contains(&moved.from) {
@@ -639,20 +452,20 @@ struct Inflow {
 }
 
 pub fn order(flows: &mut Vec<TxFlow>) {
-    let transit: HashSet<EthAddress> = flows.iter().flat_map(TxFlow::pools).copied().collect();
+    let transit: HashSet<Bucket> = flows.iter().flat_map(TxFlow::pools).copied().collect();
     flows.sort_by(|left, right| {
-        left.meta
-            .block_number()
-            .cmp(&right.meta.block_number())
-            .then_with(|| left.meta.tx_hash().cmp(right.meta.tx_hash()))
+        let key = |flow: &TxFlow| (flow.meta.clock(), flow.meta.tx);
+        key(left).cmp(&key(right))
     });
 
     let mut ordered = Vec::with_capacity(flows.len());
     let mut rest = std::mem::take(flows).into_iter().peekable();
     while let Some(first) = rest.next() {
-        let block = first.meta.block_number();
+        let block = (first.meta.tx.chain(), first.meta.height);
         let mut same = vec![first];
-        while let Some(next) = rest.next_if(|flow| flow.meta.block_number() == block) {
+        while let Some(next) =
+            rest.next_if(|flow| (flow.meta.tx.chain(), flow.meta.height) == block)
+        {
             same.push(next);
         }
         ordered.extend(order_block(same, &transit));
@@ -660,12 +473,12 @@ pub fn order(flows: &mut Vec<TxFlow>) {
     *flows = ordered;
 }
 
-fn order_block(flows: Vec<TxFlow>, transit: &HashSet<EthAddress>) -> Vec<TxFlow> {
+fn order_block(flows: Vec<TxFlow>, transit: &HashSet<Bucket>) -> Vec<TxFlow> {
     if flows.len() < 2 {
         return flows;
     }
 
-    let holders = |pick: fn(&Move) -> EthAddress| -> Vec<HashSet<EthAddress>> {
+    let holders = |pick: fn(&Move) -> Bucket| -> Vec<HashSet<Bucket>> {
         flows
             .iter()
             .map(|flow| {
@@ -709,22 +522,51 @@ fn order_block(flows: Vec<TxFlow>, transit: &HashSet<EthAddress>) -> Vec<TxFlow>
         .collect()
 }
 
+fn transit_of(flows: &[TxFlow]) -> Arc<HashSet<Bucket>> {
+    Arc::new(flows.iter().flat_map(TxFlow::pools).copied().collect())
+}
+
 pub fn trace(flows: &[TxFlow], scope: &TaintScope, policy: TaintPolicy) -> TaintTrace {
-    let transit: HashSet<EthAddress> = flows.iter().flat_map(TxFlow::pools).copied().collect();
+    trace_through(flows, transit_of(flows), scope, policy)
+}
+
+#[derive(Default)]
+struct Order {
+    asset: Option<Asset>,
+    inflow: Inflow,
+    first: u64,
+    last: u64,
+    left: bool,
+}
+
+fn trace_through(
+    flows: &[TxFlow],
+    transit: Arc<HashSet<Bucket>>,
+    scope: &TaintScope,
+    policy: TaintPolicy,
+) -> TaintTrace {
     let mut held: HashMap<Key, Holding> = HashMap::new();
     let mut moves = Vec::new();
     let mut swaps = Vec::new();
-    let mut stranded: HashSet<EthAddress> = HashSet::new();
+    let mut stranded: HashSet<Bucket> = HashSet::new();
     let mut landed: HashMap<Key, Landing> = HashMap::new();
+    let mut orders: HashMap<Bucket, Order> = HashMap::new();
 
     for flow in flows {
-        let settled = settle(flow, scope, &transit, &held, policy.method);
+        let ground = Ground {
+            scope,
+            transit: &transit,
+            held: &held,
+            orders: &orders,
+            method: policy.method,
+        };
+        let settled = settle(flow, &ground);
         for (key, holding) in settled.held {
             held.insert(key, holding);
         }
         for (key, left) in &settled.left {
             if !left.tainted.is_zero() {
-                let at = flow.meta.timestamp();
+                let at = flow.meta.time;
                 let landing = landed.entry(key.clone()).or_insert_with(|| Landing {
                     address: key.0,
                     asset: key.1.clone(),
@@ -743,11 +585,24 @@ pub fn trace(flows: &[TxFlow], scope: &TaintScope, policy: TaintPolicy) -> Taint
         }
 
         for (moved, tainted) in flow.moves.iter().zip(settled.tainted) {
+            if moved.from.is_bridge() {
+                orders.entry(moved.from).or_default().left = true;
+            }
+            if moved.to.is_bridge() {
+                let order = orders.entry(moved.to).or_insert_with(|| Order {
+                    first: flow.meta.time,
+                    ..Order::default()
+                });
+                order.asset.get_or_insert_with(|| moved.asset.clone());
+                order.last = flow.meta.time;
+                order.inflow.total = order.inflow.total.saturating_add(moved.amount);
+                order.inflow.tainted = order.inflow.tainted.saturating_add(tainted);
+            }
             if !significant(moved.amount, tainted, policy) {
                 continue;
             }
             moves.push(TaintedMove {
-                meta: flow.meta.clone(),
+                meta: flow.meta,
                 slot: moved.slot,
                 kind: moved.kind,
                 asset: moved.asset.clone(),
@@ -765,7 +620,7 @@ pub fn trace(flows: &[TxFlow], scope: &TaintScope, policy: TaintPolicy) -> Taint
                 .is_some_and(|inflow| significant(inflow.total, inflow.tainted, policy));
             if fed && conversion.slot < SYNTHETIC_SLOT {
                 swaps.push(SwapThrough {
-                    meta: flow.meta.clone(),
+                    meta: flow.meta,
                     slot: conversion.slot,
                     pool: conversion.pool,
                 });
@@ -773,16 +628,34 @@ pub fn trace(flows: &[TxFlow], scope: &TaintScope, policy: TaintPolicy) -> Taint
         }
     }
 
-    let mut held: Vec<(EthAddress, Asset, Holding)> = held
+    for (bridge, order) in orders {
+        if let Some(asset) = order.asset
+            && !order.left
+            && !order.inflow.tainted.is_zero()
+        {
+            landed.insert(
+                (bridge, asset.clone()),
+                Landing {
+                    address: bridge,
+                    asset,
+                    tainted: order.inflow.tainted,
+                    first: order.first,
+                    last: order.last,
+                },
+            );
+        }
+    }
+
+    let mut held: Vec<(Bucket, Asset, Holding)> = held
         .into_iter()
         .filter(|(_, holding)| !holding.tainted.is_zero())
         .map(|((address, asset), holding)| (address, asset, holding))
         .collect();
     held.sort_by_key(|(address, _, _)| *address);
-    let mut stranded: Vec<EthAddress> = stranded.into_iter().collect();
+    let mut stranded: Vec<Bucket> = stranded.into_iter().collect();
     stranded.sort();
     let mut landed: Vec<Landing> = landed.into_values().collect();
-    landed.sort_by_key(|landing| (landing.address, asset_order(&landing.asset)));
+    landed.sort_by_key(|landing| (landing.address, landing.asset.clone()));
 
     TaintTrace {
         landed,
@@ -798,14 +671,14 @@ const DEADLINE_PASSES: usize = 16;
 
 #[derive(Clone, Debug)]
 pub struct Origin {
-    address: EthAddress,
+    address: Bucket,
     asset: Asset,
     amount: U256,
     upstream: bool,
 }
 
 impl Origin {
-    pub fn address(&self) -> &EthAddress {
+    pub fn address(&self) -> &Bucket {
         &self.address
     }
 
@@ -850,15 +723,17 @@ impl Backtrace {
 
 fn deadlines(
     flows: &[TxFlow],
-    targets: &HashSet<EthAddress>,
-    tracked: &HashSet<EthAddress>,
-) -> HashMap<EthAddress, u64> {
-    let mut deadlines: HashMap<EthAddress, u64> =
-        targets.iter().map(|address| (*address, u64::MAX)).collect();
+    targets: &HashSet<Bucket>,
+    tracked: &HashSet<Bucket>,
+) -> HashMap<Bucket, (u64, u64)> {
+    let mut deadlines: HashMap<Bucket, (u64, u64)> = targets
+        .iter()
+        .map(|address| (*address, (u64::MAX, u64::MAX)))
+        .collect();
     for _ in 0..DEADLINE_PASSES {
         let mut changed = false;
         for flow in flows {
-            let block = flow.meta.block_number();
+            let block = flow.meta.clock();
             for moved in &flow.moves {
                 if !tracked.contains(&moved.from) || targets.contains(&moved.from) {
                     continue;
@@ -887,14 +762,14 @@ fn deadlines(
 
 fn feeders(
     flows: &[TxFlow],
-    targets: &HashSet<EthAddress>,
-    tracked: &HashSet<EthAddress>,
-) -> HashMap<EthAddress, usize> {
-    let transit: HashSet<EthAddress> = flows.iter().flat_map(TxFlow::pools).copied().collect();
+    targets: &HashSet<Bucket>,
+    tracked: &HashSet<Bucket>,
+) -> HashMap<Bucket, usize> {
+    let transit: HashSet<Bucket> = flows.iter().flat_map(TxFlow::pools).copied().collect();
     let deadlines = deadlines(flows, targets, tracked);
-    let mut fed: HashMap<EthAddress, usize> = HashMap::new();
+    let mut fed: HashMap<Bucket, usize> = HashMap::new();
     for flow in flows {
-        let block = flow.meta.block_number();
+        let block = flow.meta.clock();
         for moved in &flow.moves {
             let Some(deadline) = deadlines.get(&moved.to) else {
                 continue;
@@ -902,7 +777,7 @@ fn feeders(
             if block > *deadline
                 || targets.contains(&moved.from)
                 || transit.contains(&moved.from)
-                || moved.from == EthAddress::ZERO
+                || moved.from.is_nowhere()
                 || moved.amount.is_zero()
             {
                 continue;
@@ -915,10 +790,10 @@ fn feeders(
 
 pub fn upstream(
     flows: &[TxFlow],
-    targets: &HashSet<EthAddress>,
-    tracked: &HashSet<EthAddress>,
-) -> Vec<EthAddress> {
-    let mut found: Vec<EthAddress> = feeders(flows, targets, tracked)
+    targets: &HashSet<Bucket>,
+    tracked: &HashSet<Bucket>,
+) -> Vec<Bucket> {
+    let mut found: Vec<Bucket> = feeders(flows, targets, tracked)
         .into_keys()
         .filter(|address| !tracked.contains(address))
         .collect();
@@ -926,29 +801,124 @@ pub fn upstream(
     found
 }
 
-pub(crate) fn asset_order(asset: &Asset) -> String {
-    match asset {
-        Asset::Native => String::new(),
-        Asset::Token(token) => token.hex(),
-        Asset::Issued(id) => format!("~{id}"),
+#[derive(Clone, Debug)]
+pub struct Upstream {
+    pub targets: Arc<HashSet<Bucket>>,
+    pub tracked: Arc<HashSet<Bucket>>,
+    pub sinks: Arc<HashSet<Bucket>>,
+    pub openings: Arc<Openings>,
+    pub policy: TaintPolicy,
+    pub max_origins: usize,
+}
+
+impl Upstream {
+    fn scope(&self, within: &Arc<HashSet<Bucket>>, candidate: Bucket) -> TaintScope {
+        TaintScope {
+            seeds: HashSet::from([candidate]),
+            tracked: within.clone(),
+            sinks: self.sinks.clone(),
+            passable: Some(candidate),
+            owners: if self.tracked.contains(&candidate) {
+                HashSet::from([candidate])
+            } else {
+                HashSet::new()
+            },
+            openings: self.openings.clone(),
+            loose: true,
+        }
+    }
+
+    fn origins(
+        &self,
+        flows: &[TxFlow],
+        transit: &Arc<HashSet<Bucket>>,
+        within: &Arc<HashSet<Bucket>>,
+        candidate: Bucket,
+    ) -> Vec<Origin> {
+        let traced = trace_through(
+            flows,
+            transit.clone(),
+            &self.scope(within, candidate),
+            TaintPolicy {
+                min_share_bps: 0,
+                ..self.policy
+            },
+        );
+        let mut got: HashMap<&Asset, U256> = HashMap::new();
+        for moved in traced.moves() {
+            if self.targets.contains(&moved.to) && !self.targets.contains(&moved.from) {
+                let amount = got.entry(&moved.asset).or_default();
+                *amount = amount.saturating_add(moved.tainted);
+            }
+        }
+        got.into_iter()
+            .filter(|(_, amount)| !amount.is_zero())
+            .map(|(asset, amount)| Origin {
+                address: candidate,
+                asset: asset.clone(),
+                amount,
+                upstream: !self.tracked.contains(&candidate) || candidate.is_bridge(),
+            })
+            .collect()
     }
 }
 
-pub fn trace_back(
-    flows: &[TxFlow],
-    targets: &HashSet<EthAddress>,
-    tracked: &HashSet<EthAddress>,
-    sinks: &HashSet<EthAddress>,
-    openings: &Openings,
-    policy: TaintPolicy,
-    max_origins: usize,
-) -> Backtrace {
-    let within: HashSet<EthAddress> = tracked.union(targets).copied().collect();
-    let mut candidates: Vec<(EthAddress, usize)> =
-        feeders(flows, targets, tracked).into_iter().collect();
+fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let workers = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .div_ceil(2)
+        .min(items.len());
+    if workers < 2 {
+        return items.iter().map(work).collect();
+    }
+    let work = &work;
+    thread::scope(|scope| {
+        let running: Vec<_> = (0..workers)
+            .map(|worker| {
+                scope.spawn(move || {
+                    items
+                        .iter()
+                        .enumerate()
+                        .skip(worker)
+                        .step_by(workers)
+                        .map(|(index, item)| (index, work(item)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut done: Vec<(usize, R)> = Vec::with_capacity(items.len());
+        for worker in running {
+            match worker.join() {
+                Ok(found) => done.extend(found),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        done.sort_by_key(|(index, _)| *index);
+        done.into_iter().map(|(_, found)| found).collect()
+    })
+}
+
+pub fn trace_back(flows: &[TxFlow], upstream: &Upstream) -> Backtrace {
+    let Upstream {
+        targets,
+        tracked,
+        sinks,
+        ..
+    } = upstream;
+    let within: Arc<HashSet<Bucket>> = Arc::new(tracked.union(targets).copied().collect());
+    let paid: HashSet<Bucket> = flows
+        .iter()
+        .flat_map(|flow| &flow.moves)
+        .filter(|moved| moved.to.is_bridge())
+        .map(|moved| moved.to)
+        .collect();
+    let mut candidates: Vec<(Bucket, usize)> = feeders(flows, targets, tracked)
+        .into_iter()
+        .filter(|(candidate, _)| !paid.contains(candidate))
+        .collect();
     candidates.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
     let considered = candidates.len();
-    candidates.truncate(max_origins);
+    candidates.truncate(upstream.max_origins);
 
     let mut received: HashMap<Asset, U256> = HashMap::new();
     for flow in flows {
@@ -960,72 +930,37 @@ pub fn trace_back(
         }
     }
 
-    let mut origins = Vec::new();
-    for (candidate, _) in &candidates {
-        let owned = tracked.contains(candidate);
-        let scope = TaintScope {
-            seeds: HashSet::from([*candidate]),
-            tracked: within.clone(),
-            sinks: sinks
-                .iter()
-                .filter(|sink| *sink != candidate)
-                .copied()
-                .collect(),
-            owners: if owned {
-                HashSet::from([*candidate])
-            } else {
-                HashSet::new()
-            },
-            openings: openings.clone(),
-            loose: true,
-        };
-        let traced = trace(
-            flows,
-            &scope,
-            TaintPolicy {
-                min_share_bps: 0,
-                ..policy
-            },
-        );
-        let mut got: HashMap<Asset, U256> = HashMap::new();
-        for moved in traced.moves() {
-            if targets.contains(&moved.to) && !targets.contains(&moved.from) {
-                let amount = got.entry(moved.asset.clone()).or_default();
-                *amount = amount.saturating_add(moved.tainted);
-            }
-        }
-        for (asset, amount) in got {
-            if !amount.is_zero() {
-                origins.push(Origin {
-                    address: *candidate,
-                    asset,
-                    amount,
-                    upstream: !owned,
-                });
-            }
-        }
-    }
+    let transit = transit_of(flows);
+    let mut origins: Vec<Origin> = in_parallel(&candidates, |(candidate, _)| {
+        upstream.origins(flows, &transit, &within, *candidate)
+    })
+    .into_iter()
+    .flatten()
+    .collect();
     origins.sort_by(|left, right| {
-        asset_order(&left.asset)
-            .cmp(&asset_order(&right.asset))
+        left.asset
+            .cmp(&right.asset)
             .then_with(|| right.amount.cmp(&left.amount))
             .then_with(|| left.address.cmp(&right.address))
     });
 
-    let seeds: HashSet<EthAddress> = candidates.iter().map(|(address, _)| *address).collect();
+    let seeds: HashSet<Bucket> = candidates.iter().map(|(address, _)| *address).collect();
     let scope = TaintScope {
         owners: seeds.intersection(tracked).copied().collect(),
-        sinks: sinks.difference(&seeds).copied().collect(),
+        sinks: Arc::new(sinks.difference(&seeds).copied().collect()),
+        passable: None,
         seeds,
         tracked: within.clone(),
-        openings: openings.clone(),
+        openings: upstream.openings.clone(),
         loose: true,
     };
-    let mut traced = trace(flows, &scope, policy);
-    traced.moves.retain(|moved| within.contains(&moved.to));
+    let mut traced = trace_through(flows, transit, &scope, upstream.policy);
+    traced
+        .moves
+        .retain(|moved| within.contains(&moved.to) || moved.to.is_bridge());
 
     let mut received: Vec<(Asset, U256)> = received.into_iter().collect();
-    received.sort_by_key(|(asset, _)| asset_order(asset));
+    received.sort();
 
     Backtrace {
         trace: traced,
@@ -1049,35 +984,37 @@ struct Settled {
     received: HashMap<Key, U256>,
 }
 
-fn settle(
-    flow: &TxFlow,
-    scope: &TaintScope,
-    transit: &HashSet<EthAddress>,
-    held: &HashMap<Key, Holding>,
+struct Ground<'a> {
+    scope: &'a TaintScope,
+    transit: &'a HashSet<Bucket>,
+    held: &'a HashMap<Key, Holding>,
+    orders: &'a HashMap<Bucket, Order>,
     method: TaintMethod,
-) -> Settled {
+}
+
+fn settle(flow: &TxFlow, ground: &Ground<'_>) -> Settled {
     let mut inflow: HashMap<Key, Inflow> = HashMap::new();
-    let mut settled = pass(flow, scope, transit, held, &inflow, method);
+    let mut settled = pass(flow, ground, &inflow);
 
     for _ in 0..SETTLE_PASSES {
         if settled.inflow == inflow {
             break;
         }
         inflow = std::mem::take(&mut settled.inflow);
-        settled = pass(flow, scope, transit, held, &inflow, method);
+        settled = pass(flow, ground, &inflow);
     }
 
     settled
 }
 
-fn pass(
-    flow: &TxFlow,
-    scope: &TaintScope,
-    transit: &HashSet<EthAddress>,
-    held: &HashMap<Key, Holding>,
-    fed: &HashMap<Key, Inflow>,
-    method: TaintMethod,
-) -> Settled {
+fn pass(flow: &TxFlow, ground: &Ground<'_>, fed: &HashMap<Key, Inflow>) -> Settled {
+    let Ground {
+        scope,
+        transit,
+        held,
+        orders,
+        method,
+    } = *ground;
     let mut lasting: HashMap<Key, Holding> = HashMap::new();
     let mut fleeting: HashMap<Key, Holding> = HashMap::new();
     let mut inflow: HashMap<Key, Inflow> = HashMap::new();
@@ -1086,14 +1023,24 @@ fn pass(
 
     for moved in &flow.moves {
         let from_key = (moved.from, moved.asset.clone());
-        let taken = if transit.contains(&moved.from) {
+        let taken = if moved.from.is_bridge() {
+            if scope.seeds.contains(&moved.from) {
+                moved.amount
+            } else {
+                let paid = orders
+                    .get(&moved.from)
+                    .map(|order| order.inflow)
+                    .unwrap_or_default();
+                method.carry(moved.amount, paid.tainted, paid.total)
+            }
+        } else if transit.contains(&moved.from) {
             method.carry(
                 moved.amount,
                 passed_through(flow, fed, &moved.from, &moved.asset, Part::Tainted, method),
                 passed_through(flow, fed, &moved.from, &moved.asset, Part::Total, method),
             )
         } else if scope.holds(&moved.from) {
-            let unseen_tainted = scope.unseen_tainted(&moved.from, &flow.sender);
+            let unseen_tainted = scope.unseen_tainted(&moved.from, &flow.senders);
             lasting
                 .entry(from_key)
                 .or_insert_with_key(|key| {
@@ -1115,6 +1062,10 @@ fn pass(
         } else {
             taken
         };
+        if moved.to.is_bridge() {
+            tainted.push(taken);
+            continue;
+        }
         if transit.contains(&moved.to) {
             let entry = inflow.entry(to_key).or_default();
             entry.total = entry.total.saturating_add(moved.amount);
@@ -1158,7 +1109,7 @@ enum Part {
 fn passed_through(
     flow: &TxFlow,
     fed: &HashMap<Key, Inflow>,
-    pool: &EthAddress,
+    pool: &Bucket,
     asset: &Asset,
     part: Part,
     method: TaintMethod,
@@ -1199,27 +1150,34 @@ fn passed_through(
 mod tests {
     use alloy_primitives::{B256, Bytes, TxHash};
     use domain::eth::{
-        EthLog, EthReceipt, EthTx, PoolInfo, PoolKey, Swap, SwapFamily, TagSource,
-        graph::InteractionKind,
+        ContractAction, EthAddress, EthLog, EthReceipt, EthTx, Interaction, InteractionKind,
+        MinedTx, PoolInfo, PoolKey, Swap, SwapFamily, TagSource, graph::NativeTransfer,
     };
 
     use super::*;
-    use crate::eth::logs::TRANSFER_TOPIC;
+    use crate::eth::{
+        flows::read,
+        logs::{TRANSFER_TOPIC, WITHDRAWAL_TOPIC},
+    };
 
     const SEED: u8 = 0x51;
     const WETH: u8 = 0xee;
     const USDC: u8 = 0xc0;
 
-    fn address(last_byte: u8) -> EthAddress {
+    fn eth(last_byte: u8) -> EthAddress {
         EthAddress::from([last_byte; 20])
     }
 
+    fn address(last_byte: u8) -> Bucket {
+        Bucket::of_eth(1, &eth(last_byte))
+    }
+
     fn usdc() -> Asset {
-        Asset::Token(address(USDC))
+        Asset::of_eth(1, &eth(USDC))
     }
 
     fn weth() -> Asset {
-        Asset::Token(address(WETH))
+        Asset::of_eth(1, &eth(WETH))
     }
 
     fn tx(block: u64, hash: u8, sender: u8, to: u8, value: u64, data: &'static [u8]) -> EthTx {
@@ -1228,8 +1186,8 @@ mod tests {
             .block_number(block)
             .timestamp(block * 12)
             .amount(U256::from(value))
-            .from(address(sender))
-            .to(address(to))
+            .from(eth(sender))
+            .to(eth(to))
             .data(Bytes::from_static(data))
             .build()
     }
@@ -1247,8 +1205,12 @@ mod tests {
 
     fn flow(block: u64, hash: u8, sender: u8, moves: Vec<Move>) -> TxFlow {
         TxFlow {
-            meta: TxMeta::from(&tx(block, hash, sender, 0x99, 0, &[])),
-            sender: address(sender),
+            meta: Moment {
+                tx: TxRef::of_hash(1, &TxHash::with_last_byte(hash)),
+                height: block,
+                time: block * 12,
+            },
+            senders: vec![address(sender)],
             moves,
             conversions: Vec::new(),
         }
@@ -1268,13 +1230,34 @@ mod tests {
     fn scope(tracked: &[u8]) -> TaintScope {
         TaintScope {
             seeds: HashSet::from([address(SEED)]),
-            tracked: tracked.iter().copied().map(address).collect(),
+            tracked: Arc::new(tracked.iter().copied().map(address).collect()),
             ..TaintScope::default()
         }
     }
 
-    fn set(bytes: &[u8]) -> HashSet<EthAddress> {
+    fn set(bytes: &[u8]) -> HashSet<Bucket> {
         bytes.iter().copied().map(address).collect()
+    }
+
+    fn back(
+        flows: &[TxFlow],
+        targets: HashSet<Bucket>,
+        tracked: HashSet<Bucket>,
+        sinks: HashSet<Bucket>,
+        openings: Openings,
+        max_origins: usize,
+    ) -> Backtrace {
+        trace_back(
+            flows,
+            &Upstream {
+                targets: Arc::new(targets),
+                tracked: Arc::new(tracked),
+                sinks: Arc::new(sinks),
+                openings: Arc::new(openings),
+                policy: everything(),
+                max_origins,
+            },
+        )
     }
 
     fn origin_of(back: &Backtrace, who: u8) -> U256 {
@@ -1296,8 +1279,8 @@ mod tests {
             system,
             vec![
                 TRANSFER_TOPIC,
-                address(SEED).address().into_word(),
-                address(2).address().into_word(),
+                eth(SEED).address().into_word(),
+                eth(2).address().into_word(),
             ],
             Bytes::from(U256::from(9).to_be_bytes::<32>().to_vec()),
         );
@@ -1306,10 +1289,10 @@ mod tests {
             EthReceipt::new(true, None, vec![logged]),
         );
 
-        let flow = TxFlow::read(&mined, &[], None).unwrap();
+        let flow = read(1, &mined, &[], None).unwrap();
 
         assert_eq!(flow.moves.len(), 1);
-        assert_eq!(flow.moves[0].asset, Asset::Native);
+        assert_eq!(flow.moves[0].asset, Asset::native(1));
     }
 
     #[test]
@@ -1338,13 +1321,12 @@ mod tests {
             flow(3, 3, 0x0c, vec![moved(usdc(), 0x0c, TARGET, 200)]),
         ];
 
-        let back = trace_back(
+        let back = back(
             &flows,
-            &set(&[TARGET]),
-            &set(&[0x0c]),
-            &HashSet::new(),
-            &Openings::new(),
-            everything(),
+            set(&[TARGET]),
+            set(&[0x0c]),
+            HashSet::new(),
+            Openings::new(),
             16,
         );
 
@@ -1368,13 +1350,12 @@ mod tests {
         ];
 
         assert!(upstream(&flows, &set(&[TARGET]), &set(&[0x0c])).is_empty());
-        let back = trace_back(
+        let back = back(
             &flows,
-            &set(&[TARGET]),
-            &set(&[0x0c]),
-            &HashSet::new(),
-            &Openings::new(),
-            everything(),
+            set(&[TARGET]),
+            set(&[0x0c]),
+            HashSet::new(),
+            Openings::new(),
             16,
         );
 
@@ -1390,13 +1371,12 @@ mod tests {
             flow(2, 2, 0x0e, vec![moved(usdc(), 0x0e, TARGET, 100)]),
         ];
 
-        let back = trace_back(
+        let back = back(
             &flows,
-            &set(&[TARGET]),
-            &HashSet::new(),
-            &set(&[0x0e]),
-            &Openings::new(),
-            everything(),
+            set(&[TARGET]),
+            HashSet::new(),
+            set(&[0x0e]),
+            Openings::new(),
             16,
         );
 
@@ -1412,13 +1392,12 @@ mod tests {
             flow(3, 3, 0x0b, vec![moved(usdc(), 0x0b, TARGET, 10)]),
         ];
 
-        let back = trace_back(
+        let back = back(
             &flows,
-            &set(&[TARGET]),
-            &HashSet::new(),
-            &HashSet::new(),
-            &Openings::new(),
-            everything(),
+            set(&[TARGET]),
+            HashSet::new(),
+            HashSet::new(),
+            Openings::new(),
             1,
         );
 
@@ -1505,7 +1484,7 @@ mod tests {
 
         assert_eq!(tainted_to(&trace, 0x0b), U256::ZERO);
         assert_eq!(tainted_to(&trace, 0x0d), U256::from(10));
-        let reached: HashSet<EthAddress> = trace.reached(&scope(&[SEED])).collect();
+        let reached: HashSet<Bucket> = trace.reached(&scope(&[SEED])).collect();
         assert_eq!(reached, HashSet::from([address(0x0a), address(0x0d)]));
     }
 
@@ -1596,7 +1575,7 @@ mod tests {
             1,
             1,
             0x66,
-            vec![moved(Asset::Token(address(0x67)), SEED, 0x0b, 1_000_000)],
+            vec![moved(Asset::of_eth(1, &eth(0x67)), SEED, 0x0b, 1_000_000)],
         )];
 
         let trace = trace(&flows, &scope(&[SEED]), everything());
@@ -1616,7 +1595,7 @@ mod tests {
     #[test]
     fn a_sink_does_not_pass_taint_on_later() {
         let mut scope = scope(&[SEED, 0x0a]);
-        scope.sinks.insert(address(0x0a));
+        Arc::make_mut(&mut scope.sinks).insert(address(0x0a));
         let flows = vec![
             flow(1, 1, SEED, vec![moved(usdc(), SEED, 0x0a, 100)]),
             flow(2, 2, 0x0a, vec![moved(usdc(), 0x0a, 0x0b, 100)]),
@@ -1659,10 +1638,7 @@ mod tests {
 
         order(&mut flows);
 
-        let hashes: Vec<u8> = flows
-            .iter()
-            .map(|flow| flow.meta().tx_hash().0[31])
-            .collect();
+        let hashes: Vec<u8> = flows.iter().map(|flow| flow.meta().tx.id()[31]).collect();
         assert_eq!(hashes, vec![3, 2, 1]);
         let trace = trace(&flows, &scope(&[SEED, 0x0a]), everything());
         assert_eq!(tainted_to(&trace, 0x0b), U256::from(100));
@@ -1677,7 +1653,7 @@ mod tests {
     }
 
     fn word(byte: u8) -> B256 {
-        address(byte).address().into_word()
+        eth(byte).address().into_word()
     }
 
     #[test]
@@ -1689,23 +1665,19 @@ mod tests {
             None,
             vec![
                 log(
-                    address(USDC),
+                    eth(USDC),
                     vec![TRANSFER_TOPIC, word(0x0a), word(pair)],
                     3000,
                 ),
-                log(
-                    address(WETH),
-                    vec![TRANSFER_TOPIC, word(pair), word(router)],
-                    1,
-                ),
-                log(address(WETH), vec![WITHDRAWAL_TOPIC, word(router)], 1),
+                log(eth(WETH), vec![TRANSFER_TOPIC, word(pair), word(router)], 1),
+                log(eth(WETH), vec![WITHDRAWAL_TOPIC, word(router)], 1),
             ],
         );
         let pool = PoolInfo::new(
-            PoolKey::new(address(pair), None),
+            PoolKey::new(eth(pair), None),
             SwapFamily::UniswapV2,
             "uniswap_v2".to_owned(),
-            vec![address(USDC), address(WETH)],
+            vec![eth(USDC), eth(WETH)],
             Some(3000),
             None,
             TagSource::heuristic("test", 1),
@@ -1713,13 +1685,13 @@ mod tests {
         let swap = Interaction::new(
             receipt.clone(),
             InteractionKind::ContractInteraction {
-                contract_address: address(router),
-                interactor: address(0x0a),
+                contract_address: eth(router),
+                interactor: eth(0x0a),
                 contract_interaction_type: ContractAction::Swap(Swap::new(
                     pool,
-                    address(USDC),
+                    eth(USDC),
                     U256::from(3000),
-                    address(WETH),
+                    eth(WETH),
                     U256::from(1),
                 )),
             },
@@ -1733,7 +1705,7 @@ mod tests {
             tx(2, 2, 0x0a, router, 0, &[0x18, 0xcb, 0xaf, 0xe5]),
             receipt,
         );
-        let swap_flow = TxFlow::read(&mined, &interactions, Some(&address(WETH)))
+        let swap_flow = read(1, &mined, &interactions, Some(&eth(WETH)))
             .expect("a successful tx reads into a flow");
         let flows = vec![
             flow(1, 1, SEED, vec![moved(usdc(), SEED, 0x0a, 3000)]),
@@ -1744,7 +1716,7 @@ mod tests {
                 0x0a,
                 vec![Move {
                     kind: MoveKind::Value,
-                    ..moved(Asset::Native, 0x0a, 0x0b, 1)
+                    ..moved(Asset::native(1), 0x0a, 0x0b, 1)
                 }],
             ),
         ];
@@ -1768,8 +1740,8 @@ mod tests {
     fn known_inner_moves_replace_the_guessed_payout() {
         let router = 0x55;
         let withdrawal = EthLog::new(
-            address(WETH),
-            vec![WITHDRAWAL_TOPIC, address(router).address().into_word()],
+            eth(WETH),
+            vec![WITHDRAWAL_TOPIC, eth(router).address().into_word()],
             Bytes::from(U256::from(5).to_be_bytes::<32>().to_vec()),
         );
         let receipt = EthReceipt::new(true, None, vec![withdrawal]);
@@ -1777,25 +1749,17 @@ mod tests {
             Interaction::new(receipt.clone(), InteractionKind::NativeTransfer(step))
         };
         let interactions = vec![
-            native(NativeTransfer::inner(
-                address(WETH),
-                address(router),
-                U256::from(5),
-            )),
-            native(NativeTransfer::inner(
-                address(router),
-                address(0x0b),
-                U256::from(5),
-            )),
+            native(NativeTransfer::inner(eth(WETH), eth(router), U256::from(5))),
+            native(NativeTransfer::inner(eth(router), eth(0x0b), U256::from(5))),
         ];
         let mined = MinedTx::new(tx(1, 1, SEED, router, 0, &[1, 2, 3, 4]), receipt.clone());
 
-        let flow = TxFlow::read(&mined, &interactions, Some(&address(WETH))).unwrap();
+        let flow = read(1, &mined, &interactions, Some(&eth(WETH))).unwrap();
         assert!(!flow.moves.iter().any(|step| step.kind == MoveKind::Payout));
         let natives: Vec<_> = flow
             .moves
             .iter()
-            .filter(|step| step.asset == Asset::Native)
+            .filter(|step| step.asset == Asset::native(1))
             .map(|step| (step.from, step.to, step.slot))
             .collect();
         assert_eq!(natives.len(), 2);
@@ -1815,7 +1779,7 @@ mod tests {
             EthReceipt::new(false, None, Vec::new()),
         );
 
-        assert!(TxFlow::read(&mined, &[], None).is_none());
+        assert!(read(1, &mined, &[], None).is_none());
     }
 
     #[test]
@@ -1825,7 +1789,7 @@ mod tests {
             EthReceipt::new(true, None, Vec::new()),
         );
 
-        let flow = TxFlow::read(&mined, &[], None).expect("a plain transfer reads");
+        let flow = read(1, &mined, &[], None).expect("a plain transfer reads");
 
         assert_eq!(flow.moves.len(), 1);
         assert_eq!(flow.moves[0].slot, 0);
@@ -1878,9 +1842,7 @@ mod tests {
         assert_eq!(tainted_to(&blind, 0x0b), U256::from(100));
 
         let mut known = scope(&[0x0a]);
-        known
-            .openings
-            .insert((address(0x0a), usdc()), U256::from(900));
+        Arc::make_mut(&mut known.openings).insert((address(0x0a), usdc()), U256::from(900));
         let seen = trace(&flows, &known, everything());
         assert_eq!(tainted_to(&seen, 0x0b), U256::from(10));
         assert_eq!(seen.held()[0].2.tainted(), U256::from(90));
@@ -1893,13 +1855,12 @@ mod tests {
             flow(2, 2, 0x0c, vec![moved(usdc(), 0x0c, TARGET, 100)]),
         ];
         let openings = Openings::from([((address(0x0c), usdc()), U256::from(300))]);
-        let back = trace_back(
+        let back = back(
             &flows,
-            &set(&[TARGET]),
-            &set(&[0x0c]),
-            &HashSet::new(),
-            &openings,
-            everything(),
+            set(&[TARGET]),
+            set(&[0x0c]),
+            HashSet::new(),
+            openings,
             16,
         );
 
@@ -1921,5 +1882,259 @@ mod tests {
             .fold(U256::ZERO, U256::saturating_add);
         assert_eq!(landed, U256::from(60));
         assert_eq!(traced.held()[0].2.tainted(), U256::from(40));
+    }
+
+    fn order_no(byte: u8) -> Bucket {
+        Bucket::Bridge(domain::chain::CrossingId {
+            protocol: "test_bridge",
+            id: [byte; 32],
+        })
+    }
+
+    fn on(chain: u64, byte: u8) -> Bucket {
+        Bucket::of_eth(chain, &eth(byte))
+    }
+
+    fn step(from: Bucket, to: Bucket, asset: Asset, amount: u64) -> Move {
+        Move {
+            slot: 0,
+            kind: MoveKind::Transfer,
+            asset,
+            from,
+            to,
+            amount: U256::from(amount),
+        }
+    }
+
+    fn at(chain: u64, time: u64, sender: Bucket, moves: Vec<Move>) -> TxFlow {
+        TxFlow {
+            meta: Moment {
+                tx: TxRef::of_hash(chain, &TxHash::with_last_byte(time as u8)),
+                height: if chain == 1 { 9_000 + time } else { time },
+                time,
+            },
+            senders: vec![sender],
+            moves,
+            conversions: Vec::new(),
+        }
+    }
+
+    fn crossed() -> Vec<TxFlow> {
+        const FAR: u64 = domain::chain::TRON_MAINNET;
+        let near = usdc();
+        let far = Asset::of_eth(FAR, &eth(USDC));
+        let mut flows = vec![
+            at(
+                1,
+                1,
+                on(1, 0x0c),
+                vec![step(on(1, 0x0c), on(1, 0x0a), near.clone(), 100)],
+            ),
+            at(
+                1,
+                2,
+                on(1, SEED),
+                vec![step(on(1, SEED), on(1, 0x0a), near.clone(), 100)],
+            ),
+            at(
+                1,
+                3,
+                on(1, 0x0a),
+                vec![step(on(1, 0x0a), order_no(1), near, 200)],
+            ),
+            at(
+                FAR,
+                4,
+                on(FAR, 0x66),
+                vec![step(order_no(1), on(FAR, 0x0b), far.clone(), 190)],
+            ),
+            at(
+                FAR,
+                5,
+                on(FAR, 0x0b),
+                vec![step(on(FAR, 0x0b), on(FAR, 0x0d), far, 190)],
+            ),
+        ];
+        flows.reverse();
+        order(&mut flows);
+        flows
+    }
+
+    #[test]
+    fn a_bridge_passes_on_the_share_not_the_amount() {
+        const FAR: u64 = domain::chain::TRON_MAINNET;
+        let scope = TaintScope {
+            seeds: HashSet::from([on(1, SEED)]),
+            tracked: Arc::new(HashSet::from([on(1, 0x0a), on(FAR, 0x0b)])),
+            ..TaintScope::default()
+        };
+        let traced = trace(&crossed(), &scope, everything());
+
+        let last = traced
+            .moves()
+            .iter()
+            .find(|moved| *moved.to() == on(FAR, 0x0d))
+            .unwrap();
+        assert_eq!(last.tainted(), U256::from(95));
+        assert!(
+            traced
+                .landed()
+                .iter()
+                .all(|landing| !landing.address.is_bridge())
+        );
+        assert!(
+            traced
+                .moves()
+                .iter()
+                .all(|moved| *moved.from() != on(FAR, 0x66))
+        );
+    }
+
+    #[test]
+    fn an_order_without_its_other_side_keeps_the_money_in_sight() {
+        let mut flows = crossed();
+        flows.truncate(3);
+        let scope = TaintScope {
+            seeds: HashSet::from([on(1, SEED)]),
+            tracked: Arc::new(HashSet::from([on(1, 0x0a)])),
+            ..TaintScope::default()
+        };
+        let traced = trace(&flows, &scope, everything());
+
+        let stuck = traced
+            .landed()
+            .iter()
+            .find(|landing| landing.address == order_no(1))
+            .unwrap();
+        assert_eq!(stuck.tainted, U256::from(100));
+        assert_eq!(traced.reached(&scope).count(), 0);
+    }
+
+    #[test]
+    fn a_source_is_found_across_a_bridge() {
+        const FAR: u64 = domain::chain::TRON_MAINNET;
+        let found = back(
+            &crossed(),
+            HashSet::from([on(FAR, 0x0d)]),
+            HashSet::from([on(FAR, 0x0b), order_no(1), on(1, 0x0a)]),
+            HashSet::new(),
+            Openings::new(),
+            16,
+        );
+
+        let from = |who: Bucket| {
+            found
+                .origins()
+                .iter()
+                .find(|origin| *origin.address() == who)
+                .map(Origin::amount)
+        };
+        assert_eq!(from(on(1, SEED)), Some(U256::from(95)));
+        assert_eq!(from(on(1, 0x0c)), Some(U256::from(95)));
+        assert_eq!(from(order_no(1)), None);
+    }
+
+    #[test]
+    fn money_from_an_unseen_side_is_named_by_its_order() {
+        const FAR: u64 = domain::chain::TRON_MAINNET;
+        let mut flows = crossed();
+        flows.drain(..3);
+        let found = back(
+            &flows,
+            HashSet::from([on(FAR, 0x0d)]),
+            HashSet::from([on(FAR, 0x0b), order_no(1)]),
+            HashSet::new(),
+            Openings::new(),
+            16,
+        );
+
+        assert_eq!(found.origins().len(), 1);
+        assert_eq!(*found.origins()[0].address(), order_no(1));
+        assert_eq!(found.origins()[0].amount(), U256::from(190));
+        assert!(found.origins()[0].upstream());
+    }
+
+    #[test]
+    fn a_bitcoin_spend_joins_inputs_and_keeps_its_change_apart() {
+        const BITCOIN: u64 = u64::MAX;
+        let coin = |tx: u8, index: u32| Bucket::Output {
+            chain: BITCOIN,
+            tx: [tx; 32],
+            index,
+        };
+        let btc = Asset::native(BITCOIN);
+        let joint = Bucket::Output {
+            chain: BITCOIN,
+            tx: [3; 32],
+            index: u32::MAX,
+        };
+        let mut spend = at(
+            BITCOIN,
+            3,
+            coin(1, 0),
+            vec![
+                step(coin(1, 0), joint, btc.clone(), 60),
+                step(coin(2, 0), joint, btc.clone(), 40),
+                step(joint, coin(3, 0), btc.clone(), 50),
+                step(joint, coin(3, 1), btc.clone(), 48),
+            ],
+        );
+        spend.senders.push(coin(2, 0));
+        spend.conversions.push(Conversion {
+            slot: SYNTHETIC_SLOT,
+            pool: joint,
+            asset_in: btc.clone(),
+            asset_out: btc,
+            amount_out: U256::from(100),
+        });
+        let scope = TaintScope {
+            seeds: HashSet::from([coin(1, 0)]),
+            ..TaintScope::default()
+        };
+        let traced = trace(&[spend], &scope, everything());
+        let got = |to: Bucket| {
+            traced
+                .moves()
+                .iter()
+                .find(|moved| *moved.to() == to)
+                .map(TaintedMove::tainted)
+        };
+
+        assert_eq!(got(coin(3, 0)), Some(U256::from(30)));
+        assert_eq!(got(coin(3, 1)), Some(U256::from(28)));
+    }
+
+    #[test]
+    fn a_jetton_and_a_token_account_belong_to_their_owner() {
+        for (chain, length) in [(u64::MAX - 1, 33), (u64::MAX - 2, 32)] {
+            let owner = |byte: u8| {
+                Bucket::Account(
+                    domain::chain::ChainAddress::new(chain, &vec![byte; length]).unwrap(),
+                )
+            };
+            let asset = Asset {
+                chain,
+                kind: domain::chain::AssetKind::Token(
+                    domain::chain::ChainAddress::new(chain, &vec![9; length]).unwrap(),
+                ),
+            };
+            let flows = vec![
+                at(
+                    chain,
+                    1,
+                    owner(1),
+                    vec![step(owner(1), owner(2), asset.clone(), 10)],
+                ),
+                at(chain, 2, owner(2), vec![step(owner(2), owner(3), asset, 4)]),
+            ];
+            let scope = TaintScope {
+                seeds: HashSet::from([owner(1)]),
+                tracked: Arc::new(HashSet::from([owner(2)])),
+                ..TaintScope::default()
+            };
+            let traced = trace(&flows, &scope, everything());
+            assert_eq!(traced.landed()[0].tainted, U256::from(4));
+            assert_eq!(traced.held()[0].2.tainted(), U256::from(6));
+        }
     }
 }
