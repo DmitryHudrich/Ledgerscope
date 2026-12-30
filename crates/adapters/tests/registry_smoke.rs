@@ -7,16 +7,19 @@ use adapters::{
 use application::{
     account::{AccountError, AuthService, TeamService},
     registry::{
-        Actor, ApiKeyService, AttributionService, ClaimPayload, ClaimService, ClusterService,
-        EntityFilter, EntityPatch, EntityService, FieldPatch, Gate, IdentityService,
-        NewAttribution, NewCluster, NewEntity, NewFact, Page, Path, ProvenanceInput, ScopeInput,
-        TargetInput,
+        Actor, AddressItem, ApiKeyService, AttributionService, BatchOutcome, ClaimPayload,
+        ClaimService, ClusterService, EntityFilter, EntityPatch, EntityService, FieldPatch, Gate,
+        GraphEntityService, IdentityService, NewAttribution, NewCluster, NewEntity, NewFact,
+        NewField, NewRelation, Page, Path, ProvenanceInput, ScopeInput, TargetInput,
     },
 };
 use domain::{
     account::TeamRole,
     eth::{EthAddress, SourceKind},
-    registry::{AddressRole, ClaimStatus, EntityKind, Heuristic, KeyScope, Method},
+    registry::{
+        AddressRole, ClaimStatus, ClusterId, EntityId, EntityKind, FieldKind, Heuristic, KeyScope,
+        Method, RelationKind,
+    },
 };
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
@@ -31,6 +34,7 @@ struct Harness {
     identity: Arc<IdentityService>,
     claims: ClaimService,
     keys: ApiKeyService,
+    graph: GraphEntityService,
     admin_url: String,
     database: String,
 }
@@ -100,10 +104,11 @@ impl Harness {
                 store.clone(),
                 attributions.clone(),
                 identity.clone(),
-                gate,
+                gate.clone(),
                 HashMap::from([(SourceKind::Provider, 0.9)]),
             ),
-            keys: ApiKeyService::new(store, tokens, 3),
+            keys: ApiKeyService::new(store.clone(), tokens, 3),
+            graph: GraphEntityService::new(attributions.clone(), store.clone(), store, gate),
             attributions,
             identity,
             admin_url,
@@ -120,6 +125,7 @@ impl Harness {
         drop(self.identity);
         drop(self.claims);
         drop(self.keys);
+        drop(self.graph);
         let mut admin = PgConnection::connect(&self.admin_url).await.unwrap();
         sqlx::query(AssertSqlSafe(format!(
             "drop database if exists {} with (force)",
@@ -646,6 +652,228 @@ async fn the_registry_resolves_clusters_entities_and_reverts() {
         h.claims.reject(&alice, unsure.id, "late").await,
         Err(AccountError::Conflict(_))
     ));
+
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn a_batch_of_addresses_keeps_an_outcome_per_row() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let alice = h.actor("alice@example.com", "Alice").await;
+    let scope = ScopeInput::Global;
+    let shop = h
+        .entities
+        .create(
+            &alice,
+            entity(scope.clone(), EntityKind::Organization, "Shop", &[]),
+        )
+        .await
+        .unwrap();
+    let (cluster, _) = h
+        .clusters
+        .create(
+            &alice,
+            NewCluster {
+                scope: scope.clone(),
+                chain_id: 1,
+                addresses: vec![address(2)],
+                heuristic: Heuristic::Manual,
+                reason: "one address".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    let held = h
+        .attributions
+        .create(&alice, &scope, on_address(1, shop.id))
+        .await
+        .unwrap();
+
+    let items = || -> Vec<AddressItem> {
+        [1, 2, 3, 2]
+            .map(|byte| AddressItem {
+                chain_id: 1,
+                address: address(byte),
+                role: Some(AddressRole::HotWallet),
+            })
+            .to_vec()
+    };
+    let source = provenance(Method::Osint, 0.6);
+    let batch = h
+        .attributions
+        .attribute_many(&alice, &scope, shop.id, items(), &source)
+        .await
+        .unwrap();
+    let order: Vec<EthAddress> = batch.iter().map(|item| item.address).collect();
+    assert_eq!(order, [address(1), address(2), address(3)]);
+    assert!(matches!(
+        batch[0].outcome,
+        BatchOutcome::AlreadyThere(id) if id == held.attribution.id
+    ));
+    let BatchOutcome::Attributed(made) = &batch[1].outcome else {
+        panic!("the second address was not attributed");
+    };
+    assert_eq!(made.operation.clusters, [cluster.id]);
+    let stored = h
+        .attributions
+        .get(&alice, made.attribution.id)
+        .await
+        .unwrap();
+    assert_eq!(stored.role, AddressRole::HotWallet);
+    assert_eq!(stored.provenance.evidence, source.evidence);
+    assert_eq!(stored.added_by_op, made.operation.id);
+
+    h.clusters
+        .revert(&alice, made.operation.id, "a wrong address")
+        .await
+        .unwrap();
+    let left = h
+        .entities
+        .attributions(&alice, shop.id, Page::new(None, None))
+        .await
+        .unwrap();
+    assert_eq!(left.items.len(), 2);
+
+    let nowhere = h
+        .attributions
+        .attribute_many(&alice, &scope, EntityId::new(), items(), &source)
+        .await
+        .unwrap();
+    assert_eq!(nowhere.len(), 3);
+    assert!(nowhere.iter().all(|item| matches!(
+        item.outcome,
+        BatchOutcome::Failed(AccountError::NotFound("entity"))
+    )));
+
+    let lost = ClusterId::new();
+    let missing = h
+        .clusters
+        .merge(&alice, vec![cluster.id, lost], None, "same owner")
+        .await;
+    assert!(matches!(missing, Err(AccountError::NotFound("cluster"))));
+
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn facts_relations_and_keys_are_handled_together() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let alice = h.actor("alice@example.com", "Alice").await;
+    let scope = ScopeInput::Global;
+    let mut made = Vec::new();
+    for (byte, name) in [(1, "First"), (2, "Second")] {
+        let one = h
+            .entities
+            .create(
+                &alice,
+                entity(scope.clone(), EntityKind::Organization, name, &[]),
+            )
+            .await
+            .unwrap();
+        h.attributions
+            .create(&alice, &scope, on_address(byte, one.id))
+            .await
+            .unwrap();
+        for (field, value) in [("tax_code", format!("{name} 1")), ("desk", name.to_owned())] {
+            h.identity
+                .add_fact(
+                    &alice,
+                    &scope,
+                    NewFact {
+                        entity_id: one.id,
+                        field: field.to_owned(),
+                        value,
+                        provenance: provenance(Method::Osint, 0.7),
+                        observed_at: None,
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        made.push(one.id);
+    }
+    let facts = h.entities.get(&alice, made[1]).await.unwrap().facts;
+    h.identity
+        .add_relation(
+            &alice,
+            &scope,
+            NewRelation {
+                from_entity: made[0],
+                to_entity: made[1],
+                kind: RelationKind::Controls,
+                provenance: provenance(Method::Osint, 0.7),
+                facts: vec![facts[0].id],
+                valid_from: None,
+                valid_to: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let overlay = h
+        .graph
+        .overlay(&alice, 1, &[address(1), address(2)])
+        .await
+        .unwrap();
+    assert_eq!(overlay.entities.len(), 2);
+    for graph in &overlay.entities {
+        assert_eq!(graph.relations.len(), 1);
+        assert_eq!(graph.facts.len(), 2);
+        assert!(
+            graph
+                .facts
+                .iter()
+                .all(|fact| fact.entity == graph.entity.id)
+        );
+    }
+
+    let field = h
+        .identity
+        .create_field(
+            &alice,
+            NewField {
+                scope: scope.clone(),
+                key: "tax_code".to_owned(),
+                label: "Tax code".to_owned(),
+                kind: FieldKind::Text,
+                applies_to: Vec::new(),
+                multiple: false,
+                sensitive: false,
+                options: Vec::new(),
+                position: 0,
+            },
+        )
+        .await
+        .unwrap();
+    let adopted = h
+        .identity
+        .adopt_unknown(&alice, "tax_code", field.id)
+        .await
+        .unwrap();
+    assert_eq!((adopted.adopted, adopted.left), (2, 0));
+    let retired = h.identity.retire_unknown(&alice, "desk").await.unwrap();
+    assert_eq!(retired, 2);
+    let facts = h.entities.get(&alice, made[0]).await.unwrap().facts;
+    assert_eq!(facts.len(), 1);
+    assert!(facts[0].known);
+    assert_eq!(facts[0].value.as_deref(), Some("First 1"));
+
+    let mut tokens = Vec::new();
+    for _ in 0..2 {
+        tokens.push(
+            h.keys
+                .rotate(&alice.user, "agent", KeyScope::Write, SourceKind::Agent)
+                .await
+                .unwrap()
+                .token,
+        );
+    }
+    assert!(h.keys.authenticate(&tokens[0]).await.unwrap().is_none());
+    assert!(h.keys.authenticate(&tokens[1]).await.unwrap().is_some());
 
     h.stop().await;
 }

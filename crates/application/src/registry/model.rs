@@ -283,6 +283,12 @@ pub struct Operation {
 }
 
 #[derive(Clone, Debug)]
+pub struct Created {
+    pub attribution: Attribution,
+    pub operation: Operation,
+}
+
+#[derive(Clone, Debug)]
 pub struct Field {
     pub id: FieldId,
     pub scope: Scope,

@@ -16,8 +16,8 @@ use crate::{
     registry::{
         gate::{Gate, Viewer},
         model::{
-            Actor, Attribution, NewAttribution, Operation, ProvenanceInput, ScopeInput, Target,
-            TargetInput, Visibility,
+            Actor, Attribution, Created, Entity, NewAttribution, Operation, Provenance,
+            ProvenanceInput, ScopeInput, Target, TargetInput, Visibility,
         },
         origin::{Origin, check_period},
         ports::{AttributionStore, ClusterStore, EntityStore},
@@ -30,16 +30,16 @@ pub const MAX_BATCH: usize = 1_000;
 pub const REGISTRY_SOURCE: &str = "registry";
 
 #[derive(Clone, Debug)]
-pub struct Created {
-    pub attribution: Attribution,
-    pub operation: Operation,
-}
-
-#[derive(Clone, Debug)]
 pub struct AddressItem {
     pub chain_id: u64,
     pub address: EthAddress,
     pub role: Option<AddressRole>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct AddressClaim {
+    pub item: AddressItem,
+    pub provenance: ProvenanceInput,
 }
 
 #[derive(Debug)]
@@ -168,7 +168,6 @@ impl AttributionService {
             return Err(AccountError::invalid("the entity lives in another scope"));
         }
 
-        let now = OffsetDateTime::now_utc();
         let (chain_id, target, clusters) = match &new.target {
             TargetInput::Address { chain_id, address } => {
                 let address = EthAddress::parse_any(address).map_err(|error| {
@@ -211,38 +210,25 @@ impl AttributionService {
             }
         };
 
-        let id = AttributionId::new();
-        let operation = origin.operation(
+        let created = drafted(
             actor,
-            scope,
-            OperationKind::AttributionCreate,
-            &format!("attributed to {}", entity.name),
-            clusters,
-            json!({ "attribution": id, "entity": entity.id }),
-        )?;
-        let attribution = Attribution {
-            id,
-            scope,
-            chain_id,
-            target,
-            entity: entity.id,
-            role: new.role.unwrap_or(AddressRole::Unknown),
+            origin,
+            &entity,
+            Placed {
+                scope,
+                chain_id,
+                target,
+                clusters,
+                role: new.role.unwrap_or(AddressRole::Unknown),
+                valid_from: new.valid_from,
+                valid_to: new.valid_to,
+            },
             provenance,
-            valid_from: new.valid_from,
-            valid_to: new.valid_to,
-            created_by: actor.user.id,
-            created_at: now,
-            added_by_op: operation.id,
-            restored_from: None,
-        };
+        )?;
         self.attributions
-            .insert_attribution(&operation, &attribution)
+            .insert_attributions(std::slice::from_ref(&created))
             .await?;
-
-        Ok(Created {
-            attribution,
-            operation,
-        })
+        Ok(created)
     }
 
     pub async fn attribute_many(
@@ -285,39 +271,126 @@ impl AttributionService {
             }
         }
 
-        let mut out = Vec::with_capacity(items.len());
-        for item in items {
-            let outcome = match held.get(&(item.chain_id, item.address)) {
-                Some(id) => BatchOutcome::AlreadyThere(*id),
-                None => match self
-                    .create(
-                        actor,
-                        scope,
-                        NewAttribution {
-                            target: TargetInput::Address {
-                                chain_id: item.chain_id,
-                                address: item.address.to_string(),
-                            },
-                            entity_id: entity,
-                            role: item.role,
-                            provenance: provenance.clone(),
-                            valid_from: None,
-                            valid_to: None,
-                        },
-                    )
-                    .await
-                {
-                    Ok(created) => BatchOutcome::Attributed(Box::new(created)),
-                    Err(error) => BatchOutcome::Failed(error),
-                },
-            };
-            out.push(BatchItem {
-                chain_id: item.chain_id,
-                address: item.address,
-                outcome,
-            });
+        let (known, fresh): (Vec<AddressItem>, Vec<AddressItem>) = items
+            .into_iter()
+            .partition(|item| held.contains_key(&(item.chain_id, item.address)));
+        let claims = fresh
+            .into_iter()
+            .map(|item| AddressClaim {
+                item,
+                provenance: provenance.clone(),
+            })
+            .collect();
+        let mut outcomes: HashMap<(u64, EthAddress), BatchOutcome> = known
+            .into_iter()
+            .filter_map(|item| {
+                let key = (item.chain_id, item.address);
+                Some((key, BatchOutcome::AlreadyThere(*held.get(&key)?)))
+            })
+            .collect();
+        for item in self
+            .attribute_claims(actor, &viewer, resolved, entity, claims)
+            .await?
+        {
+            outcomes.insert((item.chain_id, item.address), item.outcome);
         }
-        Ok(out)
+        Ok(keys
+            .into_iter()
+            .filter_map(|(chain_id, address)| {
+                Some(BatchItem {
+                    chain_id,
+                    address,
+                    outcome: outcomes.remove(&(chain_id, address))?,
+                })
+            })
+            .collect())
+    }
+
+    pub(crate) async fn attribute_claims(
+        &self,
+        actor: &Actor,
+        viewer: &Viewer,
+        scope: Scope,
+        entity: EntityId,
+        claims: Vec<AddressClaim>,
+    ) -> Result<Vec<BatchItem>, AccountError> {
+        if claims.is_empty() {
+            return Ok(Vec::new());
+        }
+        let visible = viewer.visibility();
+        let origin = Origin::of(actor);
+        let entity = match self.entities.entity(entity, &visible).await? {
+            None => Err(AccountError::NotFound("entity")),
+            Some(entity) if !scope.can_reference(entity.scope) => {
+                Err(AccountError::invalid("the entity lives in another scope"))
+            }
+            Some(entity) => Ok(entity),
+        };
+        let keys: Vec<(u64, EthAddress)> = claims
+            .iter()
+            .map(|claim| (claim.item.chain_id, claim.item.address))
+            .collect();
+        let mut clusters: HashMap<(u64, EthAddress), Vec<ClusterId>> = HashMap::new();
+        for chunk in keys.chunks(MAX_LOOKUP) {
+            for member in self.clusters.memberships(&visible, chunk).await? {
+                clusters
+                    .entry((member.chain_id, member.address))
+                    .or_default()
+                    .push(member.cluster);
+            }
+        }
+
+        let mut created = Vec::with_capacity(claims.len());
+        let mut refused: HashMap<(u64, EthAddress), AccountError> = HashMap::new();
+        for AddressClaim { item, provenance } in claims {
+            let key = (item.chain_id, item.address);
+            let draft = origin.provenance(&provenance).and_then(|provenance| {
+                let entity = entity.as_ref().map_err(AccountError::repeat)?;
+                drafted(
+                    actor,
+                    &origin,
+                    entity,
+                    Placed {
+                        scope,
+                        chain_id: item.chain_id,
+                        target: Target::Address(item.address),
+                        clusters: clusters.remove(&key).unwrap_or_default(),
+                        role: item.role.unwrap_or(AddressRole::Unknown),
+                        valid_from: None,
+                        valid_to: None,
+                    },
+                    provenance,
+                )
+            });
+            match draft {
+                Ok(draft) => created.push(draft),
+                Err(error) => {
+                    refused.insert(key, error);
+                }
+            }
+        }
+
+        let stored = self
+            .attributions
+            .insert_attributions(&created)
+            .await
+            .map_err(AccountError::from);
+        let mut created = created.into_iter();
+        Ok(keys
+            .into_iter()
+            .filter_map(|key| {
+                let outcome = match (refused.remove(&key), &stored) {
+                    (Some(error), _) => BatchOutcome::Failed(error),
+                    (None, Err(error)) => BatchOutcome::Failed(error.repeat()),
+                    (None, Ok(())) => BatchOutcome::Attributed(Box::new(created.next()?)),
+                };
+                Some(BatchItem {
+                    chain_id: key.0,
+                    address: key.1,
+                    outcome,
+                })
+            })
+            .collect())
     }
 
     pub async fn retire(
@@ -421,6 +494,53 @@ impl AttributionService {
             .await?
             .ok_or(AccountError::NotFound("attribution"))
     }
+}
+
+struct Placed {
+    scope: Scope,
+    chain_id: u64,
+    target: Target,
+    clusters: Vec<ClusterId>,
+    role: AddressRole,
+    valid_from: Option<OffsetDateTime>,
+    valid_to: Option<OffsetDateTime>,
+}
+
+fn drafted(
+    actor: &Actor,
+    origin: &Origin,
+    entity: &Entity,
+    placed: Placed,
+    provenance: Provenance,
+) -> Result<Created, AccountError> {
+    let id = AttributionId::new();
+    let operation = origin.operation(
+        actor,
+        placed.scope,
+        OperationKind::AttributionCreate,
+        &format!("attributed to {}", entity.name),
+        placed.clusters,
+        json!({ "attribution": id, "entity": entity.id }),
+    )?;
+    let attribution = Attribution {
+        id,
+        scope: placed.scope,
+        chain_id: placed.chain_id,
+        target: placed.target,
+        entity: entity.id,
+        role: placed.role,
+        provenance,
+        valid_from: placed.valid_from,
+        valid_to: placed.valid_to,
+        created_by: actor.user.id,
+        created_at: OffsetDateTime::now_utc(),
+        added_by_op: operation.id,
+        restored_from: None,
+    };
+    Ok(Created {
+        attribution,
+        operation,
+    })
 }
 
 pub fn scope_label(scope: Scope) -> &'static str {

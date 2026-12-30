@@ -14,8 +14,8 @@ use domain::{
 use crate::{
     account::{StoreError, User},
     registry::model::{
-        ApiKey, Attribution, Category, Claim, Cluster, Dismissal, Entity, EntityRef, Fact, Field,
-        Member, Operation, Page, Relation, UnknownField, Visibility,
+        ApiKey, Attribution, Category, Claim, Cluster, Created, Dismissal, Entity, EntityRef, Fact,
+        Field, Member, Operation, Page, Relation, UnknownField, Visibility,
     },
 };
 
@@ -168,11 +168,7 @@ pub trait AttributionStore: Send + Sync {
         visible: &Visibility,
     ) -> Result<Option<Attribution>, io::Error>;
 
-    async fn insert_attribution(
-        &self,
-        op: &Operation,
-        attribution: &Attribution,
-    ) -> Result<(), StoreError>;
+    async fn insert_attributions(&self, created: &[Created]) -> Result<(), StoreError>;
 
     async fn retire_attribution(&self, op: &Operation, id: AttributionId)
     -> Result<(), StoreError>;

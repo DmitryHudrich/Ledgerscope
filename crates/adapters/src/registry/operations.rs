@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use crate::{
     pg::{
-        QueryExt, ResultExt, RowExt,
-        scope::{scope_columns, scope_of},
+        QueryExt, ResultExt, RowExt, array_literal, column,
+        scope::{ScopeColumns, scope_columns, scope_of},
     },
     registry::{PgRegistry, clusters::recount, source_kind_of, uuids},
 };
@@ -44,33 +44,50 @@ pub(super) fn operation_of(row: &PgRow) -> Result<Operation, io::Error> {
     })
 }
 
+pub(super) async fn insert_operations(
+    tx: &mut Transaction<'static, Postgres>,
+    ops: &[&Operation],
+) -> Result<(), StoreError> {
+    let scopes: Vec<ScopeColumns> = ops.iter().map(|op| scope_columns(op.scope)).collect();
+    sqlx::query(
+        "insert into registry_operations (id, owner_user_id, owner_team_id, canvas_id, case_id, \
+         kind, reason, cluster_ids, payload, actor_id, source_kind, source_name, reverts, \
+         created_at) \
+         select t.id, t.owner_user, t.owner_team, t.canvas, t.case_id, t.kind, t.reason, \
+         t.clusters::uuid[], t.payload, t.actor, t.source_kind, t.source_name, t.reverts, \
+         t.created_at \
+         from unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[], $6::text[], \
+         $7::text[], $8::text[], $9::jsonb[], $10::uuid[], $11::text[], $12::text[], \
+         $13::uuid[], $14::timestamptz[]) \
+         as t (id, owner_user, owner_team, canvas, case_id, kind, reason, clusters, payload, \
+         actor, source_kind, source_name, reverts, created_at)",
+    )
+    .bind(column(ops, |op| op.id.uuid()))
+    .bind(column(&scopes, |scope| scope.user))
+    .bind(column(&scopes, |scope| scope.team))
+    .bind(column(&scopes, |scope| scope.canvas))
+    .bind(column(&scopes, |scope| scope.case))
+    .bind(column(ops, |op| op.kind.as_str()))
+    .bind(column(ops, |op| op.reason.clone()))
+    .bind(column(ops, |op| {
+        array_literal(&uuids(&op.clusters, ClusterId::uuid))
+    }))
+    .bind(column(ops, |op| op.payload.clone()))
+    .bind(column(ops, |op| op.actor.uuid()))
+    .bind(column(ops, |op| op.source_kind.as_str()))
+    .bind(column(ops, |op| op.source_name.clone()))
+    .bind(column(ops, |op| op.reverts.map(|id| id.uuid())))
+    .bind(column(ops, |op| op.created_at))
+    .run(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 pub(super) async fn insert_operation(
     tx: &mut Transaction<'static, Postgres>,
     op: &Operation,
 ) -> Result<(), StoreError> {
-    let scope = scope_columns(op.scope);
-    sqlx::query(
-        "insert into registry_operations (id, owner_user_id, owner_team_id, canvas_id, kind, reason, \
-         cluster_ids, payload, actor_id, source_kind, source_name, reverts, created_at, case_id) \
-         values ($1, $2, $3, $13, $4, $5, $6, $7, $8, $9, $10, $11, $12, $14)",
-    )
-    .bind(op.id.uuid())
-    .bind(scope.user)
-    .bind(scope.team)
-    .bind(op.kind.as_str())
-    .bind(&op.reason)
-    .bind(uuids(&op.clusters, ClusterId::uuid))
-    .bind(&op.payload)
-    .bind(op.actor.uuid())
-    .bind(op.source_kind.as_str())
-    .bind(&op.source_name)
-    .bind(op.reverts.map(|id| id.uuid()))
-    .bind(op.created_at)
-    .bind(scope.canvas)
-    .bind(scope.case)
-    .run(&mut **tx)
-    .await?;
-    Ok(())
+    insert_operations(tx, &[op]).await
 }
 
 impl PgRegistry {

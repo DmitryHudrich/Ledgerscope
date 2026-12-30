@@ -2,7 +2,7 @@ use std::io;
 
 use application::{
     account::StoreError,
-    registry::{Attribution, AttributionStore, Operation, Page, Target, Visibility},
+    registry::{Attribution, AttributionStore, Created, Operation, Page, Target, Visibility},
 };
 use domain::{
     account::UserId,
@@ -14,12 +14,15 @@ use uuid::Uuid;
 
 use crate::{
     pg::{
-        QueryExt, ResultExt, RowExt, address_bytes, chain_of, chain_param, corrupt,
-        scope::{scope_columns, scope_of, seen_shared, viewer_teams, viewer_user},
+        QueryExt, ResultExt, RowExt, address_bytes, chain_of, chain_param, column, corrupt,
+        scope::{ScopeColumns, scope_columns, scope_of, seen_shared, viewer_teams, viewer_user},
     },
     registry::{
-        PgRegistry, address_of, clusters::lock_live, items_columns, limit,
-        operations::insert_operation, provenance_of, uuids,
+        PgRegistry, address_of,
+        clusters::lock_live,
+        items_columns, limit,
+        operations::{insert_operation, insert_operations},
+        provenance_of, uuids,
     },
 };
 
@@ -149,50 +152,68 @@ impl AttributionStore for PgRegistry {
         .await
     }
 
-    async fn insert_attribution(
-        &self,
-        op: &Operation,
-        attribution: &Attribution,
-    ) -> Result<(), StoreError> {
-        let mut tx = self.begin().await?;
-        insert_operation(&mut tx, op).await?;
-        let scope = scope_columns(attribution.scope);
-        let (target, address, cluster) = match attribution.target {
-            Target::Address(address) => ("address", Some(address_bytes(&address)), None),
-            Target::Cluster(cluster) => ("cluster", None, Some(cluster.uuid())),
-        };
-        if let Some(cluster) = cluster {
-            lock_live(&mut tx, &[cluster]).await?;
+    async fn insert_attributions(&self, created: &[Created]) -> Result<(), StoreError> {
+        if created.is_empty() {
+            return Ok(());
         }
-        let provenance = &attribution.provenance;
+        let ops: Vec<&Operation> = created.iter().map(|made| &made.operation).collect();
+        let rows: Vec<&Attribution> = created.iter().map(|made| &made.attribution).collect();
+        let scopes: Vec<ScopeColumns> = rows.iter().map(|row| scope_columns(row.scope)).collect();
+        let chains = rows
+            .iter()
+            .map(|row| chain_param(row.chain_id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let clusters = column(&rows, |row| match row.target {
+            Target::Address(_) => None,
+            Target::Cluster(cluster) => Some(cluster.uuid()),
+        });
+        let mut live: Vec<Uuid> = clusters.iter().flatten().copied().collect();
+        live.sort();
+        live.dedup();
+
+        let mut tx = self.begin().await?;
+        insert_operations(&mut tx, &ops).await?;
+        if !live.is_empty() {
+            lock_live(&mut tx, &live).await?;
+        }
         sqlx::query(
-            "insert into registry_attributions (id, owner_user_id, owner_team_id, canvas_id, target, \
-             chain_id, address, cluster_id, entity_id, role, method, source_kind, source_name, \
-             confidence, evidence, valid_from, valid_to, created_by, created_at, added_by_op, case_id) \
-             values ($1, $2, $3, $20, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-             $17, $18, $19, $21)",
+            "insert into registry_attributions (id, owner_user_id, owner_team_id, canvas_id, \
+             case_id, target, chain_id, address, cluster_id, entity_id, role, method, \
+             source_kind, source_name, confidence, evidence, valid_from, valid_to, created_by, \
+             created_at, added_by_op) \
+             select * from unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[], \
+             $6::text[], $7::bigint[], $8::bytea[], $9::uuid[], $10::uuid[], $11::text[], \
+             $12::text[], $13::text[], $14::text[], $15::real[], $16::text[], \
+             $17::timestamptz[], $18::timestamptz[], $19::uuid[], $20::timestamptz[], \
+             $21::uuid[])",
         )
-        .bind(attribution.id.uuid())
-        .bind(scope.user)
-        .bind(scope.team)
-        .bind(target)
-        .bind(chain_param(attribution.chain_id)?)
-        .bind(address)
-        .bind(cluster)
-        .bind(attribution.entity.uuid())
-        .bind(attribution.role.as_str())
-        .bind(provenance.method.as_str())
-        .bind(provenance.source_kind.as_str())
-        .bind(&provenance.source_name)
-        .bind(provenance.confidence.value())
-        .bind(&provenance.evidence)
-        .bind(attribution.valid_from)
-        .bind(attribution.valid_to)
-        .bind(attribution.created_by.uuid())
-        .bind(attribution.created_at)
-        .bind(op.id.uuid())
-        .bind(scope.canvas)
-        .bind(scope.case)
+        .bind(column(&rows, |row| row.id.uuid()))
+        .bind(column(&scopes, |scope| scope.user))
+        .bind(column(&scopes, |scope| scope.team))
+        .bind(column(&scopes, |scope| scope.canvas))
+        .bind(column(&scopes, |scope| scope.case))
+        .bind(column(&rows, |row| match row.target {
+            Target::Address(_) => "address",
+            Target::Cluster(_) => "cluster",
+        }))
+        .bind(chains)
+        .bind(column(&rows, |row| match &row.target {
+            Target::Address(address) => Some(address_bytes(address)),
+            Target::Cluster(_) => None,
+        }))
+        .bind(clusters)
+        .bind(column(&rows, |row| row.entity.uuid()))
+        .bind(column(&rows, |row| row.role.as_str()))
+        .bind(column(&rows, |row| row.provenance.method.as_str()))
+        .bind(column(&rows, |row| row.provenance.source_kind.as_str()))
+        .bind(column(&rows, |row| row.provenance.source_name.clone()))
+        .bind(column(&rows, |row| row.provenance.confidence.value()))
+        .bind(column(&rows, |row| row.provenance.evidence.clone()))
+        .bind(column(&rows, |row| row.valid_from))
+        .bind(column(&rows, |row| row.valid_to))
+        .bind(column(&rows, |row| row.created_by.uuid()))
+        .bind(column(&rows, |row| row.created_at))
+        .bind(column(&rows, |row| row.added_by_op.uuid()))
         .run(&mut *tx)
         .await?;
         tx.commit().await.pg()?;
