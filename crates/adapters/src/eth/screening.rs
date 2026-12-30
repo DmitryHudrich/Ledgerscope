@@ -1,7 +1,7 @@
-use std::{str::FromStr, time::Duration};
+use std::{collections::HashSet, str::FromStr, time::Duration};
 
 use alloy_primitives::{TxHash, U256};
-use application::eth::ports::ScreenerError;
+use application::eth::ports::{HistoryList, HistorySpan, ScreenerError};
 use domain::eth::{ActivityDirection, ActivityEvent, EthAddress};
 use serde_json::Value;
 
@@ -57,6 +57,59 @@ pub fn covered(
     events
         .filter(|event| cutoff_ms.is_none_or(|cutoff| event.timestamp_ms >= cutoff))
         .collect()
+}
+
+pub fn history_of(
+    listings: &[Listing],
+    span: HistorySpan,
+    hash: impl Fn(&Value) -> Option<TxHash>,
+    stamp_ms: impl Fn(&Value) -> Option<u64>,
+) -> HistoryList {
+    let edges = listings
+        .iter()
+        .filter(|listing| listing.cutoff_ms.is_some());
+    let last = edges.filter_map(|listing| {
+        let stamps = listing.items.iter().filter_map(&stamp_ms);
+        if span.oldest_first {
+            stamps.max()
+        } else {
+            stamps.min()
+        }
+    });
+    let edge = if span.oldest_first {
+        last.min()
+    } else {
+        last.max()
+    };
+    let window = span.from_time.saturating_mul(1_000)..=span.to_time.saturating_mul(1_000) + 999;
+    let mut found: Vec<(u64, TxHash)> = listings
+        .iter()
+        .flat_map(|listing| &listing.items)
+        .filter_map(|item| Some((stamp_ms(item)?, hash(item)?)))
+        .filter(|(stamp, _)| window.contains(stamp))
+        .filter(|(stamp, _)| {
+            edge.is_none_or(|edge| {
+                if span.oldest_first {
+                    *stamp <= edge
+                } else {
+                    *stamp >= edge
+                }
+            })
+        })
+        .collect();
+    found.sort_unstable();
+    if !span.oldest_first {
+        found.reverse();
+    }
+    let mut seen = HashSet::new();
+    HistoryList {
+        hashes: found
+            .into_iter()
+            .map(|(_, hash)| hash)
+            .filter(|hash| seen.insert(*hash))
+            .collect(),
+        complete: edge.is_none(),
+    }
 }
 
 pub fn sides(
@@ -167,5 +220,53 @@ mod tests {
             Some(10)
         );
         assert_eq!(Listing::whole(items).cutoff_ms, None);
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn listing(stamps: &[u64], cut: bool) -> Listing {
+        Listing {
+            items: stamps
+                .iter()
+                .map(|stamp| json!({ "at": stamp * 1_000, "tx": format!("0x{stamp:064x}") }))
+                .collect(),
+            cutoff_ms: cut.then_some(0),
+        }
+    }
+
+    fn times(listings: &[Listing], oldest_first: bool) -> (Vec<u64>, bool) {
+        let found = history_of(
+            listings,
+            HistorySpan {
+                from_time: 10,
+                to_time: 50,
+                oldest_first,
+            },
+            |item| tx_hash(&item["tx"]),
+            |item| item["at"].as_u64(),
+        );
+        let hashes = found.hashes.iter();
+        (
+            hashes.map(|hash| u64::from(hash.0[31])).collect(),
+            found.complete,
+        )
+    }
+
+    #[test]
+    fn a_history_keeps_only_the_part_both_lists_cover() {
+        let lists = [
+            listing(&[5, 11, 20, 30], true),
+            listing(&[11, 25, 40], false),
+        ];
+        assert_eq!(times(&lists, true), (vec![11, 20, 25, 30], false));
+        let lists = [listing(&[49, 30, 20], true), listing(&[60, 40, 11], false)];
+        assert_eq!(times(&lists, false), (vec![49, 40, 30, 20], false));
+        let whole = [listing(&[12, 13], false), listing(&[13], false)];
+        assert_eq!(times(&whole, true), (vec![12, 13], true));
     }
 }

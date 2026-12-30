@@ -57,6 +57,7 @@ mod tests {
 
     use super::*;
     use crate::eth::ports::ScreenedActivity;
+    use crate::eth::ports::{HistoryList, HistorySpan};
 
     struct Fixed(ScreenedActivity);
 
@@ -77,6 +78,15 @@ mod tests {
             _max_events: usize,
         ) -> Result<ScreenedActivity, ScreenerError> {
             Ok(self.0.clone())
+        }
+
+        async fn history(
+            &self,
+            _address: &EthAddress,
+            _span: HistorySpan,
+            _max_txs: usize,
+        ) -> Result<HistoryList, ScreenerError> {
+            Ok(HistoryList::default())
         }
     }
 

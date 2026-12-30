@@ -2,7 +2,8 @@ use std::{io, sync::Arc, time::Duration};
 
 use alloy_primitives::{TxHash, U256};
 use application::eth::ports::{
-    AddressScreener, FoundMoves, NativeMoveSource, ScreenedActivity, ScreenerError,
+    AddressScreener, FoundMoves, HistoryList, HistorySpan, NativeMoveSource, ScreenedActivity,
+    ScreenerError,
 };
 use domain::eth::{ActivityEvent, ActivityToken, EthAddress, NativeMove, SourceKind, TagSource};
 use reqwest::Url;
@@ -11,7 +12,8 @@ use serde_json::Value;
 use crate::eth::{
     rate_limiter::RateLimiter,
     screening::{
-        Attempt, Listing, covered, refused, sides, token_amount, tx_hash, unreachable, with_retries,
+        Attempt, Listing, covered, history_of, refused, sides, token_amount, tx_hash, unreachable,
+        with_retries,
     },
 };
 
@@ -20,6 +22,7 @@ const INNER_SOURCE: &str = "etherscan.txlistinternal";
 const API: &str = "https://api.etherscan.io/v2/api";
 const PAGE_SIZE: usize = 1_000;
 const WINDOW_LIMIT: usize = 10_000;
+const HISTORY_LISTS: [&str; 3] = ["txlist", "txlistinternal", "tokentx"];
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const RETRY_WAITS: [Duration; 4] = [
     Duration::from_millis(600),
@@ -131,7 +134,8 @@ impl EtherscanScreener {
         &self,
         action: &str,
         address: &EthAddress,
-        end_block: Option<u64>,
+        blocks: (u64, Option<u64>),
+        oldest_first: bool,
         max_events: usize,
     ) -> Result<Listing, ScreenerError> {
         let budget = max_events.min(WINDOW_LIMIT);
@@ -144,12 +148,12 @@ impl EtherscanScreener {
                 ("module", "account".to_owned()),
                 ("action", action.to_owned()),
                 ("address", address.to_string()),
-                ("startblock", "0".to_owned()),
+                ("startblock", blocks.0.to_string()),
                 ("page", page.to_string()),
                 ("offset", offset.to_string()),
-                ("sort", "desc".to_owned()),
+                ("sort", if oldest_first { "asc" } else { "desc" }.to_owned()),
             ];
-            if let Some(end) = end_block {
+            if let Some(end) = blocks.1 {
                 params.push(("endblock", end.to_string()));
             }
 
@@ -236,13 +240,13 @@ impl AddressScreener for EtherscanScreener {
         };
 
         let native = self
-            .listing("txlist", address, end_block, max_events)
+            .listing("txlist", address, (0, end_block), false, max_events)
             .await?;
         let internal = self
-            .listing("txlistinternal", address, end_block, max_events)
+            .listing("txlistinternal", address, (0, end_block), false, max_events)
             .await?;
         let tokens = self
-            .listing("tokentx", address, end_block, max_events)
+            .listing("tokentx", address, (0, end_block), false, max_events)
             .await?;
 
         let cutoff_ms = native
@@ -273,6 +277,39 @@ impl AddressScreener for EtherscanScreener {
             cutoff_ms,
         })
     }
+
+    async fn history(
+        &self,
+        address: &EthAddress,
+        span: HistorySpan,
+        max_txs: usize,
+    ) -> Result<HistoryList, ScreenerError> {
+        let first = self
+            .block_before(span.from_time.saturating_mul(1_000))
+            .await?;
+        let end = span.to_time.min(now()).saturating_mul(1_000);
+        let last = self.block_before(end).await?;
+        let blocks = (first, Some(last));
+        let mut lists = Vec::with_capacity(HISTORY_LISTS.len());
+        for action in HISTORY_LISTS {
+            lists.push(
+                self.listing(action, address, blocks, span.oldest_first, max_txs)
+                    .await?,
+            );
+        }
+        Ok(history_of(
+            &lists,
+            span,
+            |item| tx_hash(&item["hash"]),
+            |item| whole(&item["timeStamp"]).map(|stamp| stamp.saturating_mul(1_000)),
+        ))
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |passed| passed.as_secs())
 }
 
 fn verdict(body: Value) -> Result<Value, ScreenerError> {

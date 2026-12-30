@@ -64,6 +64,34 @@ impl NativeMoveSource for NodeMoves {
     }
 }
 
+pub struct ToldMoves {
+    rpc: Arc<dyn EthRpcSource>,
+    source: TagSource,
+}
+
+impl ToldMoves {
+    pub fn new(rpc: Arc<dyn EthRpcSource>, source: TagSource) -> Self {
+        Self { rpc, source }
+    }
+}
+
+#[async_trait::async_trait]
+impl NativeMoveSource for ToldMoves {
+    fn source(&self) -> TagSource {
+        self.source.clone()
+    }
+
+    async fn moves(&self, tx: &TxHash, _block: u64) -> io::Result<Option<Vec<FoundMoves>>> {
+        Ok(self.rpc.told_moves(tx).map(|moves| {
+            vec![FoundMoves {
+                tx: *tx,
+                moves,
+                exact: true,
+            }]
+        }))
+    }
+}
+
 #[derive(Default)]
 struct Refusals {
     in_a_row: u32,

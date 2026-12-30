@@ -36,7 +36,7 @@ use application::eth::{
     FetchingTxIndex, FillPlan, FxStore, JsonLabelProvider, MemoryQuotes, PriceSource, PriceStore,
     ScanBoard, StoringEthTxSource, ValuationService,
     classificator::FulliestEthTxClassificator,
-    native_moves::{NativeMoves, NodeMoves},
+    native_moves::{NativeMoves, NodeMoves, ToldMoves},
     ports::{
         ActorRepository, AddressScreener, EthRpcSource, EthTxCache, EthTxIndex, EthTxRepository,
         EthTxSource, LabelProvider, NativeMoveRepository, NativeMoveSource, PoolRepository,
@@ -678,7 +678,10 @@ fn move_sources(
     etherscan: Option<Arc<EtherscanScreener>>,
 ) -> Vec<Arc<dyn NativeMoveSource>> {
     if family == Family::Tron {
-        return vec![Arc::new(NodeMoves::new(rpc, tron::inner_source()))];
+        return vec![
+            Arc::new(ToldMoves::new(rpc.clone(), tron::inner_source())),
+            Arc::new(NodeMoves::new(rpc, tron::inner_source())),
+        ];
     }
     let mut sources: Vec<Arc<dyn NativeMoveSource>> = Vec::new();
     if let Some(archive) = archive {

@@ -20,6 +20,7 @@ use super::{
     ASKING_CHUNK, AddressGraph, CANCELLED, Drawn, EthExplorer, Exploration, ExploreError,
     ExploreRequest, Ready, Walked,
 };
+use crate::eth::ports::HistorySpan;
 use crate::{
     crossings::{self, Crossing, CrossingLink, CrossingStatus, LinkSide, Side},
     eth::{
@@ -68,7 +69,7 @@ const OPENING_CONCURRENCY: usize = 8;
 const MAX_CROSSINGS: usize = 32;
 const CROSSINGS_AT_ONCE: usize = 4;
 const HISTORIES_AT_ONCE: usize = 4;
-const HISTORY_TXS: usize = 300;
+const HISTORY_TXS: usize = 150;
 const CLOCK_SLACK_SECS: u64 = 120;
 
 #[derive(Clone, Debug)]
@@ -202,6 +203,7 @@ struct Leg<'a> {
     marker: &'a dyn Marker,
     wrapped_native: Option<EthAddress>,
     history: Option<&'a dyn AddressHistory>,
+    oldest_first: bool,
     window: Option<(u64, u64)>,
     known: HashMap<TxHash, Known>,
     fetched: HashSet<EthAddress>,
@@ -310,6 +312,7 @@ impl EthExplorer {
                 wrapped_native: taint.wrapped_native,
                 history: None,
                 window: None,
+                oldest_first: false,
                 known: HashMap::new(),
                 fetched: HashSet::new(),
                 truncated: false,
@@ -413,8 +416,13 @@ impl<'a> Leg<'a> {
         let Some(history) = self.history else {
             return Ok((Vec::new(), true));
         };
+        let span = HistorySpan {
+            from_time: from,
+            to_time: to,
+            oldest_first: self.oldest_first,
+        };
         let mut pages = futures::stream::iter(chunk.to_vec())
-            .map(|address| async move { history.txs(&address, from, to, HISTORY_TXS).await })
+            .map(|address| async move { history.txs(&address, span, HISTORY_TXS).await })
             .buffered(HISTORIES_AT_ONCE);
         let mut found = Vec::new();
         let mut cut = false;
@@ -994,6 +1002,7 @@ impl<'a> Journey<'a> {
                 wrapped_native: peer.wrapped_native,
                 history: peer.history.as_deref(),
                 window: Some((from, to)),
+                oldest_first: side == Side::Departure,
                 known: HashMap::new(),
                 fetched: HashSet::new(),
                 truncated: false,

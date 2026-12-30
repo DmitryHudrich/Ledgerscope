@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     io,
     sync::Arc,
     time::{Duration, Instant},
@@ -12,10 +12,13 @@ use tokio::sync::Mutex;
 use domain::eth::{BlockRange, EthAddress, MinedTx};
 
 use super::{blocks_between, memory::settled};
-use crate::eth::ports::{AddressHistory, AddressScreener, EthRpcSource, EthTxIndex, HistoryPage};
+use crate::eth::ports::{
+    AddressHistory, AddressScreener, EthRpcSource, EthTxIndex, HistoryList, HistoryPage,
+    HistorySpan,
+};
 
 const TXS_AT_ONCE: usize = 6;
-const EVENTS_PER_TX: usize = 2;
+const MOST_INDEXED: usize = 5_000;
 const MOST_TXS: usize = 10_000;
 const MOST_LISTS: usize = 5_000;
 const UNCOVERED_FOR: Duration = Duration::from_secs(60);
@@ -27,14 +30,8 @@ pub struct PeerHistory {
     screener: Option<Arc<dyn AddressScreener>>,
     rpc: Arc<dyn EthRpcSource>,
     windows: Mutex<HashMap<(u64, u64), Coverage>>,
-    listed: Mutex<HashMap<(EthAddress, u64, u64), Listed>>,
+    listed: Mutex<HashMap<(EthAddress, u64, u64, bool), HistoryList>>,
     mined: Mutex<HashMap<TxHash, MinedTx>>,
-}
-
-#[derive(Clone)]
-struct Listed {
-    hashes: Vec<TxHash>,
-    complete: bool,
 }
 
 impl PeerHistory {
@@ -87,32 +84,20 @@ impl PeerHistory {
         &self,
         screener: &dyn AddressScreener,
         address: &EthAddress,
-        from: u64,
-        to: u64,
+        span: HistorySpan,
         limit: usize,
-    ) -> Result<Listed, io::Error> {
-        let key = (*address, from, to);
+    ) -> Result<HistoryList, io::Error> {
+        let key = (*address, span.from_time, span.to_time, span.oldest_first);
         if let Some(known) = self.listed.lock().await.get(&key) {
             return Ok(known.clone());
         }
-        let until = to.saturating_add(1).saturating_mul(1_000);
-        let found = screener
-            .activity(address, Some(until), limit.saturating_mul(EVENTS_PER_TX))
+        let mut found = screener
+            .history(address, span, limit)
             .await
             .map_err(|error| io::Error::other(error.to_string()))?;
-        let reached = found.cutoff_ms.is_none_or(|cutoff| cutoff / 1_000 < from);
-        let mut seen: HashSet<TxHash> = HashSet::new();
-        let mut hashes: Vec<TxHash> = found
-            .events
-            .iter()
-            .filter(|event| (from..=to).contains(&(event.timestamp_ms / 1_000)))
-            .map(|event| event.tx_hash)
-            .filter(|hash| seen.insert(*hash))
-            .collect();
-        let complete = reached && hashes.len() <= limit;
-        hashes.truncate(limit);
-        let found = Listed { hashes, complete };
-        if settled(to) {
+        found.complete &= found.hashes.len() <= limit;
+        found.hashes.truncate(limit);
+        if settled(span.to_time) {
             let mut listed = self.listed.lock().await;
             if listed.len() >= MOST_LISTS {
                 listed.clear();
@@ -126,14 +111,13 @@ impl PeerHistory {
         &self,
         screener: &dyn AddressScreener,
         address: &EthAddress,
-        from: u64,
-        to: u64,
+        span: HistorySpan,
         limit: usize,
     ) -> Result<HistoryPage, io::Error> {
-        let Listed {
+        let HistoryList {
             hashes,
             mut complete,
-        } = self.list(screener, address, from, to, limit).await?;
+        } = self.list(screener, address, span, limit).await?;
         let mut txs: Vec<MinedTx> = Vec::with_capacity(hashes.len());
         let mut wanted = Vec::new();
         {
@@ -180,25 +164,27 @@ impl AddressHistory for PeerHistory {
     async fn txs(
         &self,
         address: &EthAddress,
-        from_time: u64,
-        to_time: u64,
+        span: HistorySpan,
         limit: usize,
     ) -> Result<HistoryPage, io::Error> {
         if let Some(index) = &self.index
-            && let Some(span) = self.indexed(index.as_ref(), from_time, to_time).await
+            && let Some(blocks) = self
+                .indexed(index.as_ref(), span.from_time, span.to_time)
+                .await
         {
             let mut txs = index
-                .txs_touching(&[*address], span, limit.saturating_add(1))
+                .txs_touching(&[*address], blocks, MOST_INDEXED.max(limit))
                 .await?;
             let complete = txs.len() <= limit;
+            txs.sort_by_key(|mined| mined.tx().timestamp());
+            if !span.oldest_first {
+                txs.reverse();
+            }
             txs.truncate(limit);
             return Ok(HistoryPage { txs, complete });
         }
         match &self.screener {
-            Some(screener) => {
-                self.screened(screener.as_ref(), address, from_time, to_time, limit)
-                    .await
-            }
+            Some(screener) => self.screened(screener.as_ref(), address, span, limit).await,
             None => Err(io::Error::other(
                 "neither an index nor an address history covers this window",
             )),

@@ -1,0 +1,413 @@
+{
+ "nodes": [
+  {
+   "address": "0xfa82a8017c3299d2d2e54f50c6921c2d5cc9f986",
+   "labels": [],
+   "depth": 0,
+   "root": true,
+   "expanded": true,
+   "kind": "eoa"
+  },
+  {
+   "address": "0x5c7bcd6e7de5423a257d81b442095a1a6ced35c5",
+   "labels": [],
+   "depth": 1,
+   "root": false,
+   "expanded": false,
+   "kind": "contract"
+  }
+ ],
+ "edges": [
+  {
+   "tx_hash": "0xfa2f9bd8f022a475adb78a96c61365d41c514d8194ccf4a9f1c0356c50c3ffef",
+   "block_number": 26743676,
+   "timestamp": 1798640459,
+   "succeeded": true,
+   "kind": "contract_interaction",
+   "interactor": "0xfa82a8017c3299d2d2e54f50c6921c2d5cc9f986",
+   "contract_address": "0x5c7bcd6e7de5423a257d81b442095a1a6ced35c5",
+   "action": {
+    "kind": "erc20_transfer",
+    "token": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+    "from": "0xfa82a8017c3299d2d2e54f50c6921c2d5cc9f986",
+    "to": "0x5c7bcd6e7de5423a257d81b442095a1a6ced35c5",
+    "amount": "35000000000",
+    "token_name": "USDT",
+    "decimals": 6
+   }
+  }
+ ],
+ "tags": [],
+ "swaps": [],
+ "span": {
+  "from_block": 26743673,
+  "to_block": 26743679,
+  "block_count": 7
+ },
+ "filled_from_rpc": [],
+ "truncated": false,
+ "inner_unknown": 1,
+ "peers": [
+  {
+   "chain_id": 728126428,
+   "graph": {
+    "nodes": [
+     {
+      "address": "0xfb9a73e036cdd0a168c43b53b1a6118213c30fa1",
+      "labels": [],
+      "depth": 1,
+      "root": false,
+      "expanded": true,
+      "kind": "eoa"
+     },
+     {
+      "address": "0x4b42ffbff684f7e045b8efd224f8585a16d5049f",
+      "labels": [],
+      "depth": 2,
+      "root": false,
+      "expanded": false,
+      "kind": "contract"
+     }
+    ],
+    "edges": [
+     {
+      "tx_hash": "0x1f7fa84c5ab9095f3dada670d5275ad320c98d445e62fedd6385149617aa56d1",
+      "block_number": 89321781,
+      "timestamp": 1798640490,
+      "succeeded": true,
+      "kind": "contract_interaction",
+      "interactor": "0x9eda5dc14c9e98c733a8c80d961942b8df7b5669",
+      "contract_address": "0x4b42ffbff684f7e045b8efd224f8585a16d5049f",
+      "action": {
+       "kind": "erc20_transfer",
+       "token": "0xa614f803b6fd780986a42c78ec9c7f77e6ded13c",
+       "from": "0x4b42ffbff684f7e045b8efd224f8585a16d5049f",
+       "to": "0xfb9a73e036cdd0a168c43b53b1a6118213c30fa1",
+       "amount": "34990776885",
+       "token_name": "USDT",
+       "decimals": 6
+      }
+     }
+    ],
+    "tags": [],
+    "swaps": [],
+    "span": {
+     "from_block": 26743673,
+     "to_block": 26743679,
+     "block_count": 7
+    },
+    "filled_from_rpc": [],
+    "truncated": false,
+    "inner_unknown": 0
+   }
+  }
+ ],
+ "crossings": [
+  {
+   "node": "bridge:across:0x032a9af3284052a10177ed5310859011213cd1fdcb3e2c98dc82bdc55905db64",
+   "protocol": "across",
+   "name": "Across",
+   "id": "0x032a9af3284052a10177ed5310859011213cd1fdcb3e2c98dc82bdc55905db64",
+   "side": "departure",
+   "network": "TRON",
+   "network_chain": 728126428,
+   "recipient": "TYuZdmP51jWZdPvzHrSqmnjfJSYLPCqViw",
+   "status": "linked",
+   "near": {
+    "chain_id": 1,
+    "tx_hash": "0xfa2f9bd8f022a475adb78a96c61365d41c514d8194ccf4a9f1c0356c50c3ffef",
+    "timestamp": 1798640459,
+    "contract": "0x5c7bcd6e7de5423a257d81b442095a1a6ced35c5",
+    "party": "0xfa82a8017c3299d2d2e54f50c6921c2d5cc9f986",
+    "token": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+    "amount": "35000000000"
+   },
+   "far": {
+    "chain_id": 728126428,
+    "tx_hash": "0x1f7fa84c5ab9095f3dada670d5275ad320c98d445e62fedd6385149617aa56d1",
+    "timestamp": 1798640490,
+    "contract": "TTbCVPfUZmPhrB9sYC8GKgGBQQEdZovkmS",
+    "party": "TYuZdmP51jWZdPvzHrSqmnjfJSYLPCqViw",
+    "token": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+    "amount": "34990776885"
+   },
+   "source": {
+    "kind": "heuristic",
+    "name": "bridge_order_id",
+    "version": 1
+   }
+  }
+ ],
+ "taint": {
+  "policy": "haircut",
+  "direction": "forward",
+  "min_share_bps": 100,
+  "seeds": [
+   "0xfa82a8017c3299d2d2e54f50c6921c2d5cc9f986"
+  ],
+  "sinks": [],
+  "transit": [],
+  "flows": [
+   {
+    "chain_id": 1,
+    "tx_hash": "0xfa2f9bd8f022a475adb78a96c61365d41c514d8194ccf4a9f1c0356c50c3ffef",
+    "block_number": 26743676,
+    "timestamp": 1798640459,
+    "slot": 0,
+    "kind": "transfer",
+    "asset": {
+     "chain_id": 1,
+     "kind": "token",
+     "id": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+    },
+    "from": "0xfa82a8017c3299d2d2e54f50c6921c2d5cc9f986",
+    "to": "bridge:across:0x032a9af3284052a10177ed5310859011213cd1fdcb3e2c98dc82bdc55905db64",
+    "amount": "35000000000",
+    "tainted": "35000000000",
+    "share_bps": 10000,
+    "source": null,
+    "direction": "forward"
+   },
+   {
+    "chain_id": 728126428,
+    "tx_hash": "0x1f7fa84c5ab9095f3dada670d5275ad320c98d445e62fedd6385149617aa56d1",
+    "block_number": 89321781,
+    "timestamp": 1798640490,
+    "slot": 0,
+    "kind": "transfer",
+    "asset": {
+     "chain_id": 728126428,
+     "kind": "token",
+     "id": "0xa614f803b6fd780986a42c78ec9c7f77e6ded13c"
+    },
+    "from": "bridge:across:0x032a9af3284052a10177ed5310859011213cd1fdcb3e2c98dc82bdc55905db64",
+    "to": "728126428:0xfb9a73e036cdd0a168c43b53b1a6118213c30fa1",
+    "amount": "34990776885",
+    "tainted": "34990776885",
+    "share_bps": 10000,
+    "source": null,
+    "direction": "forward"
+   }
+  ],
+  "holdings": [
+   {
+    "address": "0xfa82a8017c3299d2d2e54f50c6921c2d5cc9f986",
+    "asset": {
+     "chain_id": 1,
+     "kind": "token",
+     "id": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+    },
+    "total": "350",
+    "tainted": "350"
+   },
+   {
+    "address": "728126428:0xfb9a73e036cdd0a168c43b53b1a6118213c30fa1",
+    "asset": {
+     "chain_id": 728126428,
+     "kind": "token",
+     "id": "0xa614f803b6fd780986a42c78ec9c7f77e6ded13c"
+    },
+    "total": "262844105755",
+    "tainted": "34990776885"
+   }
+  ],
+  "origins": [],
+  "received": [],
+  "origins_considered": 0,
+  "risk": {
+   "method": "haircut",
+   "seeds": [
+    "0xfa82a8017c3299d2d2e54f50c6921c2d5cc9f986"
+   ],
+   "exposures": [
+    {
+     "direction": "forward",
+     "method": "haircut",
+     "asset": {
+      "chain_id": 1,
+      "kind": "token",
+      "id": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+     },
+     "total": "350",
+     "unattributed": "0",
+     "categories": [
+      {
+       "category": "unlabeled",
+       "risk": "none",
+       "amount": "350",
+       "share_bps": 10000,
+       "direct": "350",
+       "nearest": 0,
+       "addresses": 1
+      }
+     ],
+     "rows": [
+      {
+       "address": "0xfa82a8017c3299d2d2e54f50c6921c2d5cc9f986",
+       "standing": "held",
+       "amount": "350",
+       "share_bps": 10000,
+       "hops": 0,
+       "first": null,
+       "last": null
+      }
+     ],
+     "rows_total": 1
+    },
+    {
+     "direction": "forward",
+     "method": "haircut",
+     "asset": {
+      "chain_id": 728126428,
+      "kind": "token",
+      "id": "0xa614f803b6fd780986a42c78ec9c7f77e6ded13c"
+     },
+     "total": "34990776885",
+     "unattributed": "0",
+     "categories": [
+      {
+       "category": "unlabeled",
+       "risk": "none",
+       "amount": "34990776885",
+       "share_bps": 10000,
+       "direct": "34990776885",
+       "nearest": 1,
+       "addresses": 1
+      }
+     ],
+     "rows": [
+      {
+       "address": "728126428:0xfb9a73e036cdd0a168c43b53b1a6118213c30fa1",
+       "standing": "held",
+       "amount": "34990776885",
+       "share_bps": 10000,
+       "hops": 1,
+       "first": 1798640490,
+       "last": 1798640490
+      }
+     ],
+     "rows_total": 1
+    }
+   ],
+   "compared": [],
+   "marks": [],
+   "verdicts": [],
+   "rule_set": {
+    "id": null,
+    "name": "standard",
+    "version": 1,
+    "rules": [
+     {
+      "id": "sanctions_direct",
+      "title": "Direct dealings with a sanctioned address",
+      "categories": [
+       "sanctioned_entity"
+      ],
+      "min_risk": null,
+      "direction": "any",
+      "max_hops": 1,
+      "min_share_bps": 0,
+      "verdict": "severe"
+     },
+     {
+      "id": "sanctions_indirect",
+      "title": "Sanctioned address further along the trace",
+      "categories": [
+       "sanctioned_entity"
+      ],
+      "min_risk": null,
+      "direction": "any",
+      "max_hops": null,
+      "min_share_bps": 0,
+      "verdict": "high"
+     },
+     {
+      "id": "issuer_frozen",
+      "title": "Address frozen by the token issuer",
+      "categories": [
+       "issuer_frozen"
+      ],
+      "min_risk": null,
+      "direction": "any",
+      "max_hops": null,
+      "min_share_bps": 0,
+      "verdict": "high"
+     },
+     {
+      "id": "illicit_direct",
+      "title": "Direct dealings with an illicit address",
+      "categories": [
+       "illicit",
+       "scam",
+       "stolen_funds",
+       "ransomware",
+       "darknet_market"
+      ],
+      "min_risk": null,
+      "direction": "any",
+      "max_hops": 1,
+      "min_share_bps": 0,
+      "verdict": "high"
+     },
+     {
+      "id": "illicit_share",
+      "title": "At least 5% linked to illicit addresses",
+      "categories": [
+       "illicit",
+       "scam",
+       "stolen_funds",
+       "ransomware",
+       "darknet_market"
+      ],
+      "min_risk": null,
+      "direction": "any",
+      "max_hops": null,
+      "min_share_bps": 500,
+      "verdict": "high"
+     },
+     {
+      "id": "mixer_near",
+      "title": "At least 5% through a mixer within three hops",
+      "categories": [
+       "mixer"
+      ],
+      "min_risk": null,
+      "direction": "any",
+      "max_hops": 3,
+      "min_share_bps": 500,
+      "verdict": "high"
+     },
+     {
+      "id": "mixer_any",
+      "title": "A mixer on the trace",
+      "categories": [
+       "mixer"
+      ],
+      "min_risk": null,
+      "direction": "any",
+      "max_hops": null,
+      "min_share_bps": 0,
+      "verdict": "medium"
+     },
+     {
+      "id": "high_risk_services",
+      "title": "At least 25% through gambling or P2P exchange",
+      "categories": [
+       "gambling",
+       "p2p_exchange"
+      ],
+      "min_risk": null,
+      "direction": "any",
+      "max_hops": null,
+      "min_share_bps": 2500,
+      "verdict": "medium"
+     }
+    ],
+    "owner": null,
+    "created_at": null
+   },
+   "unopened": [],
+   "gapped": false
+  }
+ }
+}

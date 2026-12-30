@@ -2,7 +2,8 @@ use std::{
     collections::HashMap,
     io,
     str::FromStr,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 
 use alloy_primitives::{B256, Bytes, TxHash, U256};
@@ -38,6 +39,8 @@ pub const TRON_TESTNETS: [u64; 2] = [TRON_NILE, TRON_SHASTA];
 const BLOCKS_IN_FLIGHT: usize = 4;
 const BLOCK_WITH_INNER_CALLS: u64 = 87_792_269;
 const INNER_SOURCE: &str = "tron_node.internal_transactions";
+const PROVEN_WAIT: Duration = Duration::from_secs(8);
+const MOST_TOLD: usize = 20_000;
 const INNER_CALLS: &str = "internal_transactions";
 const SUCCESS: &str = "SUCCESS";
 const REVERT_PREFIX: &str = "REVERT";
@@ -114,6 +117,7 @@ pub struct TronTxSource {
     pool: Arc<RpcPool>,
     assets: Mutex<HashMap<String, IssuedAsset>>,
     archive: Option<ClickhouseTxRepository>,
+    told: Mutex<HashMap<TxHash, Vec<NativeMove>>>,
 }
 
 impl TronTxSource {
@@ -122,6 +126,7 @@ impl TronTxSource {
             pool,
             assets: Mutex::new(HashMap::new()),
             archive: None,
+            told: Mutex::new(HashMap::new()),
         }
     }
 
@@ -216,6 +221,45 @@ impl TronTxSource {
         }
 
         Ok((mined, inner))
+    }
+
+    async fn proven_info(&self, body: &Value) -> Option<Value> {
+        let probe = json!({ "value": KNOWN_INNER_CALLS });
+        let asked = self.pool.post_json_proven(
+            INNER_CALLS,
+            "wallet/gettransactioninfobyid",
+            body,
+            &probe,
+            |answer| answer.get("id").is_some(),
+            |answer| answer[INNER_CALLS].is_array(),
+        );
+        match tokio::time::timeout(PROVEN_WAIT, asked).await {
+            Ok(Ok(info)) => Some(info),
+            Ok(Err(error)) => {
+                tracing::debug!("no node told a transaction with its inner calls: {error}");
+                None
+            }
+            Err(_) => None,
+        }
+    }
+
+    async fn info_of(&self, hash: &TxHash, body: &Value) -> io::Result<Value> {
+        let Some(info) = self.proven_info(body).await else {
+            return self
+                .pool
+                .post_json("wallet/gettransactioninfobyid", body, Value::is_object)
+                .await;
+        };
+        if info["result"] != "FAILED"
+            && let Ok(moves) = native_moves(&info)
+        {
+            let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+            if told.len() >= MOST_TOLD {
+                told.clear();
+            }
+            told.insert(*hash, moves);
+        }
+        Ok(info)
     }
 
     async fn json_rpc(&self, method: &str, params: Value) -> io::Result<Value> {
@@ -638,8 +682,7 @@ impl EthRpcSource for TronTxSource {
         let (tx, info) = futures::future::try_join(
             self.pool
                 .post_json("wallet/gettransactionbyid", &body, Value::is_object),
-            self.pool
-                .post_json("wallet/gettransactioninfobyid", &body, Value::is_object),
+            self.info_of(hash, &body),
         )
         .await?;
         let (Some(_), Some(block)) = (tx.get("txID"), info["blockNumber"].as_u64()) else {
@@ -688,6 +731,14 @@ impl EthRpcSource for TronTxSource {
         Ok(answer["block_header"]["raw_data"]["timestamp"]
             .as_u64()
             .map(|time| time / 1_000))
+    }
+
+    fn told_moves(&self, tx: &TxHash) -> Option<Vec<NativeMove>> {
+        self.told
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(tx)
+            .cloned()
     }
 
     fn tells_moves_by_block(&self) -> bool {

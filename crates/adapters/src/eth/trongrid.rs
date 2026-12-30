@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use application::eth::ports::{AddressScreener, ScreenedActivity, ScreenerError};
+use application::eth::ports::{
+    AddressScreener, HistoryList, HistorySpan, ScreenedActivity, ScreenerError,
+};
 use domain::eth::{ActivityEvent, ActivityToken, BlockAnchor, EthAddress, estimate_block};
 use futures::StreamExt;
 use reqwest::{StatusCode, Url};
@@ -8,7 +10,8 @@ use serde_json::{Value, json};
 
 use crate::eth::{
     screening::{
-        Attempt, Listing, covered, refused, sides, token_amount, tx_hash, unreachable, with_retries,
+        Attempt, Listing, covered, history_of, refused, sides, token_amount, tx_hash, unreachable,
+        with_retries,
     },
     tron::{
         AMOUNT_FIELDS, COUNTERPARTY_FIELDS, TRON_MAINNET, TRON_NILE, TRON_SHASTA, number, text,
@@ -147,7 +150,9 @@ impl TronGridScreener {
     async fn pages(
         &self,
         path: &str,
+        since_ms: Option<u64>,
         until_ms: Option<u64>,
+        oldest_first: bool,
         max_events: usize,
     ) -> Result<Listing, ScreenerError> {
         let url = self.url(path)?;
@@ -158,8 +163,19 @@ impl TronGridScreener {
             let mut query: Vec<(&str, String)> = vec![
                 ("limit", PAGE_SIZE.to_string()),
                 ("only_confirmed", "true".to_owned()),
-                ("order_by", "block_timestamp,desc".to_owned()),
+                (
+                    "order_by",
+                    if oldest_first {
+                        "block_timestamp,asc"
+                    } else {
+                        "block_timestamp,desc"
+                    }
+                    .to_owned(),
+                ),
             ];
+            if let Some(since) = since_ms {
+                query.push(("min_timestamp", since.to_string()));
+            }
             if let Some(until) = until_ms {
                 query.push(("max_timestamp", until.to_string()));
             }
@@ -317,8 +333,8 @@ impl AddressScreener for TronGridScreener {
         let token_path = format!("v1/accounts/{account}/transactions/trc20");
 
         let (native, tokens, head) = futures::future::try_join3(
-            self.pages(&native_path, until_ms, max_events),
-            self.pages(&token_path, until_ms, max_events),
+            self.pages(&native_path, None, until_ms, false, max_events),
+            self.pages(&token_path, None, until_ms, false, max_events),
             self.head(),
         )
         .await?;
@@ -351,6 +367,34 @@ impl AddressScreener for TronGridScreener {
             anchors,
             cutoff_ms,
         })
+    }
+
+    async fn history(
+        &self,
+        address: &EthAddress,
+        span: HistorySpan,
+        max_txs: usize,
+    ) -> Result<HistoryList, ScreenerError> {
+        let account = address.tron_base58();
+        let native_path = format!("v1/accounts/{account}/transactions");
+        let token_path = format!("v1/accounts/{account}/transactions/trc20");
+        let since = Some(span.from_time.saturating_mul(1_000));
+        let until = Some(span.to_time.saturating_mul(1_000).saturating_add(999));
+        let (native, tokens) = futures::future::try_join(
+            self.pages(&native_path, since, until, span.oldest_first, max_txs),
+            self.pages(&token_path, since, until, span.oldest_first, max_txs),
+        )
+        .await?;
+        Ok(history_of(
+            &[native, tokens],
+            span,
+            |item| {
+                ["txID", "transaction_id", "tx_id"]
+                    .iter()
+                    .find_map(|field| tx_hash(&item[*field]))
+            },
+            |item| item["block_timestamp"].as_u64(),
+        ))
     }
 }
 

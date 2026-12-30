@@ -268,6 +268,10 @@ pub trait EthRpcSource: Send + Sync {
         Ok(None)
     }
 
+    fn told_moves(&self, _tx: &TxHash) -> Option<Vec<NativeMove>> {
+        None
+    }
+
     fn tells_moves_by_block(&self) -> bool {
         false
     }
@@ -365,6 +369,26 @@ pub trait AddressScreener: Send + Sync {
         until_ms: Option<u64>,
         max_events: usize,
     ) -> Result<ScreenedActivity, ScreenerError>;
+
+    async fn history(
+        &self,
+        address: &EthAddress,
+        span: HistorySpan,
+        max_txs: usize,
+    ) -> Result<HistoryList, ScreenerError>;
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct HistorySpan {
+    pub from_time: u64,
+    pub to_time: u64,
+    pub oldest_first: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct HistoryList {
+    pub hashes: Vec<TxHash>,
+    pub complete: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -378,8 +402,7 @@ pub trait AddressHistory: Send + Sync {
     async fn txs(
         &self,
         address: &EthAddress,
-        from_time: u64,
-        to_time: u64,
+        span: HistorySpan,
         limit: usize,
     ) -> Result<HistoryPage, io::Error>;
 }
