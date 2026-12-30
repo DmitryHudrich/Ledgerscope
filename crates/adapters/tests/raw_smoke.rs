@@ -3,6 +3,9 @@ use std::sync::Arc;
 use adapters::eth::{
     ClickhouseTxRepository, ETHEREUM, NodeData, RawArchive, RawBlock, RawFilter, RawSource, RawTx,
 };
+use alloy_primitives::TxHash;
+use application::crossings::{CrossingKey, CrossingStore, Side};
+use domain::chain::CrossingId;
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 
@@ -212,4 +215,40 @@ async fn raw_data_is_backfilled_once_and_read_back() {
         "CREATE"
     );
     assert_eq!(traces[&format!("{:064x}", 21)]["result"]["type"], "CALL");
+}
+
+#[tokio::test]
+async fn a_linked_bridge_crossing_is_kept_and_read_back() {
+    let Ok(url) = std::env::var("LEDGERSCOPE_TEST_CLICKHOUSE_URL") else {
+        return;
+    };
+    let secret =
+        |name: &str, fallback: &str| std::env::var(name).unwrap_or_else(|_| fallback.to_owned());
+    let store = ClickhouseTxRepository::new(
+        Client::new(),
+        Url::parse(&url).unwrap(),
+        format!("ledgerscope_links_test_{}", std::process::id()),
+        secret("LEDGERSCOPE_TEST_CLICKHOUSE_USER", "default"),
+        secret("LEDGERSCOPE_TEST_CLICKHOUSE_PASSWORD", ""),
+    );
+    store.ensure_schema().await.unwrap();
+    store.ensure_schema().await.unwrap();
+    let key = CrossingKey {
+        order: CrossingId {
+            protocol: "across",
+            id: [7; 32],
+        },
+        side: Side::Arrival,
+        chain: ETHEREUM,
+    };
+    assert_eq!(store.known(&key).await.unwrap(), None);
+    let tx = TxHash::from([9; 32]);
+    store.remember(&key, &tx).await.unwrap();
+    store.remember(&key, &tx).await.unwrap();
+    assert_eq!(store.known(&key).await.unwrap(), Some(tx));
+    let other = CrossingKey {
+        side: Side::Departure,
+        ..key
+    };
+    assert_eq!(store.known(&other).await.unwrap(), None);
 }

@@ -20,11 +20,13 @@ const MOST_TXS: usize = 10_000;
 const MOST_LISTS: usize = 5_000;
 const UNCOVERED_FOR: Duration = Duration::from_secs(60);
 
+type Coverage = (Instant, Option<BlockRange>);
+
 pub struct PeerHistory {
     index: Option<Arc<dyn EthTxIndex>>,
     screener: Option<Arc<dyn AddressScreener>>,
     rpc: Arc<dyn EthRpcSource>,
-    windows: Mutex<HashMap<(u64, u64), (Instant, Option<BlockRange>)>>,
+    windows: Mutex<HashMap<(u64, u64), Coverage>>,
     listed: Mutex<HashMap<(EthAddress, u64, u64), Listed>>,
     mined: Mutex<HashMap<TxHash, MinedTx>>,
 }

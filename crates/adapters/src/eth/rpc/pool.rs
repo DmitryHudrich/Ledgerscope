@@ -53,6 +53,24 @@ const LEARN_WAIT: Duration = Duration::from_secs(3);
 const MISPLACED_PENALTY: Duration = Duration::from_millis(1_500);
 const SHALLOW_PENALTY: Duration = Duration::from_secs(5);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
+const LONGEST_ANSWER: Duration = Duration::from_secs(60);
+const QUICK_ANSWER: Duration = Duration::from_secs(6);
+const QUICK_METHODS: [&str; 6] = [
+    "eth_blockNumber",
+    "eth_chainId",
+    "eth_getTransactionByHash",
+    "eth_getTransactionReceipt",
+    "wallet/getblock",
+    "wallet/getnowblock",
+];
+
+fn patience_for(method: &str, requests: usize) -> Duration {
+    if requests == 1 && QUICK_METHODS.contains(&method) {
+        QUICK_ANSWER
+    } else {
+        LONGEST_ANSWER
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {
@@ -1251,7 +1269,15 @@ impl RpcPool {
 
             let permit = node.state.limiter.acquire(requests).await;
             let started = Instant::now();
-            let answer = call(node.clone()).await;
+            let patience = patience_for(method, requests);
+            let answer = match tokio::time::timeout(patience, call(node.clone())).await {
+                Ok(answer) => answer,
+                Err(_) => Err(Failure::Retry(Retry {
+                    kind: RetryKind::Busy,
+                    reason: format!("no answer in {} s", patience.as_secs()),
+                    after: None,
+                })),
+            };
             let shot = Tried {
                 method,
                 requests,

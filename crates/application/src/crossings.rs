@@ -1,4 +1,9 @@
-use std::{collections::HashMap, io, sync::Arc, sync::LazyLock};
+use std::{
+    collections::HashMap,
+    io,
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use alloy_primitives::{B256, TxHash, U256};
 use futures::StreamExt;
@@ -29,6 +34,8 @@ const NEAR_BLOCKS: u64 = 1_000;
 const CLOSE_BLOCKS: u64 = 16;
 const HEAD_SLACK: u64 = 3;
 const MAX_ROUNDS: u32 = 48;
+const HUNG_TIMES: usize = 4;
+const QUICK_ANSWER: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Side {
@@ -345,9 +352,12 @@ impl Hunt {
 }
 
 async fn time_of(rpc: &dyn EthRpcSource, block: u64) -> Result<u64, io::Error> {
-    rpc.block_time(block)
-        .await?
-        .ok_or_else(|| io::Error::other("the node named no block time"))
+    for _ in 0..HUNG_TIMES {
+        if let Ok(answer) = tokio::time::timeout(QUICK_ANSWER, rpc.block_time(block)).await {
+            return answer?.ok_or_else(|| io::Error::other("the node named no block time"));
+        }
+    }
+    Err(io::Error::other("the nodes did not tell a block time"))
 }
 
 fn between(low: (u64, u64), high: (u64, u64), at: u64) -> u64 {
@@ -376,11 +386,10 @@ pub async fn blocks_around(
         let pace = (high.0 - low.0) / high.1.saturating_sub(low.1).max(1) + 1;
         let left = low.1.saturating_sub(at);
         let spacing = high.1.saturating_sub(low.1) / (high.0 - low.0).max(1);
-        back = if spacing > 0 {
-            (left / spacing).saturating_add(NEAR_BLOCKS)
-        } else {
-            left.saturating_mul(pace).saturating_add(NEAR_BLOCKS)
-        };
+        back = left
+            .checked_div(spacing)
+            .unwrap_or_else(|| left.saturating_mul(pace))
+            .saturating_add(NEAR_BLOCKS);
     }
     for round in 0..MAX_ROUNDS {
         if high.0 - low.0 <= CLOSE_BLOCKS || low.1 >= at {

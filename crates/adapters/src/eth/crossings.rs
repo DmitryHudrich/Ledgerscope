@@ -1,4 +1,4 @@
-use std::{io, sync::Arc};
+use std::{io, sync::Arc, time::Duration};
 
 use alloy_primitives::TxHash;
 use application::{
@@ -11,6 +11,7 @@ const FIRST_WINDOW: u64 = 250;
 const WIDEST_WINDOW: u64 = 2_000;
 const NARROWEST_WINDOW: u64 = 40;
 const MAX_QUESTIONS: usize = 40;
+const LONGEST_ANSWER: Duration = Duration::from_secs(8);
 
 pub struct LogCrossings {
     rpc: Arc<dyn EthRpcSource>,
@@ -33,16 +34,16 @@ impl CrossingFinder for LogCrossings {
                 return Ok(Vec::new());
             };
             let ((from_block, to_block), rest) = cut(whole, width, hunt.side);
-            let answer = self
-                .rpc
-                .logs(&LogQuery {
-                    addresses: hunt.contracts.clone(),
-                    events: hunt.events.clone(),
-                    topics: hunt.topics,
-                    from_block,
-                    to_block,
-                })
-                .await;
+            let query = LogQuery {
+                addresses: hunt.contracts.clone(),
+                events: hunt.events.clone(),
+                topics: hunt.topics,
+                from_block,
+                to_block,
+            };
+            let answer = tokio::time::timeout(LONGEST_ANSWER, self.rpc.logs(&query))
+                .await
+                .unwrap_or_else(|_| Err(io::Error::other("the node did not answer in time")));
             let logs = match answer {
                 Ok(Some(logs)) => logs,
                 Ok(None) => return Err(io::Error::other("the node serves no logs")),

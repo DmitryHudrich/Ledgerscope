@@ -111,6 +111,7 @@ mod tests {
 
     use domain::{
         account::UserId,
+        chain::Bucket,
         eth::SourceKind,
         registry::{
             AttributionId, CategoryId, Confidence, EntityId, EntityKind, Method, OperationId, Scope,
@@ -121,10 +122,11 @@ mod tests {
     use crate::{
         eth::{
             exposure::{Exposure, ExposureRow, Standing},
+            marks::BucketMarks,
             rules::{Rule, RuleSet},
-            taint::{Asset, Direction, TaintMethod},
         },
         registry::{Attribution, CategoryRef, Entity, Provenance, Target},
+        taint::{Asset, Direction, TaintMethod},
     };
 
     fn held(role: AddressRole, categories: &[&str]) -> Resolved {
@@ -221,15 +223,16 @@ mod tests {
     #[test]
     fn a_rule_on_exchanges_sees_a_written_down_address() {
         let resolved = held(AddressRole::Deposit, &["exchange"]);
-        let marks = Marks::from([(resolved.address, marks_of(&resolved))]);
+        let bucket = Bucket::of_eth(resolved.chain_id, &resolved.address);
+        let marks = BucketMarks::from([(bucket, marks_of(&resolved))]);
         let exposure = Exposure {
             direction: Direction::Forward,
             method: TaintMethod::Haircut,
-            asset: Asset::Native,
+            asset: Asset::native(1),
             total: U256::from(100),
             unattributed: U256::ZERO,
             rows: vec![ExposureRow {
-                address: resolved.address,
+                address: bucket,
                 standing: Standing::Arrived,
                 amount: U256::from(60),
                 share_bps: 6_000,

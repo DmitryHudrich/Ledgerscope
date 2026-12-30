@@ -326,7 +326,7 @@ fn operation(
                 found.puzzle(
                     Origin::transaction(format!("{fields}.asset_name")),
                     Puzzle::Malformed("asset_name"),
-                    from.clone(),
+                    from,
                     value["asset_name"].to_string(),
                 );
             }
@@ -364,7 +364,7 @@ fn operation(
                 found.puzzle(
                     Origin::receipt(created_path),
                     Puzzle::Malformed("contract_address"),
-                    from.clone(),
+                    from,
                     Value::Null.to_string(),
                 );
             }
@@ -382,7 +382,7 @@ fn operation(
                 found.puzzle(
                     Origin::transaction(path),
                     Puzzle::UnknownOperation,
-                    from.clone(),
+                    from,
                     contract.to_string(),
                 );
             }
@@ -407,7 +407,7 @@ fn operation(
     found.link(
         Origin::transaction(origin),
         link,
-        (from.clone(), to.clone()),
+        (from, to),
         amount,
         outcome,
         detail.clone(),

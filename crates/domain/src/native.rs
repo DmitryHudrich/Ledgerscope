@@ -466,7 +466,7 @@ impl NativeGraph {
             if !counted.insert(bucket) {
                 continue;
             }
-            match self.known.entry(bucket.clone()) {
+            match self.known.entry(*bucket) {
                 Entry::Occupied(slot) => {
                     if let Some(node) = self.nodes.get_mut(*slot.get()) {
                         node.transactions += 1;
@@ -475,14 +475,14 @@ impl NativeGraph {
                 Entry::Vacant(slot) => {
                     slot.insert(self.nodes.len());
                     self.nodes.push(NativeNode {
-                        bucket: bucket.clone(),
+                        bucket: *bucket,
                         transactions: 1,
                     });
                 }
             }
         }
         self.entries += transaction.entries();
-        self.taken.insert(transaction.tx.clone());
+        self.taken.insert(transaction.tx);
         self.transactions.push(transaction);
         Ok(())
     }

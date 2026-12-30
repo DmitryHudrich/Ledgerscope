@@ -152,7 +152,7 @@ fn own_call(
         found.puzzle(
             Origin::transaction("tx.value"),
             Puzzle::Malformed("value"),
-            from.clone(),
+            from,
             tx["value"].to_string(),
         );
     }
@@ -179,7 +179,7 @@ fn own_call(
             found.puzzle(
                 Origin::receipt("receipt.contractAddress"),
                 Puzzle::Malformed("contractAddress"),
-                from.clone(),
+                from,
                 Value::Null.to_string(),
             );
         }
@@ -385,7 +385,7 @@ fn inner_call(
         found.puzzle(
             origin(),
             Puzzle::Malformed(field),
-            from.clone().or_else(|| to.clone()),
+            from.or_else(|| to),
             alone(call),
         );
     }
