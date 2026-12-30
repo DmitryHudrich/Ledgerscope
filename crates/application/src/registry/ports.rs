@@ -190,7 +190,11 @@ pub trait IdentityStore: Send + Sync {
 
     async fn retire_field(&self, id: FieldId, now: OffsetDateTime) -> Result<(), io::Error>;
 
-    async fn facts(&self, entity: EntityId, visible: &Visibility) -> Result<Vec<Fact>, io::Error>;
+    async fn facts_of(
+        &self,
+        entities: &[EntityId],
+        visible: &Visibility,
+    ) -> Result<Vec<Fact>, io::Error>;
 
     async fn fact(&self, id: FactId, visible: &Visibility) -> Result<Option<Fact>, io::Error>;
 
@@ -200,18 +204,22 @@ pub trait IdentityStore: Send + Sync {
 
     async fn unknown_facts(&self, visible: &Visibility, key: &str) -> Result<Vec<Fact>, io::Error>;
 
-    async fn adopt_fact(&self, id: FactId, field: FieldId, value: &str) -> Result<(), io::Error>;
-
-    async fn retire_fact(
+    async fn adopt_facts(
         &self,
-        id: FactId,
+        field: FieldId,
+        facts: &[(FactId, String)],
+    ) -> Result<(), io::Error>;
+
+    async fn retire_facts(
+        &self,
+        ids: &[FactId],
         by: UserId,
         now: OffsetDateTime,
     ) -> Result<(), io::Error>;
 
-    async fn relations(
+    async fn relations_of(
         &self,
-        entity: EntityId,
+        entities: &[EntityId],
         visible: &Visibility,
     ) -> Result<Vec<Relation>, io::Error>;
 
@@ -259,6 +267,13 @@ pub trait ApiKeyStore: Send + Sync {
         user: UserId,
         now: OffsetDateTime,
     ) -> Result<bool, io::Error>;
+
+    async fn revoke_named(
+        &self,
+        name: &str,
+        user: UserId,
+        now: OffsetDateTime,
+    ) -> Result<u64, io::Error>;
 
     async fn by_key_digest(
         &self,

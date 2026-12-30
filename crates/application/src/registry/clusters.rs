@@ -1,4 +1,7 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use serde_json::json;
 use time::OffsetDateTime;
@@ -150,10 +153,22 @@ impl ClusterService {
             return Err(AccountError::invalid("a merge takes at least two clusters"));
         }
 
-        let mut clusters = Vec::with_capacity(ids.len());
-        for id in &ids {
-            clusters.push(self.live(&viewer, *id).await?);
-        }
+        let mut found: HashMap<ClusterId, Cluster> = self
+            .clusters
+            .clusters(&ids, &viewer.visibility())
+            .await?
+            .into_iter()
+            .map(|cluster| (cluster.id, cluster))
+            .collect();
+        let clusters = ids
+            .iter()
+            .map(|id| {
+                found
+                    .remove(id)
+                    .ok_or(AccountError::NotFound("cluster"))
+                    .and_then(alive)
+            })
+            .collect::<Result<Vec<Cluster>, AccountError>>()?;
         let first = &clusters[0];
         if clusters
             .iter()
@@ -275,14 +290,18 @@ impl ClusterService {
     }
 
     async fn live(&self, viewer: &Viewer, id: ClusterId) -> Result<Cluster, AccountError> {
-        let cluster = self.visible(viewer, id).await?;
-        match cluster.merged_into {
-            _ if cluster.retired_at.is_none() => Ok(cluster),
-            Some(into) => Err(AccountError::Conflict(format!(
-                "cluster {id} was merged into {into}"
-            ))),
-            None => Err(AccountError::Conflict(format!("cluster {id} is retired"))),
-        }
+        alive(self.visible(viewer, id).await?)
+    }
+}
+
+fn alive(cluster: Cluster) -> Result<Cluster, AccountError> {
+    let id = cluster.id;
+    match cluster.merged_into {
+        _ if cluster.retired_at.is_none() => Ok(cluster),
+        Some(into) => Err(AccountError::Conflict(format!(
+            "cluster {id} was merged into {into}"
+        ))),
+        None => Err(AccountError::Conflict(format!("cluster {id} is retired"))),
     }
 }
 

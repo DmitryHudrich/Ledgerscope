@@ -220,7 +220,7 @@ impl IdentityService {
             None => bounded_text("value", &new.value, 1, MAX_UNKNOWN_VALUE)?,
         };
 
-        let existing = self.identity.facts(entity.id, &visible).await?;
+        let existing = self.identity.facts_of(&[entity.id], &visible).await?;
         let same_field = existing
             .iter()
             .filter(|fact| fact.field_key == key.as_str() && fact.scope == scope);
@@ -286,7 +286,8 @@ impl IdentityService {
             .identity
             .unknown_facts(&viewer.visibility(), key.as_str())
             .await?;
-        let mut adopted = Adopted::default();
+        let mut left = 0;
+        let mut taken = Vec::new();
         for fact in facts {
             let writable = viewer.writable(fact.scope).is_ok();
             let value = fact
@@ -295,13 +296,16 @@ impl IdentityService {
                 .map(|raw| normalize_fact(field.kind, &field.options, raw));
             match value {
                 Some(Ok(value)) if writable && fact.scope.can_reference(field.scope) => {
-                    self.identity.adopt_fact(fact.id, field.id, &value).await?;
-                    adopted.adopted += 1;
+                    taken.push((fact.id, value));
                 }
-                _ => adopted.left += 1,
+                _ => left += 1,
             }
         }
-        Ok(adopted)
+        self.identity.adopt_facts(field.id, &taken).await?;
+        Ok(Adopted {
+            adopted: taken.len() as u64,
+            left,
+        })
     }
 
     pub async fn retire_unknown(&self, actor: &Actor, key: &str) -> Result<u64, AccountError> {
@@ -311,17 +315,15 @@ impl IdentityService {
             .identity
             .unknown_facts(&viewer.visibility(), key.as_str())
             .await?;
-        let now = OffsetDateTime::now_utc();
-        let mut retired = 0;
-        for fact in facts {
-            if viewer.writable(fact.scope).is_ok() {
-                self.identity
-                    .retire_fact(fact.id, actor.user.id, now)
-                    .await?;
-                retired += 1;
-            }
-        }
-        Ok(retired)
+        let retired: Vec<FactId> = facts
+            .iter()
+            .filter(|fact| viewer.writable(fact.scope).is_ok())
+            .map(|fact| fact.id)
+            .collect();
+        self.identity
+            .retire_facts(&retired, actor.user.id, OffsetDateTime::now_utc())
+            .await?;
+        Ok(retired.len() as u64)
     }
 
     pub async fn retire_fact(
@@ -340,7 +342,7 @@ impl IdentityService {
         viewer.writable(fact.scope)?;
         Ok(self
             .identity
-            .retire_fact(id, actor.user.id, OffsetDateTime::now_utc())
+            .retire_facts(&[id], actor.user.id, OffsetDateTime::now_utc())
             .await?)
     }
 
@@ -402,12 +404,13 @@ impl IdentityService {
             )));
         }
         let visible = viewer.visibility();
-        let mut known = HashSet::new();
-        for entity in [new.from_entity, new.to_entity] {
-            for fact in self.identity.facts(entity, &visible).await? {
-                known.insert(fact.id);
-            }
-        }
+        let known: HashSet<FactId> = self
+            .identity
+            .facts_of(&[new.from_entity, new.to_entity], &visible)
+            .await?
+            .into_iter()
+            .map(|fact| fact.id)
+            .collect();
         let mut out = Vec::new();
         for id in &new.facts {
             if !known.contains(id) {

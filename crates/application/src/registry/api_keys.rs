@@ -96,12 +96,9 @@ impl ApiKeyService {
         source_kind: SourceKind,
     ) -> Result<MintedKey, AccountError> {
         let name = KeyName::parse(name)?.into_inner();
-        let now = OffsetDateTime::now_utc();
-        for key in self.keys.keys(user.id).await? {
-            if key.revoked_at.is_none() && key.name == name {
-                self.keys.revoke_key(key.id, user.id, now).await?;
-            }
-        }
+        self.keys
+            .revoke_named(&name, user.id, OffsetDateTime::now_utc())
+            .await?;
         self.create(user, &name, scope, source_kind).await
     }
 

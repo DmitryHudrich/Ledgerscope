@@ -76,6 +76,23 @@ impl ApiKeyStore for PgRegistry {
         Ok(done > 0)
     }
 
+    async fn revoke_named(
+        &self,
+        name: &str,
+        user: UserId,
+        now: OffsetDateTime,
+    ) -> Result<u64, io::Error> {
+        sqlx::query(
+            "update api_keys set revoked_at = $3 \
+             where name = $1 and user_id = $2 and revoked_at is null",
+        )
+        .bind(name)
+        .bind(user.uuid())
+        .bind(now)
+        .run(&self.pool)
+        .await
+    }
+
     async fn by_key_digest(
         &self,
         digest: &[u8],

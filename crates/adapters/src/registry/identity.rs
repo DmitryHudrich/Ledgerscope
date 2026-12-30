@@ -17,7 +17,7 @@ use crate::{
         QueryExt, RowExt, corrupt,
         scope::{scope_columns, scope_of, seen, seen_shared, viewer_teams, viewer_user},
     },
-    registry::{PgRegistry, provenance_of},
+    registry::{PgRegistry, provenance_of, uuids},
 };
 
 const FIELD_SELECT: &str = "select f.id, f.owner_user_id, f.owner_team_id, f.canvas_id, f.case_id, f.key, f.label, f.kind, \
@@ -207,16 +207,23 @@ impl IdentityStore for PgRegistry {
         Ok(())
     }
 
-    async fn facts(&self, entity: EntityId, visible: &Visibility) -> Result<Vec<Fact>, io::Error> {
+    async fn facts_of(
+        &self,
+        entities: &[EntityId],
+        visible: &Visibility,
+    ) -> Result<Vec<Fact>, io::Error> {
+        if entities.is_empty() {
+            return Ok(Vec::new());
+        }
         sqlx::query(AssertSqlSafe(format!(
-            "{FACT_SELECT} where x.entity_id = $3 and x.retired_at is null and {} \
+            "{FACT_SELECT} where x.entity_id = any($3) and x.retired_at is null and {} \
              order by coalesce(f.position, 2147483647), x.field_key, x.confidence desc, \
              x.created_at",
             seen_shared("x", 1, 2)
         )))
         .bind(viewer_user(visible))
         .bind(viewer_teams(visible))
-        .bind(entity.uuid())
+        .bind(uuids(entities, EntityId::uuid))
         .fetch_rows(&self.pool, fact_of)
         .await
     }
@@ -295,30 +302,42 @@ impl IdentityStore for PgRegistry {
         .await
     }
 
-    async fn adopt_fact(&self, id: FactId, field: FieldId, value: &str) -> Result<(), io::Error> {
+    async fn adopt_facts(
+        &self,
+        field: FieldId,
+        facts: &[(FactId, String)],
+    ) -> Result<(), io::Error> {
+        if facts.is_empty() {
+            return Ok(());
+        }
+        let values: Vec<&str> = facts.iter().map(|(_, value)| value.as_str()).collect();
         sqlx::query(
-            "update identity_facts set field_id = $2, value = $3 \
-             where id = $1 and retired_at is null",
+            "update identity_facts x set field_id = $1, value = t.value \
+             from unnest($2::uuid[], $3::text[]) as t (id, value) \
+             where x.id = t.id and x.retired_at is null",
         )
-        .bind(id.uuid())
         .bind(field.uuid())
-        .bind(value)
+        .bind(uuids(facts, |(id, _)| id.uuid()))
+        .bind(values)
         .run(&self.pool)
         .await?;
         Ok(())
     }
 
-    async fn retire_fact(
+    async fn retire_facts(
         &self,
-        id: FactId,
+        ids: &[FactId],
         by: UserId,
         now: OffsetDateTime,
     ) -> Result<(), io::Error> {
+        if ids.is_empty() {
+            return Ok(());
+        }
         sqlx::query(
             "update identity_facts set retired_at = $3, retired_by = $2 \
-             where id = $1 and retired_at is null",
+             where id = any($1) and retired_at is null",
         )
-        .bind(id.uuid())
+        .bind(uuids(ids, FactId::uuid))
         .bind(by.uuid())
         .bind(now)
         .run(&self.pool)
@@ -326,19 +345,22 @@ impl IdentityStore for PgRegistry {
         Ok(())
     }
 
-    async fn relations(
+    async fn relations_of(
         &self,
-        entity: EntityId,
+        entities: &[EntityId],
         visible: &Visibility,
     ) -> Result<Vec<Relation>, io::Error> {
+        if entities.is_empty() {
+            return Ok(Vec::new());
+        }
         sqlx::query(AssertSqlSafe(format!(
-            "{RELATION_SELECT} where (r.from_entity = $3 or r.to_entity = $3) \
+            "{RELATION_SELECT} where (r.from_entity = any($3) or r.to_entity = any($3)) \
              and r.retired_at is null and {} order by r.created_at",
             seen_shared("r", 1, 2)
         )))
         .bind(viewer_user(visible))
         .bind(viewer_teams(visible))
-        .bind(entity.uuid())
+        .bind(uuids(entities, EntityId::uuid))
         .fetch_rows(&self.pool, relation_of)
         .await
     }

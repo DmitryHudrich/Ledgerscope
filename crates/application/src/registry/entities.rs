@@ -99,12 +99,12 @@ impl EntityService {
         let children = self.entities.children(id, &visible).await?;
         let facts = self
             .identity
-            .facts(id, &visible)
+            .facts_of(&[id], &visible)
             .await?
             .into_iter()
             .map(|fact| redact(&viewer, fact))
             .collect();
-        let relations = self.identity.relations(id, &visible).await?;
+        let relations = self.identity.relations_of(&[id], &visible).await?;
         let shared: Vec<TeamId> = entity.shared_with.iter().map(|team| team.id).collect();
         let access = viewer
             .access_shared(entity.scope, &shared)

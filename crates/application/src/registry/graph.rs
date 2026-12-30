@@ -252,17 +252,22 @@ impl GraphEntityService {
         let truncated = ranked.len() > MAX_GRAPH_ENTITIES;
         ranked.truncate(MAX_GRAPH_ENTITIES);
 
+        let ids: Vec<EntityId> = ranked.iter().map(|(entity, _, _)| entity.id).collect();
+        let mut facts_by: HashMap<EntityId, Vec<Fact>> = HashMap::new();
+        for fact in self.identity.facts_of(&ids, &visible).await? {
+            facts_by
+                .entry(fact.entity)
+                .or_default()
+                .push(redact(&viewer, fact));
+        }
+        let mut relations_by =
+            relations_by_entity(self.identity.relations_of(&ids, &visible).await?);
+
         let mut entities = Vec::with_capacity(ranked.len());
         for (entity, mut members, clusters) in ranked {
             members.sort_by_key(|member| member.address);
-            let facts = self
-                .identity
-                .facts(entity.id, &visible)
-                .await?
-                .into_iter()
-                .map(|fact| redact(&viewer, fact))
-                .collect();
-            let relations = self.identity.relations(entity.id, &visible).await?;
+            let facts = facts_by.remove(&entity.id).unwrap_or_default();
+            let relations = relations_by.remove(&entity.id).unwrap_or_default();
             entities.push(GraphEntity {
                 entity,
                 members,
@@ -365,6 +370,17 @@ impl GraphEntityService {
             entities,
         })
     }
+}
+
+fn relations_by_entity(relations: Vec<Relation>) -> HashMap<EntityId, Vec<Relation>> {
+    let mut by: HashMap<EntityId, Vec<Relation>> = HashMap::new();
+    for relation in relations {
+        if relation.to.id != relation.from.id {
+            by.entry(relation.to.id).or_default().push(relation.clone());
+        }
+        by.entry(relation.from.id).or_default().push(relation);
+    }
+    by
 }
 
 fn linkable(kind: FieldKind) -> bool {
