@@ -283,16 +283,6 @@ impl TxFlow {
     }
 }
 
-pub fn wrapped_native(chain_id: u64) -> Option<EthAddress> {
-    let raw = match chain_id {
-        1 => "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
-        10 | 8453 => "0x4200000000000000000000000000000000000006",
-        728126428 => "0x891cdb91d149f23b1a45d9c5ca78a88d0cb44c18",
-        _ => return None,
-    };
-    raw.parse().ok()
-}
-
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TaintMethod {
     #[default]
@@ -1814,8 +1804,8 @@ mod tests {
 
     #[test]
     fn mainnet_knows_its_wrapped_ether() {
-        assert!(wrapped_native(1).is_some());
-        assert!(wrapped_native(31337).is_none());
+        assert!(domain::chain::wrapped_native(1).is_some());
+        assert!(domain::chain::wrapped_native(31337).is_none());
     }
 
     #[test]

@@ -39,7 +39,6 @@ use application::eth::{
         EthTxSource, LabelProvider, NativeMoveRepository, PoolRepository,
     },
     tags::TagEngine,
-    taint::wrapped_native,
 };
 use application::observe::{ObservationStore, TlsCorrelationConfig};
 use application::registry::{
@@ -47,7 +46,10 @@ use application::registry::{
     EntityService, Gate, GraphEntityService, IdentityService,
 };
 use application::risk::{ListingStore, RuleSetService, WatchService, WatchStore};
-use domain::eth::SourceKind;
+use domain::{
+    chain::{ChainFamily as Family, wrapped_native},
+    eth::SourceKind,
+};
 use reqwest::{NoProxy, Proxy, Url};
 use time::OffsetDateTime;
 
@@ -58,10 +60,6 @@ use crate::{
     config::{AccountsConfig, Config, GraphConfig, IndexerConfig, RegistryConfig, StorageConfig},
 };
 
-const DEFAULT_NATIVE_SYMBOL: &str = "ETH";
-const DEFAULT_NATIVE_DECIMALS: u8 = 18;
-const TRON_NATIVE_SYMBOL: &str = "TRX";
-const TRON_NATIVE_DECIMALS: u8 = 6;
 const LOCAL_HOSTS: &str = "localhost,127.0.0.1,::1";
 
 struct Storage {
@@ -99,33 +97,10 @@ pub struct ChainMeta {
     pub l2_of: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Family {
-    Evm,
-    Tron,
-}
-
-impl Family {
-    fn of(chain_id: u64) -> Self {
-        if tron::is_tron(chain_id) {
-            Self::Tron
-        } else {
-            Self::Evm
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Evm => "evm",
-            Self::Tron => "tron",
-        }
-    }
-
-    fn dialect(self) -> Dialect {
-        match self {
-            Self::Evm => Dialect::EvmJsonRpc,
-            Self::Tron => Dialect::TronHttp,
-        }
+fn dialect_of(family: Family) -> Dialect {
+    match family {
+        Family::Evm => Dialect::EvmJsonRpc,
+        Family::Tron => Dialect::TronHttp,
     }
 }
 
@@ -626,7 +601,7 @@ fn crossings(
     http_client: &reqwest::Client,
     rpc: &Arc<dyn EthRpcSource>,
 ) -> Option<Arc<dyn CrossingFinder>> {
-    if tron::is_tron(chain_id) {
+    if Family::of(chain_id) == Family::Tron {
         if chain_id != tron::TRON_MAINNET || !config.screener.enabled {
             return None;
         }
@@ -702,7 +677,7 @@ fn pool_config(
 
     Ok(Some(RpcPoolConfig {
         chain_id,
-        dialect: family.dialect(),
+        dialect: dialect_of(family),
         rps: rpc.rps,
         own,
         seeds,
@@ -766,21 +741,18 @@ fn meta(
     .unwrap_or_else(|| chain_id.to_string());
 
     let family = plan.family;
-    let (fallback_symbol, fallback_decimals) = match family {
-        Family::Evm => (DEFAULT_NATIVE_SYMBOL, DEFAULT_NATIVE_DECIMALS),
-        Family::Tron => (TRON_NATIVE_SYMBOL, TRON_NATIVE_DECIMALS),
-    };
+    let coin = family.native();
 
     let native_symbol = pick(
         network.and_then(|network| network.native_symbol.as_ref()),
         listed.as_ref().map(|chain| &chain.native_symbol),
     )
-    .unwrap_or_else(|| fallback_symbol.to_owned());
+    .unwrap_or_else(|| coin.symbol.to_owned());
 
     let native_decimals = network
         .and_then(|network| network.native_decimals)
         .or(listed.as_ref().map(|chain| chain.native_decimals))
-        .unwrap_or(fallback_decimals);
+        .unwrap_or(coin.decimals);
 
     let l2_of = listed.as_ref().and_then(|chain| chain.l2_of);
 

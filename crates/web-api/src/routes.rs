@@ -38,10 +38,10 @@ use application::account::{AccountError, User};
 use application::eth::{
     Exploration, ExploreError, ExploreRequest, GraphRoot, MAX_ORIGINS, RpcPlan, SpanChoice,
     TraceRequest,
-    taint::{self, TaintPolicy, wrapped_native},
+    taint::{self, TaintPolicy},
 };
 use application::registry::Actor;
-use domain::eth::BlockRange;
+use domain::{chain::wrapped_native, eth::BlockRange};
 
 use crate::{
     auth::{MaybeActor, MaybeUser},

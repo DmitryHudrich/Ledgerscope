@@ -2,7 +2,10 @@ use std::io;
 
 use alloy_primitives::{B256, TxHash, U256, b256};
 
-use domain::eth::{EthAddress, EthLog, EthReceipt};
+use domain::{
+    chain::TRON_MAINNET as TRON,
+    eth::{EthAddress, EthLog, EthReceipt},
+};
 
 const OFT_SENT: B256 = b256!("0x85496b760a4b7f8d66384b9df21b381f5d1b1e79f229a47aaf4c232edc2fe59a");
 const OFT_RECEIVED: B256 =
@@ -14,7 +17,6 @@ const DLN_FULFILLED: B256 =
 const DLN_FULFILLED_EXACT: B256 =
     b256!("0xc164aca37b9805a1c9027b6f32260a069723a82926f6e9ece4926e4dd3ea8ecf");
 
-const TRON: u64 = 728_126_428;
 const DLN_TRON: u64 = 100_000_026;
 const DLN_SOLANA: u64 = 7_565_164;
 const LONGEST_CROSSING_SECS: u64 = 6 * 3_600;

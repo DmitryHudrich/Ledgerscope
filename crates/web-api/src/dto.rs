@@ -610,7 +610,7 @@ impl ChainResponse {
 
         Self {
             chain_id: meta.chain_id,
-            family: meta.family.name().to_owned(),
+            family: meta.family.as_str().to_owned(),
             network: meta.network.name().to_owned(),
             name: meta.name.clone(),
             slug: meta.slug.clone(),

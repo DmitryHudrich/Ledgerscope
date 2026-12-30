@@ -16,7 +16,7 @@ use application::{
         refresh_sanctions,
     },
 };
-use domain::registry::RuleSetId;
+use domain::{chain::ChainFamily, registry::RuleSetId};
 use time::OffsetDateTime;
 
 use crate::{
@@ -44,7 +44,7 @@ fn public_markers(state: &AppState, chain_id: u64) -> Markers {
         markers.push(Arc::new(ListingMarker::new(
             accounts.risk.listings.clone(),
             chain_id,
-            !tron::is_tron(chain_id),
+            ChainFamily::of(chain_id) == ChainFamily::Evm,
         )));
     }
     markers
@@ -236,7 +236,7 @@ async fn check(
         .collect();
     let marks = public_markers(state, watch.chain_id).marks(&peers).await?;
     let mut chains = vec![watch.chain_id];
-    if !tron::is_tron(watch.chain_id) {
+    if ChainFamily::of(watch.chain_id) != ChainFamily::Tron {
         chains.push(application::risk::listings::ANY_EVM);
     }
     let listings = accounts

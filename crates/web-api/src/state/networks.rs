@@ -7,9 +7,11 @@ use adapters::eth::{
 };
 use reqwest::{Client, Url};
 
+use domain::chain::ChainFamily as Family;
+
 use crate::{
     config::{Config, FamilyConfig, NetworkKind},
-    state::Family,
+    state::dialect_of,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,22 +196,22 @@ async fn devnets(
             continue;
         }
         let url = match Url::parse(raw) {
-            Ok(url) => family.dialect().node_url(url),
+            Ok(url) => dialect_of(family).node_url(url),
             Err(error) => {
                 tracing::warn!(
                     "chains.devnet has an invalid {} rpc {raw}: {error}",
-                    family.name()
+                    family.as_str()
                 );
                 continue;
             }
         };
 
-        let chain_id = match served_chain(http, &url, family.dialect()).await {
+        let chain_id = match served_chain(http, &url, dialect_of(family)).await {
             Ok(chain_id) => chain_id,
             Err(reason) => {
                 tracing::info!(
                     "no {} devnet at {raw}, leaving it out: {reason}",
-                    family.name()
+                    family.as_str()
                 );
                 continue;
             }
@@ -232,7 +234,7 @@ async fn devnets(
             continue;
         }
 
-        tracing::info!("{} devnet at {raw} is chain {chain_id}", family.name());
+        tracing::info!("{} devnet at {raw} is chain {chain_id}", family.as_str());
         let entry = found.entry(chain_id).or_insert_with(|| Found {
             family,
             network: Network::Devnet,

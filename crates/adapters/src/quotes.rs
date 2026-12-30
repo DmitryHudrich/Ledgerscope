@@ -5,6 +5,7 @@ pub mod llama;
 
 use std::{io, time::Duration};
 
+use domain::chain::ChainFamily;
 use domain::eth::{Fixed, PricePoint, PricedAsset};
 use reqwest::{RequestBuilder, StatusCode};
 use serde_json::value::RawValue;
@@ -78,10 +79,7 @@ fn market_of(chain_id: u64) -> Option<&'static Market> {
 
 fn token_text(chain_id: u64, asset: &PricedAsset) -> Option<String> {
     match asset {
-        PricedAsset::Token(token) if crate::eth::tron::is_tron(chain_id) => {
-            Some(token.tron_base58())
-        }
-        PricedAsset::Token(token) => Some(token.to_string()),
+        PricedAsset::Token(token) => Some(ChainFamily::of(chain_id).show(token)),
         PricedAsset::Native | PricedAsset::Issued(_) => None,
     }
 }

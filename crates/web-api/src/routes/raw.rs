@@ -10,6 +10,8 @@ use axum::{
 use adapters::eth::{RawArchive, RawFilter};
 use domain::eth::EthAddress;
 
+use domain::chain::ChainFamily as Family;
+
 use crate::{
     auth::{CurrentUser, MaybeUser, accounts},
     dto::raw::{
@@ -232,7 +234,7 @@ pub(crate) async fn raw_transactions(
         )));
     }
     let (chain, archive) = served(&state, query.chain.as_deref())?;
-    let tron = adapters::eth::tron::is_tron(chain.meta().chain_id);
+    let tron = chain.meta().family == Family::Tron;
     let address = query
         .address
         .as_deref()

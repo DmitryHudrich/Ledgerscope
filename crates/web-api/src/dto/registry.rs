@@ -10,7 +10,6 @@ use utoipa::{
 };
 use uuid::Uuid;
 
-use adapters::eth::tron;
 use application::registry::{
     ApiKey, Attribution, BatchItem, BatchOutcome, Category, CategoryRef, Claim, ClaimPayload,
     Cluster, Effective, Entity, EntityDetail, EntityRef, Fact, Field, Member, Operation, Page,
@@ -19,6 +18,7 @@ use application::registry::{
 };
 use domain::{
     account::{CanvasId, CaseId, LabelAccess, Owner, TeamId},
+    chain::ChainFamily,
     eth::{EthAddress, SourceKind},
     registry::{
         AddressRole, ClaimStatus, EntityKind, FieldKind, Heuristic, KeyScope, Method, Names,
@@ -72,11 +72,7 @@ fn double<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
 }
 
 pub fn display_address(chain_id: u64, address: &EthAddress) -> String {
-    if tron::is_tron(chain_id) {
-        address.tron_base58()
-    } else {
-        address.to_string()
-    }
+    ChainFamily::of(chain_id).show(address)
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
