@@ -177,7 +177,7 @@ impl GraphEntityService {
             )));
         }
         let mut unique: Vec<EthAddress> = addresses.to_vec();
-        unique.sort_by_key(EthAddress::hex);
+        unique.sort();
         unique.dedup();
         let items: Vec<(u64, EthAddress)> = unique.iter().map(|a| (chain_id, *a)).collect();
         let now = OffsetDateTime::now_utc();
@@ -254,7 +254,7 @@ impl GraphEntityService {
 
         let mut entities = Vec::with_capacity(ranked.len());
         for (entity, mut members, clusters) in ranked {
-            members.sort_by_key(|member| member.address.hex());
+            members.sort_by_key(|member| member.address);
             let facts = self
                 .identity
                 .facts(entity.id, &visible)

@@ -231,7 +231,7 @@ fn settle(
                 right
                     .amount
                     .cmp(&left.amount)
-                    .then_with(|| left.address.hex().cmp(&right.address.hex()))
+                    .then_with(|| left.address.cmp(&right.address))
             });
             Exposure {
                 direction,

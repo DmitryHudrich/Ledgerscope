@@ -651,7 +651,7 @@ fn split_gather(
         }
     }
     for ((a, b, _), mut found) in routes {
-        found.sort_by_key(|(hop, came, _)| (came.timestamp, hop.hex()));
+        found.sort_by_key(|(hop, came, _)| (came.timestamp, *hop));
         let mut start = 0;
         let mut best: &[Route<'_>] = &[];
         let mut best_hops = 0;
@@ -670,7 +670,7 @@ fn split_gather(
             continue;
         }
         let mut via: Vec<EthAddress> = best.iter().map(|(hop, _, _)| *hop).collect();
-        via.sort_by_key(EthAddress::hex);
+        via.sort();
         via.dedup();
         via.truncate(MAX_FANOUT);
         let evidence: Vec<&Transfer> = best

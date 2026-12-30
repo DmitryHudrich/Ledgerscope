@@ -13,8 +13,8 @@ use domain::eth::{
 use domain::registry::Risk;
 
 use super::{
-    ASKING_CHUNK, AddressGraph, CANCELLED, EthExplorer, Exploration, ExploreError, ExploreRequest,
-    Ready, Walked,
+    ASKING_CHUNK, AddressGraph, CANCELLED, Drawn, EthExplorer, Exploration, ExploreError,
+    ExploreRequest, Ready, Walked,
 };
 use crate::eth::{
     build::{BuildRun, BuildStage},
@@ -282,11 +282,13 @@ impl EthExplorer {
         let (edges, nodes, cut) = self.draw(&traces, &gathered.known, &gathered.depth, hops);
         let mut graph = self
             .assemble(
-                edges,
-                nodes,
-                &seeds,
-                &gathered.fetched,
-                gathered.truncated || cut,
+                Drawn {
+                    lines: edges,
+                    seen: nodes,
+                    roots: seeds.clone(),
+                    expanded: gathered.fetched.clone(),
+                    truncated: gathered.truncated || cut,
+                },
                 run,
             )
             .await
@@ -297,9 +299,9 @@ impl EthExplorer {
         run.advance(1, 0);
 
         let mut seeds: Vec<EthAddress> = seeds.into_iter().collect();
-        seeds.sort_by_key(EthAddress::hex);
+        seeds.sort();
         let mut sinks: Vec<EthAddress> = gathered.sinks.into_iter().collect();
-        sinks.sort_by_key(EthAddress::hex);
+        sinks.sort();
 
         Ok(Exploration::Graph(Box::new(TaintGraph {
             graph,
@@ -542,7 +544,7 @@ impl EthExplorer {
             .into_iter()
             .filter(|address| !gathered.marks.contains_key(address))
             .collect();
-        ends.sort_by_key(EthAddress::hex);
+        ends.sort();
         self.mark(walk, &ends, gathered).await
     }
 
@@ -560,7 +562,7 @@ impl EthExplorer {
             .into_iter()
             .filter(|key| !gathered.asked.contains(key))
             .collect();
-        wanted.sort_by_key(|(address, asset)| (address.hex(), taint::asset_order(asset)));
+        wanted.sort_by_key(|(address, asset)| (*address, taint::asset_order(asset)));
         wanted.truncate(MAX_OPENINGS.saturating_sub(gathered.asked.len()));
         gathered.asked.extend(wanted.iter().cloned());
 
@@ -600,7 +602,7 @@ impl EthExplorer {
         gathered: &mut Gathered,
     ) -> Result<(), ExploreError> {
         asking.retain(|address| !gathered.fetched.contains(address));
-        asking.sort_by_key(EthAddress::hex);
+        asking.sort();
         asking.dedup();
         gathered.fetched.extend(asking.iter().copied());
         walk.run.grow(asking.len() as u64);
@@ -844,7 +846,7 @@ fn unopened(
         }
     }
     let mut found: Vec<(EthAddress, Asset)> = found.into_iter().collect();
-    found.sort_by_key(|(address, asset)| (address.hex(), taint::asset_order(asset)));
+    found.sort_by_key(|(address, asset)| (*address, taint::asset_order(asset)));
     found
 }
 

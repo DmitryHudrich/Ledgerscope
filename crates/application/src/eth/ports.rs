@@ -192,6 +192,27 @@ impl std::fmt::Display for RefetchError {
 
 impl std::error::Error for RefetchError {}
 
+#[derive(Debug)]
+pub struct Reverted(String);
+
+impl Reverted {
+    pub fn new(detail: impl Into<String>) -> Self {
+        Self(detail.into())
+    }
+}
+
+impl std::fmt::Display for Reverted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "execution reverted: {}", self.0)
+    }
+}
+
+impl std::error::Error for Reverted {}
+
+pub fn reverted(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<Reverted>())
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct LogQuery {
     pub addresses: Vec<EthAddress>,

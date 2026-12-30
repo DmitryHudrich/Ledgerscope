@@ -9,13 +9,14 @@ use futures::StreamExt;
 
 use domain::eth::{Actor, ActorHint, ActorKind, AddressLabel, BlockRef, ContractKind, EthAddress};
 
-use crate::eth::ports::{ActorRepository, ActorResolver, EthRpcSource, LabelProvider};
+use crate::eth::ports::{ActorRepository, ActorResolver, EthRpcSource, LabelProvider, reverted};
 
 const SYMBOL_SELECTOR: [u8; 4] = [0x95, 0xd8, 0x9b, 0x41];
 
 const DECIMALS_SELECTOR: [u8; 4] = [0x31, 0x3c, 0xe5, 0x67];
 
 const ASKING_CONCURRENCY: usize = 20;
+const MAX_REMEMBERED: usize = 200_000;
 
 pub struct CachingActorResolver {
     rpc: Arc<dyn EthRpcSource>,
@@ -62,6 +63,9 @@ impl CachingActorResolver {
 
     fn remember(&self, actors: &[Actor]) {
         let mut known = self.known.write().expect("actor cache poisoned");
+        if known.len().saturating_add(actors.len()) > MAX_REMEMBERED {
+            known.clear();
+        }
 
         for actor in actors {
             known.insert(*actor.address(), actor.kind().clone());
@@ -146,7 +150,7 @@ impl CachingActorResolver {
             .await
         {
             Ok(returned) => Ok(decode_symbol(&returned)),
-            Err(error) if answered_with_revert(&error) => {
+            Err(error) if reverted(&error) => {
                 tracing::warn!("{token} has no symbol(), naming it by address from now on");
                 Ok(None)
             }
@@ -164,7 +168,7 @@ impl CachingActorResolver {
             .await
         {
             Ok(returned) => Ok(decode_decimals(&returned)),
-            Err(error) if answered_with_revert(&error) => {
+            Err(error) if reverted(&error) => {
                 tracing::warn!("{token} has no decimals(), its amounts stay raw from now on");
                 Ok(None)
             }
@@ -222,11 +226,16 @@ impl ActorResolver for CachingActorResolver {
             }
         }
 
-        for actor in self.recall(&asking).await {
-            if worth_keeping(actor.kind(), wanted.get(actor.address()).copied().flatten()) {
-                resolved.insert(*actor.address(), actor);
-            }
-        }
+        let recalled: Vec<Actor> = self
+            .recall(&asking)
+            .await
+            .into_iter()
+            .filter(|actor| {
+                worth_keeping(actor.kind(), wanted.get(actor.address()).copied().flatten())
+            })
+            .collect();
+        self.remember(&recalled);
+        resolved.extend(recalled.into_iter().map(|actor| (*actor.address(), actor)));
 
         let missing: Vec<EthAddress> = asking
             .into_iter()
@@ -268,10 +277,6 @@ impl ActorResolver for CachingActorResolver {
             })
             .collect()
     }
-}
-
-fn answered_with_revert(error: &io::Error) -> bool {
-    error.to_string().contains("execution reverted")
 }
 
 fn decode_symbol(returned: &Bytes) -> Option<String> {
@@ -354,7 +359,9 @@ mod tests {
             } else if data == DECIMALS_SELECTOR.as_slice() {
                 word[31] = 6;
             } else {
-                return Err(io::Error::other("execution reverted"));
+                return Err(io::Error::other(crate::eth::ports::Reverted::new(
+                    "no such method",
+                )));
             }
 
             Ok(Bytes::from(word.to_vec()))

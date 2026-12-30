@@ -1,6 +1,5 @@
 use std::{
     collections::{HashMap, HashSet},
-    io,
     sync::{Arc, LazyLock, PoisonError, RwLock},
     time::{Duration, Instant},
 };
@@ -10,7 +9,7 @@ use futures::StreamExt;
 
 use domain::eth::{BlockRef, EthAddress, PoolCandidate, PoolInfo, PoolKey, SwapFamily, TagSource};
 
-use crate::eth::ports::{EthRpcSource, PoolRegistry, PoolRepository};
+use crate::eth::ports::{EthRpcSource, PoolRegistry, PoolRepository, reverted};
 
 const ASKING_CONCURRENCY: usize = 8;
 const SOURCE_VERSION: u32 = 1;
@@ -194,10 +193,6 @@ impl Asked {
     }
 }
 
-fn answered_with_revert(error: &io::Error) -> bool {
-    error.to_string().contains("execution reverted")
-}
-
 fn calldata(selector: &[u8; 4], arguments: &[B256]) -> Vec<u8> {
     let mut data = Vec::with_capacity(4 + WORD * arguments.len());
     data.extend_from_slice(selector);
@@ -317,7 +312,7 @@ impl ChainPoolRegistry {
             .await
         {
             Ok(returned) => Ok(returned),
-            Err(error) if answered_with_revert(&error) => Err(Doubt::NotAPool),
+            Err(error) if reverted(&error) => Err(Doubt::NotAPool),
             Err(error) => {
                 tracing::debug!("calling {to} failed, leaving its pool status open: {error}");
                 Err(Doubt::Unknown)
@@ -538,6 +533,8 @@ impl PoolRegistry for ChainPoolRegistry {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+
     use std::sync::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -611,7 +608,9 @@ mod tests {
             match self.answers.lock().unwrap().get(&(*to, data.to_vec())) {
                 Some(Ok(bytes)) => Ok(bytes.clone()),
                 Some(Err(message)) => Err(io::Error::other(message.clone())),
-                None => Err(io::Error::other("execution reverted")),
+                None => Err(io::Error::other(crate::eth::ports::Reverted::new(
+                    "no such method",
+                ))),
             }
         }
 

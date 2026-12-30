@@ -224,13 +224,8 @@ pub fn settle(
     {
         return None;
     }
-    extras.sort_by_key(|extra| (extra.token.hex(), extra.recipient.hex()));
-    received.sort_by(|left, right| {
-        right
-            .1
-            .cmp(&left.1)
-            .then_with(|| left.0.hex().cmp(&right.0.hex()))
-    });
+    extras.sort_by_key(|extra| (extra.token, extra.recipient));
+    received.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
     let mut protocols: Vec<String> = Vec::new();
     for swap in swaps {
         let protocol = swap.pool().protocol();

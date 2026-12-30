@@ -788,11 +788,11 @@ pub fn trace(flows: &[TxFlow], scope: &TaintScope, policy: TaintPolicy) -> Taint
         .filter(|(_, holding)| !holding.tainted.is_zero())
         .map(|((address, asset), holding)| (address, asset, holding))
         .collect();
-    held.sort_by_key(|(address, _, _)| address.hex());
+    held.sort_by_key(|(address, _, _)| *address);
     let mut stranded: Vec<EthAddress> = stranded.into_iter().collect();
-    stranded.sort_by_key(EthAddress::hex);
+    stranded.sort();
     let mut landed: Vec<Landing> = landed.into_values().collect();
-    landed.sort_by_key(|landing| (landing.address.hex(), asset_order(&landing.asset)));
+    landed.sort_by_key(|landing| (landing.address, asset_order(&landing.asset)));
 
     TaintTrace {
         landed,
@@ -932,7 +932,7 @@ pub fn upstream(
         .into_keys()
         .filter(|address| !tracked.contains(address))
         .collect();
-    found.sort_by_key(EthAddress::hex);
+    found.sort();
     found
 }
 
@@ -956,12 +956,7 @@ pub fn trace_back(
     let within: HashSet<EthAddress> = tracked.union(targets).copied().collect();
     let mut candidates: Vec<(EthAddress, usize)> =
         feeders(flows, targets, tracked).into_iter().collect();
-    candidates.sort_by(|left, right| {
-        right
-            .1
-            .cmp(&left.1)
-            .then_with(|| left.0.hex().cmp(&right.0.hex()))
-    });
+    candidates.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
     let considered = candidates.len();
     candidates.truncate(max_origins);
 
@@ -1024,7 +1019,7 @@ pub fn trace_back(
         asset_order(&left.asset)
             .cmp(&asset_order(&right.asset))
             .then_with(|| right.amount.cmp(&left.amount))
-            .then_with(|| left.address.hex().cmp(&right.address.hex()))
+            .then_with(|| left.address.cmp(&right.address))
     });
 
     let seeds: HashSet<EthAddress> = candidates.iter().map(|(address, _)| *address).collect();

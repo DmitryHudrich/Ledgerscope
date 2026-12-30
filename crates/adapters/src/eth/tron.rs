@@ -10,7 +10,7 @@ use application::{
     BoxStream,
     eth::{
         methods::{is_token_method, selector_of},
-        ports::{EthRpcSource, EthTxSource},
+        ports::{EthRpcSource, EthTxSource, Reverted},
     },
 };
 use domain::eth::{
@@ -36,6 +36,11 @@ const BLOCK_WITH_INNER_CALLS: u64 = 87_792_269;
 const INNER_CALLS: &str = "internal_transactions";
 const SUCCESS: &str = "SUCCESS";
 const REVERT_PREFIX: &str = "REVERT";
+const REFUSED_CALLS: [&str; 3] = [
+    REVERT_PREFIX,
+    "CONTRACT_VALIDATE_ERROR",
+    "CONTRACT_EXE_ERROR",
+];
 const ZERO_OWNER: &str = "410000000000000000000000000000000000000000";
 
 const MAINNET_NODES: &[&str] = &[
@@ -547,9 +552,13 @@ impl EthRpcSource for TronTxSource {
         let message = text(&result["message"]).unwrap_or_default();
         if result["result"].as_bool() != Some(true) || message.starts_with(REVERT_PREFIX) {
             let code = result["code"].as_str().unwrap_or(REVERT_PREFIX);
-            return Err(io::Error::other(format!(
-                "triggerconstantcontract failed: execution reverted ({code}: {message})"
-            )));
+            let detail = format!("triggerconstantcontract failed ({code}: {message})");
+            let refused = message.starts_with(REVERT_PREFIX) || REFUSED_CALLS.contains(&code);
+            return Err(if refused {
+                io::Error::other(Reverted::new(detail))
+            } else {
+                io::Error::other(detail)
+            });
         }
 
         bytes(&answer["constant_result"][0])

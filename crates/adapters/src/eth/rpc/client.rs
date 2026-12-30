@@ -15,11 +15,12 @@ use alloy::{
         types::{Filter, TransactionInput, TransactionRequest},
     },
     serde::WithOtherFields,
+    transports::TransportError,
 };
 use alloy_primitives::{Address, Bytes, TxHash, U256};
 use application::{
     BoxStream,
-    eth::ports::{EthRpcSource, EthTxSource, FoundLog, LogQuery},
+    eth::ports::{EthRpcSource, EthTxSource, FoundLog, LogQuery, Reverted},
 };
 use domain::eth::{BlockRef, EthAddress, EthReceipt, MinedTx, NativeMove};
 use futures::{StreamExt, TryStreamExt};
@@ -28,6 +29,7 @@ use serde_json::{Value, json};
 
 pub const DEFAULT_RATE_LIMIT_RPS: u32 = 15;
 
+const REVERTED_CODE: i64 = 3;
 const BALANCE_OF: [u8; 4] = [0x70, 0xa0, 0x82, 0x31];
 pub const DEFAULT_BATCH_BLOCKS: usize = 10;
 const CHUNKS_PER_NODE: usize = 2;
@@ -313,6 +315,17 @@ fn block_id(block: BlockRef) -> BlockId {
     }
 }
 
+fn call_failure(error: TransportError) -> io::Error {
+    let refused = error.as_error_resp().is_some_and(|answer| {
+        answer.code == REVERTED_CODE || answer.message.contains("execution reverted")
+    });
+    if refused {
+        io::Error::other(Reverted::new(format!("eth_call failed: {error}")))
+    } else {
+        io::Error::other(format!("eth_call failed: {error}"))
+    }
+}
+
 #[async_trait::async_trait]
 impl EthRpcSource for RpcTxSource {
     async fn head_block(&self) -> Result<u64, io::Error> {
@@ -336,7 +349,7 @@ impl EthRpcSource for RpcTxSource {
             .call(WithOtherFields::new(request))
             .block(block_id(block))
             .await
-            .map_err(|error| io::Error::other(format!("eth_call failed: {error}")))
+            .map_err(call_failure)
     }
 
     async fn code(&self, address: &EthAddress, block: BlockRef) -> Result<Bytes, io::Error> {

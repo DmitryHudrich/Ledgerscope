@@ -1,6 +1,8 @@
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
-    fmt, io,
+    fmt,
+    hash::Hash,
+    io,
     sync::Arc,
 };
 
@@ -388,6 +390,79 @@ struct Walked {
     budget: u32,
 }
 
+struct Drawn<L> {
+    lines: Vec<L>,
+    seen: HashMap<EthAddress, Walked>,
+    roots: HashSet<EthAddress>,
+    expanded: HashSet<EthAddress>,
+    truncated: bool,
+}
+
+#[async_trait::async_trait]
+trait Line: Send + Sized {
+    type Id: Copy + Eq + Hash + Send;
+
+    fn id(&self) -> Self::Id;
+
+    fn ends(&self) -> Option<(EthAddress, EthAddress)>;
+
+    async fn read(
+        explorer: &EthExplorer,
+        txs: Vec<MinedTx>,
+        run: Option<&BuildRun<'_>>,
+    ) -> Vec<Self>;
+}
+
+#[async_trait::async_trait]
+impl Line for InteractionEdge {
+    type Id = InteractionId;
+
+    fn id(&self) -> InteractionId {
+        InteractionEdge::id(self)
+    }
+
+    fn ends(&self) -> Option<(EthAddress, EthAddress)> {
+        self.endpoints().map(|(from, to)| (*from, *to))
+    }
+
+    async fn read(
+        explorer: &EthExplorer,
+        txs: Vec<MinedTx>,
+        run: Option<&BuildRun<'_>>,
+    ) -> Vec<Self> {
+        explorer
+            .classify(txs, run)
+            .await
+            .into_iter()
+            .map(|(meta, slot, interaction)| InteractionEdge::new(meta, slot, interaction))
+            .collect()
+    }
+}
+
+#[async_trait::async_trait]
+impl Line for LowLevelInteraction {
+    type Id = TxHash;
+
+    fn id(&self) -> TxHash {
+        *self.meta().tx_hash()
+    }
+
+    fn ends(&self) -> Option<(EthAddress, EthAddress)> {
+        let (from, to) = self.endpoints();
+        Some((*from, *to))
+    }
+
+    async fn read(
+        _explorer: &EthExplorer,
+        txs: Vec<MinedTx>,
+        _run: Option<&BuildRun<'_>>,
+    ) -> Vec<Self> {
+        txs.iter()
+            .filter_map(|mined| LowLevelInteraction::try_from(mined).ok())
+            .collect()
+    }
+}
+
 pub struct EthExplorer {
     index: Arc<dyn EthTxIndex>,
     source: Arc<dyn EthTxSource>,
@@ -602,11 +677,8 @@ impl EthExplorer {
             Ready::Walk(missing) => missing,
         };
 
-        let mut graph = match request.scope {
-            ExploreScope::Roots => self.walk(request, run).await,
-            ExploreScope::Blocks => self.sweep(request, run).await,
-        }
-        .map_err(ExploreError::Io)?;
+        let drawn = self.drawn(request, run).await.map_err(ExploreError::Io)?;
+        let mut graph = self.assemble(drawn, run).await.map_err(ExploreError::Io)?;
         graph.filled = missing;
         run.stage(BuildStage::Tags, 1);
         graph.tags = self.tagger.tag(&graph.edges, &graph.actors);
@@ -626,11 +698,11 @@ impl EthExplorer {
             Ready::Walk(missing) => missing,
         };
 
-        let mut graph = match request.scope {
-            ExploreScope::Roots => self.walk_low_level(&request).await,
-            ExploreScope::Blocks => self.sweep_low_level(&request, &run).await,
-        }
-        .map_err(ExploreError::Io)?;
+        let drawn = self.drawn(&request, &run).await.map_err(ExploreError::Io)?;
+        let mut graph = self
+            .assemble_low_level(drawn)
+            .await
+            .map_err(ExploreError::Io)?;
         graph.filled = missing;
 
         Ok(Exploration::Graph(Box::new(graph)))
@@ -800,111 +872,6 @@ impl EthExplorer {
         (seen, roots)
     }
 
-    async fn walk_low_level(&self, request: &ExploreRequest) -> Result<LowLevelGraph, io::Error> {
-        let (mut seen, roots) = Self::start(request);
-
-        let mut edges: HashMap<TxHash, LowLevelInteraction> = HashMap::new();
-        let mut expanded: HashSet<EthAddress> = HashSet::new();
-        let mut frontier: Vec<EthAddress> = roots.iter().copied().collect();
-        let mut truncated = false;
-
-        while !frontier.is_empty() {
-            let asking: Vec<EthAddress> = frontier
-                .drain(..)
-                .filter(|address| {
-                    !expanded.contains(address)
-                        && seen.get(address).is_some_and(|walked| walked.budget > 0)
-                })
-                .collect();
-
-            if asking.is_empty() {
-                break;
-            }
-
-            let asked: HashSet<EthAddress> = asking.iter().copied().collect();
-            expanded.extend(asked.iter().copied());
-
-            let mut found: HashSet<EthAddress> = HashSet::new();
-
-            for chunk in asking.chunks(ASKING_CHUNK) {
-                let room = self.limits.max_edges.saturating_sub(edges.len());
-                let (mined_txs, cut) = self.touching(chunk, request.spans(), room).await?;
-                truncated |= cut;
-                for mined in mined_txs {
-                    let Ok(interaction) = LowLevelInteraction::try_from(&mined) else {
-                        continue;
-                    };
-
-                    let (from, to) = interaction.endpoints();
-                    let (from, to) = (*from, *to);
-
-                    let fresh = match (asked.contains(&from), asked.contains(&to)) {
-                        (false, false) => continue,
-                        (true, true) => None,
-                        (true, false) => Some(to),
-                        (false, true) => Some(from),
-                    };
-
-                    let id = *interaction.meta().tx_hash();
-                    if !edges.contains_key(&id) && edges.len() >= self.limits.max_edges {
-                        truncated = true;
-                        continue;
-                    }
-
-                    if let Some(address) = fresh
-                        && !self.note(&mut seen, &mut found, &asked, (from, to), address)
-                    {
-                        truncated = true;
-                    }
-
-                    edges.insert(id, interaction);
-                }
-            }
-
-            frontier.extend(found);
-        }
-
-        self.assemble_low_level(
-            edges.into_values().collect(),
-            seen,
-            &roots,
-            &expanded,
-            truncated,
-        )
-        .await
-    }
-
-    async fn sweep_low_level(
-        &self,
-        request: &ExploreRequest,
-        run: &BuildRun<'_>,
-    ) -> Result<LowLevelGraph, io::Error> {
-        let (txs, mut truncated) = self.within(request, run).await?;
-        let mut seen: HashMap<EthAddress, Walked> = HashMap::new();
-        let mut interactions = Vec::new();
-
-        for mined in txs {
-            let Ok(interaction) = LowLevelInteraction::try_from(&mined) else {
-                continue;
-            };
-            let (from, to) = interaction.endpoints();
-            if !self.admit(&mut seen, *from, *to) {
-                truncated = true;
-                continue;
-            }
-            interactions.push(interaction);
-        }
-
-        self.assemble_low_level(
-            interactions,
-            seen,
-            &HashSet::new(),
-            &HashSet::new(),
-            truncated,
-        )
-        .await
-    }
-
     async fn within(
         &self,
         request: &ExploreRequest,
@@ -977,64 +944,15 @@ impl EthExplorer {
         true
     }
 
-    async fn assemble_low_level(
-        &self,
-        interactions: Vec<LowLevelInteraction>,
-        seen: HashMap<EthAddress, Walked>,
-        roots: &HashSet<EthAddress>,
-        expanded: &HashSet<EthAddress>,
-        truncated: bool,
-    ) -> Result<LowLevelGraph, io::Error> {
-        let mut labeled = self
-            .label_provider
-            .fetch_labels_for(seen.keys().copied().collect::<Vec<_>>().as_slice())
-            .await?;
-
-        let mut actors: Vec<LowLevelNode> = seen
-            .into_iter()
-            .map(|(address, walked)| {
-                LowLevelNode::new(
-                    LowLevelActor::new(
-                        address,
-                        labeled.remove(&address).expect("Must be set above"),
-                    ),
-                    walked.depth,
-                    roots.contains(&address),
-                    expanded.contains(&address),
-                )
-            })
-            .collect();
-        actors.sort_by(|left, right| {
-            left.depth()
-                .cmp(&right.depth())
-                .then_with(|| left.address().hex().cmp(&right.address().hex()))
-        });
-
-        let mut interactions = interactions;
-        interactions.sort_by(|left, right| {
-            left.meta()
-                .block_number()
-                .cmp(&right.meta().block_number())
-                .then_with(|| left.meta().tx_hash().cmp(right.meta().tx_hash()))
-        });
-
-        Ok(LowLevelGraph {
-            actors,
-            interactions,
-            filled: Vec::new(),
-            truncated,
-        })
-    }
-
-    async fn walk(
+    async fn walk<L: Line>(
         &self,
         request: &ExploreRequest,
         run: &BuildRun<'_>,
-    ) -> Result<AddressGraph, io::Error> {
+    ) -> Result<Drawn<L>, io::Error> {
         let (mut seen, roots) = Self::start(request);
         run.stage(BuildStage::Walk, 0);
 
-        let mut edges: HashMap<InteractionId, InteractionEdge> = HashMap::new();
+        let mut lines: HashMap<L::Id, L> = HashMap::new();
         let mut expanded: HashSet<EthAddress> = HashSet::new();
         let mut frontier: Vec<EthAddress> = roots.iter().copied().collect();
         let mut truncated = false;
@@ -1059,16 +977,15 @@ impl EthExplorer {
             let mut found: HashSet<EthAddress> = HashSet::new();
 
             for chunk in asking.chunks(ASKING_CHUNK) {
-                let room = self.limits.max_edges.saturating_sub(edges.len());
+                let room = self.limits.max_edges.saturating_sub(lines.len());
                 let (txs, cut) = self.touching(chunk, request.spans(), room).await?;
                 truncated |= cut;
                 run.advance(chunk.len() as u64, txs.len() as u64);
 
-                for (meta, slot, interaction) in self.classify(txs, None).await {
-                    let Some((from, to)) = interaction.endpoints() else {
+                for line in L::read(self, txs, None).await {
+                    let Some((from, to)) = line.ends() else {
                         continue;
                     };
-                    let (from, to) = (*from, *to);
 
                     let fresh = match (asked.contains(&from), asked.contains(&to)) {
                         (false, false) => continue,
@@ -1077,8 +994,8 @@ impl EthExplorer {
                         (false, true) => Some(from),
                     };
 
-                    let id = InteractionId::new(*meta.tx_hash(), slot);
-                    if !edges.contains_key(&id) && edges.len() >= self.limits.max_edges {
+                    let id = line.id();
+                    if !lines.contains_key(&id) && lines.len() >= self.limits.max_edges {
                         truncated = true;
                         continue;
                     }
@@ -1089,65 +1006,107 @@ impl EthExplorer {
                         truncated = true;
                     }
 
-                    edges.insert(id, InteractionEdge::new(meta, slot, interaction));
+                    lines.insert(id, line);
                 }
             }
 
             frontier.extend(found);
         }
 
-        self.assemble(
-            edges.into_values().collect(),
+        Ok(Drawn {
+            lines: lines.into_values().collect(),
             seen,
-            &roots,
-            &expanded,
+            roots,
+            expanded,
             truncated,
-            run,
-        )
-        .await
+        })
     }
 
-    async fn sweep(
+    async fn sweep<L: Line>(
         &self,
         request: &ExploreRequest,
         run: &BuildRun<'_>,
-    ) -> Result<AddressGraph, io::Error> {
+    ) -> Result<Drawn<L>, io::Error> {
         let (txs, mut truncated) = self.within(request, run).await?;
         let mut seen: HashMap<EthAddress, Walked> = HashMap::new();
-        let mut edges = Vec::new();
+        let mut lines = Vec::new();
 
         run.stage(BuildStage::Classify, txs.len() as u64);
-        for (meta, slot, interaction) in self.classify(txs, Some(run)).await {
-            let Some((from, to)) = interaction.endpoints() else {
+        for line in L::read(self, txs, Some(run)).await {
+            let Some((from, to)) = line.ends() else {
                 continue;
             };
-            if edges.len() >= self.limits.max_edges || !self.admit(&mut seen, *from, *to) {
+            if lines.len() >= self.limits.max_edges || !self.admit(&mut seen, from, to) {
                 truncated = true;
                 continue;
             }
-            edges.push(InteractionEdge::new(meta, slot, interaction));
+            lines.push(line);
         }
 
-        self.assemble(
-            edges,
+        Ok(Drawn {
+            lines,
             seen,
-            &HashSet::new(),
-            &HashSet::new(),
+            roots: HashSet::new(),
+            expanded: HashSet::new(),
             truncated,
-            run,
-        )
-        .await
+        })
+    }
+
+    async fn drawn<L: Line>(
+        &self,
+        request: &ExploreRequest,
+        run: &BuildRun<'_>,
+    ) -> Result<Drawn<L>, io::Error> {
+        match request.scope {
+            ExploreScope::Roots => self.walk(request, run).await,
+            ExploreScope::Blocks => self.sweep(request, run).await,
+        }
+    }
+
+    async fn assemble_low_level(
+        &self,
+        drawn: Drawn<LowLevelInteraction>,
+    ) -> Result<LowLevelGraph, io::Error> {
+        let addresses: Vec<EthAddress> = drawn.seen.keys().copied().collect();
+        let mut labeled = self.label_provider.fetch_labels_for(&addresses).await?;
+
+        let mut actors: Vec<LowLevelNode> = drawn
+            .seen
+            .into_iter()
+            .map(|(address, walked)| {
+                LowLevelNode::new(
+                    LowLevelActor::new(address, labeled.remove(&address).unwrap_or_default()),
+                    walked.depth,
+                    drawn.roots.contains(&address),
+                    drawn.expanded.contains(&address),
+                )
+            })
+            .collect();
+        actors.sort_by_key(|actor| (actor.depth(), *actor.address()));
+
+        let mut interactions = drawn.lines;
+        interactions.sort_by_key(|line| (line.meta().block_number(), *line.meta().tx_hash()));
+
+        Ok(LowLevelGraph {
+            actors,
+            interactions,
+            filled: Vec::new(),
+            truncated: drawn.truncated,
+        })
     }
 
     async fn assemble(
         &self,
-        edges: Vec<InteractionEdge>,
-        seen: HashMap<EthAddress, Walked>,
-        roots: &HashSet<EthAddress>,
-        expanded: &HashSet<EthAddress>,
-        truncated: bool,
+        drawn: Drawn<InteractionEdge>,
         run: &BuildRun<'_>,
     ) -> Result<AddressGraph, io::Error> {
+        let Drawn {
+            lines: mut edges,
+            seen,
+            roots,
+            expanded,
+            truncated,
+        } = drawn;
         let mut wanted: HashMap<EthAddress, Option<ActorHint>> = HashMap::new();
 
         for edge in &edges {
@@ -1200,22 +1159,17 @@ impl EthExplorer {
                 expanded: expanded.contains(&address),
             })
             .collect();
-        nodes.sort_by(|left, right| {
-            left.depth
-                .cmp(&right.depth)
-                .then_with(|| left.address().hex().cmp(&right.address().hex()))
-        });
+        nodes.sort_by_key(|node| (node.depth, *node.address()));
 
         let mut actors: Vec<Actor> = resolved.drain().map(|(_, actor)| actor).collect();
-        actors.sort_by_key(|actor| actor.address().hex());
+        actors.sort_by_key(|actor| *actor.address());
 
-        let mut edges = edges;
-        edges.sort_by(|left, right| {
-            left.meta()
-                .block_number()
-                .cmp(&right.meta().block_number())
-                .then_with(|| left.meta().tx_hash().cmp(right.meta().tx_hash()))
-                .then_with(|| left.slot().cmp(&right.slot()))
+        edges.sort_by_key(|edge| {
+            (
+                edge.meta().block_number(),
+                *edge.meta().tx_hash(),
+                edge.slot(),
+            )
         });
 
         Ok(AddressGraph {
