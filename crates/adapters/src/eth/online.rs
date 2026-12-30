@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     str::FromStr,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -16,13 +16,14 @@ use application::eth::ports::{
 };
 use domain::eth::{AddressLabel, EthAddress};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Notify;
+use tokio::{io::AsyncWriteExt, sync::Notify};
 
 use crate::eth::rate_limiter::RateLimiter;
 
 const FAILURES_BEFORE_GIVING_UP: usize = 3;
 const COOLDOWNS_BEFORE_GIVING_UP: usize = 3;
 const SAVE_EVERY: usize = 25;
+const COMPACT_AFTER: usize = 1_000;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Found {
@@ -85,6 +86,25 @@ impl Entry {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+struct Line {
+    address: String,
+    #[serde(flatten)]
+    entry: Entry,
+}
+
+#[derive(Default)]
+struct Store {
+    entries: HashMap<EthAddress, Entry>,
+    unsaved: HashSet<EthAddress>,
+}
+
+#[derive(Default)]
+struct Journal {
+    lines: usize,
+    torn: bool,
+}
+
 #[derive(Default)]
 struct Queue {
     pending: VecDeque<EthAddress>,
@@ -98,9 +118,9 @@ struct Shared {
     fetcher: Arc<dyn LabelFetcher>,
     limiter: RateLimiter,
     inner: Arc<dyn LabelProvider>,
-    store: Mutex<HashMap<EthAddress, Entry>>,
+    store: Mutex<Store>,
     path: Option<PathBuf>,
-    saving: tokio::sync::Mutex<()>,
+    journal: tokio::sync::Mutex<Journal>,
     rejected: AtomicBool,
     queue: Mutex<Queue>,
     wake: Notify,
@@ -138,8 +158,68 @@ fn load(name: &str, path: &PathBuf) -> HashMap<EthAddress, Entry> {
         .into_iter()
         .filter_map(|(address, entry)| Some((EthAddress::from_str(&address).ok()?, entry)))
         .collect();
-    tracing::info!("loaded the {name} labels of {} addresses", stored.len());
     stored
+}
+
+fn journal_of(path: &Path) -> PathBuf {
+    path.with_extension("json.journal")
+}
+
+fn replay(name: &str, path: &Path, entries: &mut HashMap<EthAddress, Entry>) -> Journal {
+    let raw = match std::fs::read(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Journal::default(),
+        Err(error) => {
+            tracing::warn!("could not read the journal of the {name} labels: {error}");
+            return Journal::default();
+        }
+    };
+    let mut journal = Journal {
+        lines: 0,
+        torn: raw.last().is_some_and(|byte| *byte != b'\n'),
+    };
+    let mut unreadable = 0;
+    for line in raw.split(|byte| *byte == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        journal.lines += 1;
+        let parsed = serde_json::from_slice::<Line>(line)
+            .ok()
+            .and_then(|line| Some((EthAddress::from_str(&line.address).ok()?, line.entry)));
+        match parsed {
+            Some((address, entry)) => {
+                entries.insert(address, entry);
+            }
+            None => unreadable += 1,
+        }
+    }
+    if unreadable > 0 {
+        tracing::warn!("skipped {unreadable} unreadable lines in the journal of the {name} labels");
+    }
+    journal
+}
+
+async fn append(path: &Path, body: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .await?;
+    file.write_all(body).await?;
+    file.flush().await
+}
+
+async fn replace(path: &Path, body: &[u8]) -> io::Result<()> {
+    let temporary = path.with_extension("json.tmp");
+    let mut file = tokio::fs::File::create(&temporary).await?;
+    file.write_all(body).await?;
+    file.sync_all().await?;
+    drop(file);
+    tokio::fs::rename(&temporary, path).await
 }
 
 fn merged(left: RefetchProgress, right: RefetchProgress) -> RefetchProgress {
@@ -169,18 +249,25 @@ impl OnlineLabels {
         path: Option<PathBuf>,
         inner: Arc<dyn LabelProvider>,
     ) -> Self {
-        let store = path
-            .as_ref()
-            .map(|path| load(fetcher.name(), path))
-            .unwrap_or_default();
+        let mut entries = HashMap::new();
+        let mut journal = Journal::default();
+        if let Some(path) = &path {
+            let name = fetcher.name();
+            entries = load(name, path);
+            journal = replay(name, &journal_of(path), &mut entries);
+            tracing::info!("loaded the {name} labels of {} addresses", entries.len());
+        }
         Self {
             shared: Arc::new(Shared {
                 fetcher,
                 limiter: RateLimiter::new(rps),
                 inner,
-                store: Mutex::new(store),
+                store: Mutex::new(Store {
+                    entries,
+                    unsaved: HashSet::new(),
+                }),
                 path,
-                saving: tokio::sync::Mutex::new(()),
+                journal: tokio::sync::Mutex::new(journal),
                 rejected: AtomicBool::new(false),
                 queue: Mutex::new(Queue::default()),
                 wake: Notify::new(),
@@ -193,7 +280,8 @@ impl OnlineLabels {
         let revision = self.shared.fetcher.revision();
         let mut outdated: Vec<(bool, EthAddress)> = self
             .shared
-            .entries()
+            .store()
+            .entries
             .iter()
             .filter(|(_, entry)| entry.revision < revision)
             .map(|(address, entry)| (entry.labels.is_empty(), *address))
@@ -211,7 +299,7 @@ impl Shared {
         self.fetcher.name()
     }
 
-    fn entries(&self) -> MutexGuard<'_, HashMap<EthAddress, Entry>> {
+    fn store(&self) -> MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -230,7 +318,11 @@ impl Shared {
             at: now(),
             revision: self.fetcher.revision(),
         };
-        self.entries().insert(address, entry);
+        let mut store = self.store();
+        store.entries.insert(address, entry);
+        if self.path.is_some() {
+            store.unsaved.insert(address);
+        }
     }
 
     async fn persist(&self) {
@@ -238,33 +330,69 @@ impl Shared {
             return;
         };
         let name = self.name();
+        let mut journal = self.journal.lock().await;
+
+        let (changed, lines) = self.unsaved();
+        if !changed.is_empty() {
+            let mut body = Vec::new();
+            if journal.torn {
+                body.push(b'\n');
+            }
+            body.extend_from_slice(&lines);
+            if let Err(error) = append(&journal_of(path), &body).await {
+                tracing::warn!("could not save the {name} labels: {error}");
+                journal.torn = true;
+                self.store().unsaved.extend(changed);
+                return;
+            }
+            journal.torn = false;
+            journal.lines += changed.len();
+        }
+
+        if journal.lines <= COMPACT_AFTER.max(self.store().entries.len()) {
+            return;
+        }
+        if let Err(error) = self.compact(path).await {
+            tracing::warn!("could not compact the {name} labels: {error}");
+            return;
+        }
+        *journal = Journal::default();
+    }
+
+    fn unsaved(&self) -> (Vec<EthAddress>, Vec<u8>) {
+        let mut store = self.store();
+        let changed: Vec<EthAddress> = store.unsaved.drain().collect();
+        let mut lines = Vec::new();
+        for address in &changed {
+            let Some(entry) = store.entries.get(address) else {
+                continue;
+            };
+            let line = Line {
+                address: address.to_string(),
+                entry: entry.clone(),
+            };
+            match serde_json::to_vec(&line) {
+                Ok(line) => {
+                    lines.extend_from_slice(&line);
+                    lines.push(b'\n');
+                }
+                Err(error) => {
+                    tracing::warn!("could not encode a {} label: {error}", self.name());
+                }
+            }
+        }
+        (changed, lines)
+    }
+
+    async fn compact(&self, path: &Path) -> io::Result<()> {
         let snapshot: BTreeMap<String, Entry> = self
-            .entries()
+            .store()
+            .entries
             .iter()
             .map(|(address, entry)| (address.to_string(), entry.clone()))
             .collect();
-        let body = match serde_json::to_vec(&snapshot) {
-            Ok(body) => body,
-            Err(error) => {
-                tracing::warn!("could not encode the {name} labels: {error}");
-                return;
-            }
-        };
-        let _saving = self.saving.lock().await;
-        let temporary = path.with_extension("json.tmp");
-        if let Some(parent) = path.parent()
-            && let Err(error) = tokio::fs::create_dir_all(parent).await
-        {
-            tracing::warn!("could not create {}: {error}", parent.display());
-            return;
-        }
-        if let Err(error) = tokio::fs::write(&temporary, body).await {
-            tracing::warn!("could not save the {name} labels: {error}");
-            return;
-        }
-        if let Err(error) = tokio::fs::rename(&temporary, path).await {
-            tracing::warn!("could not save the {name} labels: {error}");
-        }
+        replace(path, &serde_json::to_vec(&snapshot)?).await?;
+        tokio::fs::remove_file(journal_of(path)).await
     }
 
     async fn lookup(&self, address: &EthAddress) -> Answer {
@@ -292,10 +420,11 @@ impl Shared {
 
     fn enqueue(self: &Arc<Self>, addresses: Vec<EthAddress>, force: bool) {
         let fresh: Vec<EthAddress> = {
-            let store = self.entries();
+            let store = self.store();
             let revision = self.fetcher.revision();
             let answered = |address: &EthAddress| {
                 store
+                    .entries
                     .get(address)
                     .is_some_and(|entry| entry.revision >= revision)
             };
@@ -532,9 +661,9 @@ impl LabelProvider for OnlineLabels {
         let shared = &self.shared;
         let mut labels = shared.inner.fetch_labels_for(addresses).await?;
 
-        let store = shared.entries();
+        let store = shared.store();
         for address in addresses {
-            let Some(entry) = store.get(address) else {
+            let Some(entry) = store.entries.get(address) else {
                 continue;
             };
             let found = labels.entry(*address).or_default();
@@ -559,7 +688,7 @@ impl LabelProvider for OnlineLabels {
     fn stored(&self) -> Vec<StoredLabel> {
         let shared = &self.shared;
         let mut stored = shared.inner.stored();
-        stored.extend(shared.entries().iter().flat_map(|(address, entry)| {
+        stored.extend(shared.store().entries.iter().flat_map(|(address, entry)| {
             entry.labels(shared.name()).map(|label| StoredLabel {
                 address: *address,
                 value: label.value().to_owned(),
@@ -945,5 +1074,133 @@ mod tests {
         settle(&second).await;
         assert_eq!(fetcher.asked.load(Ordering::Relaxed), 0);
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("online-{name}-{}-{}", std::process::id(), now()));
+        std::fs::create_dir_all(&directory).expect("a directory");
+        directory.join("scripted.json")
+    }
+
+    fn discard(path: &Path) {
+        if let Some(directory) = path.parent() {
+            let _ = std::fs::remove_dir_all(directory);
+        }
+    }
+
+    fn numbered(number: usize) -> EthAddress {
+        let mut bytes = [0; 20];
+        bytes[..8].copy_from_slice(&(number as u64).to_be_bytes());
+        EthAddress::from(bytes)
+    }
+
+    fn named(name: &str) -> Found {
+        vec![name.to_owned()].into()
+    }
+
+    fn known(provider: &OnlineLabels, address: EthAddress) -> Option<String> {
+        let store = provider.shared.store();
+        store.entries.get(&address)?.labels.first().cloned()
+    }
+
+    #[tokio::test]
+    async fn a_file_of_the_old_format_is_read_and_only_appended_to() {
+        let path = scratch("old");
+        let address = EthAddress::from([7; 20]);
+        let old = format!(r#"{{"{address}":{{"labels":["Binance"],"at":5}}}}"#);
+        std::fs::write(&path, &old).expect("written");
+
+        let first = provider(scripted(Mood::Labeled), Some(path.clone()));
+        assert_eq!(known(&first, address).as_deref(), Some("Binance"));
+        first.shared.remember(numbered(1), named("Kraken"));
+        first.shared.persist().await;
+        first.shared.remember(address, named("OKX"));
+        first.shared.persist().await;
+        first.shared.persist().await;
+
+        assert_eq!(std::fs::read_to_string(&path).expect("kept"), old);
+        let journal = std::fs::read_to_string(journal_of(&path)).expect("a journal");
+        assert_eq!(journal.lines().count(), 2);
+
+        let second = provider(scripted(Mood::Labeled), Some(path.clone()));
+        assert_eq!(known(&second, address).as_deref(), Some("OKX"));
+        assert_eq!(known(&second, numbered(1)).as_deref(), Some("Kraken"));
+        discard(&path);
+    }
+
+    #[tokio::test]
+    async fn a_torn_line_costs_only_itself() {
+        let path = scratch("torn");
+        let first = provider(scripted(Mood::Labeled), Some(path.clone()));
+        first.shared.remember(numbered(1), named("Kraken"));
+        first.shared.persist().await;
+        let mut journal = std::fs::read(journal_of(&path)).expect("a journal");
+        journal.extend_from_slice(b"{\"address\":\"0x00");
+        std::fs::write(journal_of(&path), journal).expect("written");
+
+        let second = provider(scripted(Mood::Labeled), Some(path.clone()));
+        assert_eq!(known(&second, numbered(1)).as_deref(), Some("Kraken"));
+        second.shared.remember(numbered(2), named("OKX"));
+        second.shared.persist().await;
+
+        let third = provider(scripted(Mood::Labeled), Some(path.clone()));
+        assert_eq!(known(&third, numbered(1)).as_deref(), Some("Kraken"));
+        assert_eq!(known(&third, numbered(2)).as_deref(), Some("OKX"));
+        discard(&path);
+    }
+
+    #[tokio::test]
+    async fn a_long_journal_is_folded_into_the_file() {
+        let path = scratch("fold");
+        let first = provider(scripted(Mood::Labeled), Some(path.clone()));
+        for number in 0..COMPACT_AFTER {
+            first.shared.remember(numbered(number), named("Kraken"));
+        }
+        first.shared.persist().await;
+        assert!(!path.exists());
+        let stale = std::fs::read(journal_of(&path)).expect("a journal");
+
+        first.shared.remember(numbered(0), named("OKX"));
+        first.shared.persist().await;
+        assert!(path.exists());
+        assert!(!journal_of(&path).exists());
+        assert!(!path.with_extension("json.tmp").exists());
+
+        let second = provider(scripted(Mood::Labeled), Some(path.clone()));
+        assert_eq!(second.stored().len(), COMPACT_AFTER);
+        assert_eq!(known(&second, numbered(0)).as_deref(), Some("OKX"));
+
+        let mut leftover = stale;
+        let line = Line {
+            address: numbered(0).to_string(),
+            entry: second.shared.store().entries[&numbered(0)].clone(),
+        };
+        leftover.extend(serde_json::to_vec(&line).expect("a line"));
+        leftover.push(b'\n');
+        std::fs::write(journal_of(&path), leftover).expect("written");
+        let third = provider(scripted(Mood::Labeled), Some(path.clone()));
+        assert_eq!(third.stored().len(), COMPACT_AFTER);
+        assert_eq!(known(&third, numbered(0)).as_deref(), Some("OKX"));
+        discard(&path);
+    }
+
+    #[tokio::test]
+    async fn labels_that_could_not_be_saved_are_saved_next_time() {
+        let path = scratch("retry");
+        let blocker = journal_of(&path);
+        std::fs::create_dir_all(&blocker).expect("a directory");
+        let first = provider(scripted(Mood::Labeled), Some(path.clone()));
+        first.shared.remember(numbered(1), named("Kraken"));
+        first.shared.persist().await;
+        assert_eq!(first.shared.store().unsaved.len(), 1);
+
+        std::fs::remove_dir(&blocker).expect("removed");
+        first.shared.persist().await;
+        assert!(first.shared.store().unsaved.is_empty());
+
+        let second = provider(scripted(Mood::Labeled), Some(path.clone()));
+        assert_eq!(known(&second, numbered(1)).as_deref(), Some("Kraken"));
+        discard(&path);
     }
 }
