@@ -80,10 +80,7 @@ mod tests {
     fn transaction(id: u64) -> NativeTransaction {
         let detail = NativeDetail::Evm(EvmDetail::Transaction(EvmTx::default()));
         let mut found = NativeTransaction::new(
-            TxRef {
-                chain: ETHEREUM,
-                id: Box::new(id.to_be_bytes()),
-            },
+            TxRef::new(ETHEREUM, &id.to_be_bytes()).unwrap(),
             NativePlace {
                 block: id,
                 index: 0,

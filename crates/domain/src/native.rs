@@ -500,10 +500,7 @@ mod tests {
     fn transaction(id: u8, to: Option<Bucket>) -> NativeTransaction {
         let detail = NativeDetail::Evm(EvmDetail::Transaction(EvmTx::default()));
         let mut transaction = NativeTransaction::new(
-            TxRef {
-                chain: ETHEREUM,
-                id: Box::new([id]),
-            },
+            TxRef::new(ETHEREUM, &[id]).unwrap(),
             NativePlace {
                 block: 1,
                 index: 0,

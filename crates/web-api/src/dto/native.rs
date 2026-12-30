@@ -112,13 +112,13 @@ impl NativeNodeResponse {
 }
 
 fn tx_id(tx: &TxRef) -> String {
-    format!("0x{}", hex::encode(&tx.id))
+    tx.to_string()
 }
 
 fn bucket_id(bucket: &Bucket) -> String {
     match bucket {
         Bucket::Account(address) => format!("0x{}", hex::encode(address.account())),
-        Bucket::Output { tx, index } => format!("{}:{index}", tx_id(tx)),
+        Bucket::Output { tx, index, .. } => format!("0x{}:{index}", hex::encode(tx)),
         Bucket::Bridge(crossing) => {
             format!("{}:0x{}", crossing.protocol, hex::encode(crossing.id))
         }

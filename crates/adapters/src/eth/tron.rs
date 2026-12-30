@@ -10,9 +10,7 @@ use application::{
     BoxStream,
     eth::{
         methods::{is_token_method, selector_of},
-        ports::{
-            EthRpcSource, EthTxSource, FoundLog, LogQuery, NativeMoveRepository, Reverted,
-        },
+        ports::{EthRpcSource, EthTxSource, FoundLog, LogQuery, NativeMoveRepository, Reverted},
     },
 };
 use domain::{
@@ -223,10 +221,12 @@ impl TronTxSource {
     async fn json_rpc(&self, method: &str, params: Value) -> io::Result<Value> {
         let mut answer = self
             .pool
-            .post_json(
+            .post_json_preferring(
+                method,
                 "jsonrpc",
                 &json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }),
                 |answer| answer.get("result").is_some(),
+                |answer| answer["result"].is_array(),
             )
             .await?;
         Ok(answer["result"].take())

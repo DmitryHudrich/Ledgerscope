@@ -16,9 +16,11 @@ use crate::{
 };
 
 mod history;
+mod memory;
 mod protocols;
 
 pub use history::PeerHistory;
+pub use memory::{CrossingKey, CrossingMemory, CrossingStore};
 pub use protocols::read;
 
 const RECEIPTS_AT_ONCE: usize = 4;
@@ -28,7 +30,7 @@ const CLOSE_BLOCKS: u64 = 16;
 const HEAD_SLACK: u64 = 3;
 const MAX_ROUNDS: u32 = 48;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Side {
     Departure,
     Arrival,
@@ -514,6 +516,7 @@ pub struct Reach {
 #[derive(Clone, Default)]
 pub struct CrossingResolver {
     chains: HashMap<u64, Reach>,
+    memory: Arc<CrossingMemory>,
 }
 
 pub struct FarSide {
@@ -534,8 +537,8 @@ impl Answer {
 }
 
 impl CrossingResolver {
-    pub fn new(chains: HashMap<u64, Reach>) -> Self {
-        Self { chains }
+    pub fn new(chains: HashMap<u64, Reach>, memory: Arc<CrossingMemory>) -> Self {
+        Self { chains, memory }
     }
 
     pub async fn other_side(&self, chain: u64, crossing: &Crossing, at: u64) -> Answer {
@@ -553,7 +556,7 @@ impl CrossingResolver {
             let Some(reach) = self.chains.get(&peer) else {
                 continue;
             };
-            let answer = seek(reach, chain, peer, crossing, at).await;
+            let answer = self.seek(reach, chain, peer, crossing, at).await;
             if answer.side.is_some() {
                 return answer;
             }
@@ -561,39 +564,67 @@ impl CrossingResolver {
         }
         Answer::without(status)
     }
-}
 
-async fn seek(reach: &Reach, near: u64, far: u64, crossing: &Crossing, at: u64) -> Answer {
-    let Some(hunt) = protocols::hunt(crossing, near, far, at) else {
-        return Answer::without(CrossingStatus::Unsearchable);
-    };
-    let mut failed = false;
-    for finder in &reach.finders {
-        match finder.candidates(&hunt).await {
-            Ok(candidates) => match confirm(reach, near, far, crossing, &hunt, candidates).await {
-                Ok(Some(side)) => {
-                    return Answer {
-                        status: CrossingStatus::Linked,
-                        side: Some(side),
-                    };
+    async fn seek(
+        &self,
+        reach: &Reach,
+        near: u64,
+        far: u64,
+        crossing: &Crossing,
+        at: u64,
+    ) -> Answer {
+        let Some(hunt) = protocols::hunt(crossing, near, far, at) else {
+            return Answer::without(CrossingStatus::Unsearchable);
+        };
+        let key = CrossingKey {
+            order: crossing.order(),
+            side: hunt.side,
+            chain: far,
+        };
+        if let Some(tx) = self.memory.linked(&key).await
+            && let Ok(Some(side)) = confirm(reach, near, far, crossing, &hunt, vec![tx]).await
+        {
+            return Answer {
+                status: CrossingStatus::Linked,
+                side: Some(side),
+            };
+        }
+        let finders = reach.finders.len();
+        if self.memory.missed(key, finders) {
+            return Answer::without(CrossingStatus::NotFound);
+        }
+        let mut failed = false;
+        for finder in &reach.finders {
+            match finder.candidates(&hunt).await {
+                Ok(candidates) => {
+                    match confirm(reach, near, far, crossing, &hunt, candidates).await {
+                        Ok(Some(side)) => {
+                            let tx = side.mined.tx();
+                            self.memory.link(key, *tx.tx_hash(), tx.timestamp()).await;
+                            return Answer {
+                                status: CrossingStatus::Linked,
+                                side: Some(side),
+                            };
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            tracing::warn!("chain {far}: no transaction of a crossing: {error}");
+                            failed = true;
+                        }
+                    }
                 }
-                Ok(None) => {}
                 Err(error) => {
-                    tracing::warn!("chain {far}: no transaction of a crossing: {error}");
+                    tracing::warn!("chain {far}: could not look for a bridge crossing: {error}");
                     failed = true;
                 }
-            },
-            Err(error) => {
-                tracing::warn!("chain {far}: could not look for a bridge crossing: {error}");
-                failed = true;
             }
         }
+        if failed {
+            return Answer::without(CrossingStatus::Failed);
+        }
+        self.memory.miss(key, finders, &hunt);
+        Answer::without(CrossingStatus::NotFound)
     }
-    Answer::without(if failed {
-        CrossingStatus::Failed
-    } else {
-        CrossingStatus::NotFound
-    })
 }
 
 async fn confirm(

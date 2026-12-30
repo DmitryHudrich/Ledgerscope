@@ -27,7 +27,9 @@ use application::account::{
     AuthService, CanvasService, CaseService, JournalStore, LabelService, RpcNodeService,
     SharedRpcNode, SharedRpcService, SharedRpcStore, TeamService, User,
 };
-use application::crossings::{CrossingFinder, CrossingResolver, PeerHistory, Reach};
+use application::crossings::{
+    CrossingFinder, CrossingMemory, CrossingResolver, CrossingStore, PeerHistory, Reach,
+};
 use application::eth::{Across, PeerChain};
 use application::eth::{
     BuildBoard, CachingActorResolver, ChainPoolRegistry, EthExplorer, ExploreLimits,
@@ -206,6 +208,7 @@ pub struct AppState {
     scans: Arc<ScanBoard>,
     builds: Arc<BuildBoard>,
     storage: Option<ClickhouseTxRepository>,
+    crossings: Arc<CrossingMemory>,
     started_at: OffsetDateTime,
     screener_max_events: usize,
     valuations: Option<Arc<ValuationService>>,
@@ -316,6 +319,7 @@ impl AppState {
             self.connected()
                 .map(|(id, chain)| (id, chain.reach(dataset)))
                 .collect(),
+            self.crossings.clone(),
         )
     }
 
@@ -471,6 +475,12 @@ impl AppState {
             scans,
             builds,
             storage: shared.repository.clone(),
+            crossings: Arc::new(CrossingMemory::new(
+                shared
+                    .repository
+                    .clone()
+                    .map(|store| Arc::new(store) as Arc<dyn CrossingStore>),
+            )),
             started_at: OffsetDateTime::now_utc(),
             screener_max_events: config.screener.max_events,
             valuations: valuations(config, &http_client, shared.repository.as_ref()),

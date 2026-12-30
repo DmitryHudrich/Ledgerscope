@@ -2,6 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use alloy_primitives::TxHash;
@@ -10,17 +11,28 @@ use tokio::sync::Mutex;
 
 use domain::eth::{BlockRange, EthAddress, MinedTx};
 
-use super::blocks_between;
+use super::{blocks_between, memory::settled};
 use crate::eth::ports::{AddressHistory, AddressScreener, EthRpcSource, EthTxIndex, HistoryPage};
 
 const TXS_AT_ONCE: usize = 6;
 const EVENTS_PER_TX: usize = 2;
+const MOST_TXS: usize = 10_000;
+const MOST_LISTS: usize = 5_000;
+const UNCOVERED_FOR: Duration = Duration::from_secs(60);
 
 pub struct PeerHistory {
     index: Option<Arc<dyn EthTxIndex>>,
     screener: Option<Arc<dyn AddressScreener>>,
     rpc: Arc<dyn EthRpcSource>,
-    windows: Mutex<HashMap<(u64, u64), Option<BlockRange>>>,
+    windows: Mutex<HashMap<(u64, u64), (Instant, Option<BlockRange>)>>,
+    listed: Mutex<HashMap<(EthAddress, u64, u64), Listed>>,
+    mined: Mutex<HashMap<TxHash, MinedTx>>,
+}
+
+#[derive(Clone)]
+struct Listed {
+    hashes: Vec<TxHash>,
+    complete: bool,
 }
 
 impl PeerHistory {
@@ -34,12 +46,16 @@ impl PeerHistory {
             screener,
             rpc,
             windows: Mutex::new(HashMap::new()),
+            listed: Mutex::new(HashMap::new()),
+            mined: Mutex::new(HashMap::new()),
         }
     }
 
     async fn indexed(&self, index: &dyn EthTxIndex, from: u64, to: u64) -> Option<BlockRange> {
         let mut windows = self.windows.lock().await;
-        if let Some(known) = windows.get(&(from, to)) {
+        if let Some((at, known)) = windows.get(&(from, to))
+            && (known.is_some() || at.elapsed() < UNCOVERED_FOR)
+        {
             return *known;
         }
         let covered = async {
@@ -61,18 +77,22 @@ impl PeerHistory {
             tracing::debug!("the index was not asked for a peer window: {error}");
             None
         });
-        windows.insert((from, to), covered);
+        windows.insert((from, to), (Instant::now(), covered));
         covered
     }
 
-    async fn screened(
+    async fn list(
         &self,
         screener: &dyn AddressScreener,
         address: &EthAddress,
         from: u64,
         to: u64,
         limit: usize,
-    ) -> Result<HistoryPage, io::Error> {
+    ) -> Result<Listed, io::Error> {
+        let key = (*address, from, to);
+        if let Some(known) = self.listed.lock().await.get(&key) {
+            return Ok(known.clone());
+        }
         let until = to.saturating_add(1).saturating_mul(1_000);
         let found = screener
             .activity(address, Some(until), limit.saturating_mul(EVENTS_PER_TX))
@@ -87,16 +107,50 @@ impl PeerHistory {
             .map(|event| event.tx_hash)
             .filter(|hash| seen.insert(*hash))
             .collect();
-        let mut complete = reached && hashes.len() <= limit;
+        let complete = reached && hashes.len() <= limit;
         hashes.truncate(limit);
+        let found = Listed { hashes, complete };
+        if settled(to) {
+            let mut listed = self.listed.lock().await;
+            if listed.len() >= MOST_LISTS {
+                listed.clear();
+            }
+            listed.insert(key, found.clone());
+        }
+        Ok(found)
+    }
 
-        let mut answers = futures::stream::iter(hashes)
+    async fn screened(
+        &self,
+        screener: &dyn AddressScreener,
+        address: &EthAddress,
+        from: u64,
+        to: u64,
+        limit: usize,
+    ) -> Result<HistoryPage, io::Error> {
+        let Listed {
+            hashes,
+            mut complete,
+        } = self.list(screener, address, from, to, limit).await?;
+        let mut txs: Vec<MinedTx> = Vec::with_capacity(hashes.len());
+        let mut wanted = Vec::new();
+        {
+            let mined = self.mined.lock().await;
+            for hash in hashes {
+                match mined.get(&hash) {
+                    Some(known) => txs.push(known.clone()),
+                    None => wanted.push(hash),
+                }
+            }
+        }
+
+        let mut answers = futures::stream::iter(wanted)
             .map(|hash| async move { self.rpc.mined(&hash).await })
-            .buffered(TXS_AT_ONCE);
-        let mut txs: Vec<MinedTx> = Vec::new();
+            .buffer_unordered(TXS_AT_ONCE);
+        let mut fresh: Vec<MinedTx> = Vec::new();
         while let Some(answer) = answers.next().await {
             match answer {
-                Ok(Some(mined)) => txs.push(mined),
+                Ok(Some(mined)) => fresh.push(mined),
                 Ok(None) => complete = false,
                 Err(error) => {
                     tracing::debug!("a transaction of a peer history was not read: {error}");
@@ -104,6 +158,17 @@ impl PeerHistory {
                 }
             }
         }
+        let mut mined = self.mined.lock().await;
+        if mined.len().saturating_add(fresh.len()) > MOST_TXS {
+            mined.clear();
+        }
+        mined.extend(
+            fresh
+                .iter()
+                .filter(|found| settled(found.tx().timestamp()))
+                .map(|found| (*found.tx().tx_hash(), found.clone())),
+        );
+        txs.extend(fresh);
         Ok(HistoryPage { txs, complete })
     }
 }

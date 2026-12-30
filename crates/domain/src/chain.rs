@@ -10,7 +10,7 @@ pub const TRON_SHASTA: u64 = 2_494_104_990;
 pub const TRON_NILE: u64 = 3_448_148_188;
 
 const LONGEST_ACCOUNT: usize = 36;
-const LONGEST_TX_ID: usize = 64;
+pub const LONGEST_TX_ID: usize = 64;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ChainFamily {

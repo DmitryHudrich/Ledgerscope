@@ -1,4 +1,5 @@
 mod actor_row;
+mod links;
 mod pool_row;
 mod quotes;
 mod raw;
@@ -218,6 +219,7 @@ impl ClickhouseTxRepository {
             String::new(),
         )
         .await?;
+        self.execute(links::LINKS_SCHEMA, String::new()).await?;
         for schema in quotes::QUOTE_SCHEMAS {
             self.execute(schema, String::new()).await?;
         }

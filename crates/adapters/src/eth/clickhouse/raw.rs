@@ -599,11 +599,7 @@ impl ClickhouseTxRepository {
             header,
             tx: lenient(row.tx),
             receipt: lenient(row.receipt),
-            trace: own_trace(
-                self.raw_trace(row.block_number).await?,
-                key,
-                row.tx_index,
-            ),
+            trace: own_trace(self.raw_trace(row.block_number).await?, key, row.tx_index),
         }))
     }
 }

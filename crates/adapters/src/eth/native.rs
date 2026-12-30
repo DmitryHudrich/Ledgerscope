@@ -1,3 +1,4 @@
+use alloy_primitives::TxHash;
 use std::str::FromStr;
 
 use alloy_primitives::{B256, Bytes, U256, b256};
@@ -6,7 +7,7 @@ use application::eth::{
     methods::selector_of,
 };
 use domain::{
-    chain::{AssetKind, Bucket, ChainAddress, ChainAsset, ChainFamily, TxRef},
+    chain::{AssetKind, Bucket, ChainAddress, ChainAsset, ChainFamily, LONGEST_TX_ID, TxRef},
     eth::{EthAddress, EthLog},
     native::{
         NativeAmount, NativeDetail, NativeKind, NativePlace, NativeTransaction, Origin, Outcome,
@@ -38,15 +39,16 @@ pub struct RawParts<'a> {
 
 impl RawParts<'_> {
     fn start(&self, detail: NativeDetail) -> NativeTransaction {
-        let id = hex::decode(self.key);
-        let readable = id.is_ok();
+        let named = hex::decode(self.key)
+            .ok()
+            .and_then(|id| TxRef::new(self.chain, &id));
+        let readable = named.is_some();
+        let kept = self.key.as_bytes();
+        let shown = &kept[..kept.len().min(LONGEST_TX_ID)];
         let mut found = NativeTransaction::new(
-            TxRef {
-                chain: self.chain,
-                id: id
-                    .unwrap_or_else(|_| self.key.as_bytes().to_vec())
-                    .into_boxed_slice(),
-            },
+            named
+                .or_else(|| TxRef::new(self.chain, shown))
+                .unwrap_or_else(|| TxRef::of_hash(self.chain, &TxHash::ZERO)),
             self.place.clone(),
             detail,
         );
