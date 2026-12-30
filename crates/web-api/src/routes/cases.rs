@@ -19,7 +19,7 @@ use crate::{
             CreateCommentRequest, LogEntryResponse, PreviewResponse, SharedAddressResponse,
             UpdateCaseRequest, UpdateCommentRequest, parse_day,
         },
-        parse_address,
+        parse_address_maybe_on,
     },
     routes::{ApiError, ErrorResponse},
     state::AppState,
@@ -515,7 +515,7 @@ pub(crate) async fn add_comment(
         address: request
             .address
             .as_deref()
-            .map(|raw| parse_address(raw).map_err(ApiError::bad_request))
+            .map(|raw| parse_address_maybe_on(request.chain_id, raw).map_err(ApiError::bad_request))
             .transpose()?,
         tx_hash: request.tx_hash.as_deref().map(parse_hash).transpose()?,
     };

@@ -23,7 +23,7 @@ use crate::{
             LabelVersionDeletedResponse, LabelVersionResponse, UpdateLabelRequest,
             UserLabelResponse, parse_id, team_ids,
         },
-        parse_address,
+        parse_address_maybe_on, parse_address_on,
     },
     routes::{ApiError, ErrorResponse},
     state::AppState,
@@ -53,7 +53,10 @@ pub struct LabelsQuery {
     addresses: Option<String>,
 }
 
-fn addresses(raw: Option<&str>) -> Result<Option<Vec<EthAddress>>, ApiError> {
+fn addresses(
+    chain_id: Option<u64>,
+    raw: Option<&str>,
+) -> Result<Option<Vec<EthAddress>>, ApiError> {
     let Some(raw) = raw.map(str::trim).filter(|raw| !raw.is_empty()) else {
         return Ok(None);
     };
@@ -62,7 +65,7 @@ fn addresses(raw: Option<&str>) -> Result<Option<Vec<EthAddress>>, ApiError> {
         .map(str::trim)
         .filter(|address| !address.is_empty())
         .map(|address| {
-            parse_address(address)
+            parse_address_maybe_on(chain_id, address)
                 .map_err(|message| ApiError::new(StatusCode::BAD_REQUEST, message))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -90,7 +93,7 @@ pub(crate) async fn labels(
     current: CurrentUser,
     Query(query): Query<LabelsQuery>,
 ) -> Result<Json<Vec<UserLabelResponse>>, ApiError> {
-    let addresses = addresses(query.addresses.as_deref())?;
+    let addresses = addresses(query.chain_id, query.addresses.as_deref())?;
     let labels = accounts(&state)?
         .labels
         .visible(&current.actor, query.chain_id, addresses.as_deref())
@@ -115,7 +118,7 @@ pub(crate) async fn create_label(
     Json(request): Json<CreateLabelRequest>,
 ) -> Result<(StatusCode, Json<UserLabelResponse>), ApiError> {
     let scope = request.scope.input()?;
-    let address = parse_address(&request.address)
+    let address = parse_address_on(request.chain_id, &request.address)
         .map_err(|message| ApiError::new(StatusCode::BAD_REQUEST, message))?;
     let label = accounts(&state)?
         .labels
@@ -156,7 +159,7 @@ pub(crate) async fn create_labels(
         .addresses
         .iter()
         .map(|address| {
-            parse_address(address)
+            parse_address_on(request.chain_id, address)
                 .map_err(|message| ApiError::new(StatusCode::BAD_REQUEST, message))
         })
         .collect::<Result<Vec<_>, _>>()?;

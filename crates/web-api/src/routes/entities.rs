@@ -14,7 +14,7 @@ use crate::{
     auth::{CurrentUser, accounts},
     dto::{
         account::{parse_id, team_ids},
-        parse_address,
+        parse_address_on,
         registry::{
             AddEntityAddressesRequest, AddExchangeAddressesRequest, AddressBatchResponse,
             AttributionPage, ChainQuery, ClusterResponse, CreateEntityRequest, CreateFactRequest,
@@ -61,9 +61,11 @@ fn address_items(
     requests
         .iter()
         .map(|request| {
+            let chain_id = request.chain.resolve(state)?;
             Ok(AddressItem {
-                chain_id: request.chain.resolve(state)?,
-                address: parse_address(&request.address).map_err(ApiError::bad_request)?,
+                chain_id,
+                address: parse_address_on(chain_id, &request.address)
+                    .map_err(ApiError::bad_request)?,
                 role: request.role,
             })
         })

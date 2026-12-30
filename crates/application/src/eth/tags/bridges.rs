@@ -2,11 +2,23 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use domain::eth::{EthAddress, SourceKind, Tag, TagSource, TagSubject};
+use domain::{
+    chain::ChainFamily,
+    eth::{EthAddress, SourceKind, Tag, TagSource, TagSubject},
+};
 
 use super::{Flows, Heuristic};
 
-const TRON_BRIDGES: &str = include_str!("../../../data/tron-bridges.json");
+const LISTS: [(&str, &str); 2] = [
+    (
+        "ethereum-bridges",
+        include_str!("../../../data/ethereum-bridges.json"),
+    ),
+    (
+        "tron-bridges",
+        include_str!("../../../data/tron-bridges.json"),
+    ),
+];
 
 #[derive(Deserialize)]
 struct Listing {
@@ -43,37 +55,42 @@ pub struct Bridge {
 
 pub struct KnownBridges {
     listed: HashMap<EthAddress, Bridge>,
+    list: &'static str,
 }
 
 impl KnownBridges {
     pub fn on(chain_id: u64) -> Self {
-        let listing = serde_json::from_str::<Listing>(TRON_BRIDGES)
-            .inspect_err(|error| tracing::error!("the list of bridges is unreadable: {error}"))
-            .map(|listing| listing.entities)
-            .unwrap_or_default();
         let mut listed = HashMap::new();
-        for entity in listing {
-            for entry in entity.addresses {
-                if entry.chain != chain_id {
-                    continue;
-                }
-                match EthAddress::parse_any(&entry.address) {
-                    Ok(address) => {
-                        listed.insert(
-                            address,
-                            Bridge {
-                                name: entity.name.clone(),
-                                confidence: entry.provenance.confidence,
-                                evidence: entry.provenance.evidence,
-                                arrivals_only: entry.arrivals_only,
-                            },
-                        );
+        let mut list = LISTS[0].0;
+        for (name, raw) in LISTS {
+            let entities = serde_json::from_str::<Listing>(raw)
+                .inspect_err(|error| tracing::error!("the list {name} is unreadable: {error}"))
+                .map(|listing| listing.entities)
+                .unwrap_or_default();
+            for entity in entities {
+                for entry in entity.addresses {
+                    if entry.chain != chain_id {
+                        continue;
                     }
-                    Err(error) => tracing::error!("bridge {}: {error}", entry.address),
+                    list = name;
+                    match ChainFamily::of(chain_id).parse(&entry.address) {
+                        Ok(address) => {
+                            listed.insert(
+                                address,
+                                Bridge {
+                                    name: entity.name.clone(),
+                                    confidence: entry.provenance.confidence,
+                                    evidence: entry.provenance.evidence,
+                                    arrivals_only: entry.arrivals_only,
+                                },
+                            );
+                        }
+                        Err(error) => tracing::error!("bridge {}: {error}", entry.address),
+                    }
                 }
             }
         }
-        Self { listed }
+        Self { listed, list }
     }
 
     pub fn listed(&self, address: &EthAddress) -> Option<&Bridge> {
@@ -81,7 +98,7 @@ impl KnownBridges {
     }
 
     pub fn origin(&self) -> TagSource {
-        TagSource::new(SourceKind::Agent, "tron-bridges", 1)
+        TagSource::new(SourceKind::Agent, self.list, 1)
     }
 }
 
@@ -123,11 +140,14 @@ mod tests {
 
     #[test]
     fn every_listed_bridge_has_a_readable_address_and_evidence() {
-        let bridges = KnownBridges::on(TRON);
-        let listing: Listing = serde_json::from_str(TRON_BRIDGES).unwrap();
-        let written: usize = listing.entities.iter().map(|e| e.addresses.len()).sum();
-        assert_eq!(bridges.listed.len(), written);
-        assert!(bridges.listed.values().all(|b| !b.evidence.is_empty()));
+        for (chain, (name, raw)) in [1, TRON].into_iter().zip(LISTS) {
+            let bridges = KnownBridges::on(chain);
+            let listing: Listing = serde_json::from_str(raw).unwrap();
+            let written: usize = listing.entities.iter().map(|e| e.addresses.len()).sum();
+            assert_eq!(bridges.listed.len(), written);
+            assert!(bridges.listed.values().all(|b| !b.evidence.is_empty()));
+            assert_eq!(bridges.origin().name(), name);
+        }
     }
 
     #[test]

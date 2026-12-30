@@ -49,7 +49,7 @@ use crate::{
     auth::{MaybeActor, MaybeUser},
     dto::{
         ChainsResponse, CoverageResponse, DatasetResponse, GraphRequest, GraphResponse,
-        HistogramResponse, RpcConfirmationResponse, ScopeRequest, parse_address,
+        HistogramResponse, RpcConfirmationResponse, ScopeRequest, parse_address_on,
         taint::{TaintGraphResponse, TaintRequest},
     },
     openapi::ApiDoc,
@@ -310,7 +310,7 @@ pub(crate) async fn asked<'a>(
 ) -> Result<(&'a ChainState, ExploreRequest), ApiError> {
     let selector = request.chain.as_ref().map(|chain| chain.selector());
     let chain = chain(state, selector.as_deref())?;
-    let asked = explore_request(request)?;
+    let asked = explore_request(chain.meta().chain_id, request)?;
     ensure_mined(chain, request).await?;
     Ok((chain, asked))
 }
@@ -334,7 +334,7 @@ async fn ensure_mined(chain: &ChainState, request: &GraphRequest) -> Result<(), 
     }
 }
 
-fn explore_request(request: &GraphRequest) -> Result<ExploreRequest, ApiError> {
+fn explore_request(chain_id: u64, request: &GraphRequest) -> Result<ExploreRequest, ApiError> {
     let spans = request_spans(request)?;
     let choices: Vec<SpanChoice> = request
         .ranges
@@ -351,7 +351,7 @@ fn explore_request(request: &GraphRequest) -> Result<ExploreRequest, ApiError> {
     let mut roots = Vec::with_capacity(request.roots.len());
     for root in &request.roots {
         roots.push(GraphRoot::new(
-            parse_address(&root.address).map_err(ApiError::bad_request)?,
+            parse_address_on(chain_id, &root.address).map_err(ApiError::bad_request)?,
             root.depth,
         ));
     }
@@ -435,7 +435,7 @@ async fn trace_taint(
         .min(taint::FULL_SHARE_BPS);
     let mut stops = Vec::with_capacity(request.stops.len());
     for stop in &request.stops {
-        stops.push(parse_address(stop).map_err(ApiError::bad_request)?);
+        stops.push(parse_address_on(chain.meta().chain_id, stop).map_err(ApiError::bad_request)?);
     }
     let defaults = TraceRequest::default();
     let taint = TraceRequest {

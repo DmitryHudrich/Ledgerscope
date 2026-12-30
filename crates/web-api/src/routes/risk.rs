@@ -74,7 +74,7 @@ pub(crate) async fn lookup(
     Json(request): Json<RiskLookupRequest>,
 ) -> Result<Json<Vec<AddressMarksResponse>>, ApiError> {
     let chain_id = request.chain.resolve(&state)?;
-    let addresses = parse_addresses(&request.addresses)?;
+    let addresses = parse_addresses(Some(chain_id), &request.addresses)?;
     let marks = risk::markers(&state, chain_id, actor.as_ref())
         .await?
         .marks(&addresses)
@@ -274,7 +274,7 @@ async fn add(
     request: AddWatchesRequest,
 ) -> Result<Json<AddedWatchesResponse>, ApiError> {
     let chain_id = request.chain.resolve(state)?;
-    let addresses = parse_addresses(&request.addresses)?;
+    let addresses = parse_addresses(Some(chain_id), &request.addresses)?;
     let accounts = accounts(state)?;
     let shown = addresses
         .iter()

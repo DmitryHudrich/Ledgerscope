@@ -1,0 +1,1426 @@
+{
+  "kind": "ledgerscope.registry",
+  "version": 1,
+  "title": "Ethereum bridges",
+  "exported_at": "2026-12-30T00:00:00Z",
+  "fields": [],
+  "categories": [
+    {
+      "slug": "bridge",
+      "name": "Bridge",
+      "parent": null,
+      "default_risk": "low"
+    }
+  ],
+  "entities": [
+    {
+      "ref": "usdt0",
+      "kind": "protocol",
+      "name": "USDT0",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://usdt0.to",
+      "description": "Cross-chain bridge on Ethereum",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0x6C96dE32CEa08842dcc4058c14d3aaAD7Fa41dee",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "USDT0 OFT Adapter; https://docs.usdt0.to/technical-documentation/deployments; eth_getCode on ethereum-rpc.publicnode.com returned 2739 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xAEf027F94008430BF4Fc27FFABB49ea6F1dd3414",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "USDT0 OFT Adapter (IOTA lockbox); https://docs.usdt0.to/technical-documentation/deployments; eth_getCode on ethereum-rpc.publicnode.com returned 2739 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xb9c2321BB7D0Db468f570D10A424d1Cc8EFd696C",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "XAUT0 OFT Adapter; https://docs.usdt0.to/technical-documentation/deployments; eth_getCode on ethereum-rpc.publicnode.com returned 2739 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x18171f318A49051301C3422b6042fcA2d8Be43DF",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "USAT OFT Adapter; https://docs.usdt0.to/technical-documentation/deployments; eth_getCode on ethereum-rpc.publicnode.com returned 2739 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "usdt0-legacy-mesh",
+      "kind": "protocol",
+      "name": "USDT0 Legacy Mesh",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://usdt0.to",
+      "description": "Cross-chain bridge on Ethereum",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0x1F748c76dE468e9D11bd340fA9D5CBADf315dFB0",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "USDT OFT of the Legacy Mesh, the Ethereum side of transfers to and from Tron; https://docs.usdt0.to/technical-documentation/deployments; eth_getCode on ethereum-rpc.publicnode.com returned 16575 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "debridge",
+      "kind": "protocol",
+      "name": "deBridge",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://debridge.com",
+      "description": "Cross-chain bridge on Ethereum",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0xeF4fB24aD0916217251F553c0596F8Edc630EB66",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "DlnSource: orders leaving Ethereum; https://docs.debridge.com/dln-details/overview/deployed-contracts; eth_getCode on ethereum-rpc.publicnode.com returned 2112 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xE7351Fd770A37282b91D153Ee690B63579D6dd7f",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "DlnDestination: orders arriving on Ethereum; https://docs.debridge.com/dln-details/overview/deployed-contracts; eth_getCode on ethereum-rpc.publicnode.com returned 2112 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null,
+          "arrivals_only": true
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "symbiosis",
+      "kind": "protocol",
+      "name": "Symbiosis",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://symbiosis.finance",
+      "description": "Cross-chain bridge on Ethereum",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0xf621Fb08BBE51aF70e7E0F4EA63496894166Ff7F",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "MetaRouter; https://github.com/symbiosis-finance/js-sdk/blob/main/src/crosschain/config/mainnet.ts; eth_getCode on ethereum-rpc.publicnode.com returned 7422 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xfCEF2Fe72413b65d3F393d278A714caD87512bcd",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "MetaRouterGateway; https://github.com/symbiosis-finance/js-sdk/blob/main/src/crosschain/config/mainnet.ts; eth_getCode on ethereum-rpc.publicnode.com returned 1081 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x5523985926Aa12BA58DC5Ad00DDca99678D7227E",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "BridgeV2; https://github.com/symbiosis-finance/js-sdk/blob/main/src/crosschain/config/mainnet.ts; eth_getCode on ethereum-rpc.publicnode.com returned 2141 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xD7c3DF25683871d18BC838E4F619126442Dd38B3",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Synthesis; https://github.com/symbiosis-finance/js-sdk/blob/main/src/crosschain/config/mainnet.ts; eth_getCode on ethereum-rpc.publicnode.com returned 2112 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xb8f275fBf7A959F4BCE59999A2EF122A099e81A8",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Portal: locks the funds; live events seen 2026-12-30; https://github.com/symbiosis-finance/js-sdk/blob/main/src/crosschain/config/mainnet.ts; eth_getCode on ethereum-rpc.publicnode.com returned 2141 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "allbridge-core",
+      "kind": "protocol",
+      "name": "Allbridge Core",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://core.allbridge.io",
+      "description": "Cross-chain bridge on Ethereum",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0xeC455fFC19811e573eb5700a1bDff6ee1C47AB7B",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "OFT interface contract (USDT, USDe); https://docs-core.allbridge.io/llms-full.txt; eth_getCode on ethereum-rpc.publicnode.com returned 11266 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xb12e04683a4FC4c7c59429aa5150e0713f9B3e40",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "CCTP interface contract; https://docs-core.allbridge.io/llms-full.txt; eth_getCode on ethereum-rpc.publicnode.com returned 9783 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x44F9E60cB5543777492101BF424271c5F252cF15",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "xReserve interface contract; https://docs-core.allbridge.io/llms-full.txt; eth_getCode on ethereum-rpc.publicnode.com returned 4726 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xf01C98b3BEf6cc96BD484E092Cc2A56016ac2eD6",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "LI.FI Intents bridge contract; https://docs-core.allbridge.io/llms-full.txt; eth_getCode on ethereum-rpc.publicnode.com returned 3729 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x609c690e8F7D68a59885c9132e812eEbDaAf0c9e",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.85,
+            "evidence": "Pool bridge, the older product; not in the current docs, returned by otherBridges(1) of the Allbridge bridge on Tron TAuErcuAtU6BPt6YwL51JZ4RpDCPQASCU2, verified source \"Bridge\" on Sourcify; https://sourcify.dev/server/v2/contract/1/0x609c690e8F7D68a59885c9132e812eEbDaAf0c9e; eth_getCode on ethereum-rpc.publicnode.com returned 10784 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "rhino-fi",
+      "kind": "protocol",
+      "name": "rhino.fi",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://rhino.fi",
+      "description": "Cross-chain bridge on Ethereum",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0xbca3039a18c0d2f2f84ba8a028c67290bc045afa",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Bridge; https://docs.rhino.fi/general/contract-addresses; eth_getCode on ethereum-rpc.publicnode.com returned 2227 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "butter-network",
+      "kind": "protocol",
+      "name": "Butter Network",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://www.butternetwork.io",
+      "description": "Cross-chain bridge on Ethereum",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0x0000317Bec33Af037b5fAb2028f52d14658F6A56",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Omnichain Service / Bridge v3.1; https://docs.butternetwork.io/llms-full.txt (Deployed Contracts); eth_getCode on ethereum-rpc.publicnode.com returned 133 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x000030fB6c4701389B05F124F6fFd4C862CF1eF9",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Omnichain Service v3.0, deprecated; https://docs.butternetwork.io/llms-full.txt (Deployed Contracts); eth_getCode on ethereum-rpc.publicnode.com returned 177 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xfeB2b97e4Efce787c08086dC16Ab69E063911380",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Bridge v2.1, deprecated; https://docs.butternetwork.io/llms-full.txt (Deployed Contracts); eth_getCode on ethereum-rpc.publicnode.com returned 680 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xbB21e441fb738F54e6eC244e435475096E179d66",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Router v2.1; https://docs.butternetwork.io/llms-full.txt (Deployed Contracts); eth_getCode on ethereum-rpc.publicnode.com returned 15193 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "bttc-bridge",
+      "kind": "protocol",
+      "name": "BTTC Bridge",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://bt.io",
+      "description": "Cross-chain bridge on Ethereum",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0xd06029b23e9d4cd24bad01d436837fa02b8f0dd9",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "RootChainManagerProxy: deposits and exits; https://github.com/bttcprotocol/bttc-doc/blob/master/docs/contract.md; eth_getCode on ethereum-rpc.publicnode.com returned 1935 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x89a93F94C0a3f388930C4A568430F5e8fFFfd3eC",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "ERC20PredicateProxy: holds the locked tokens; https://github.com/bttcprotocol/bttc-doc/blob/master/docs/contract.md; eth_getCode on ethereum-rpc.publicnode.com returned 1935 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xa2611f4488c92e1a91eb4d2a8d30110eba9925b5",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "EtherPredicateProxy: holds the locked ETH; https://github.com/bttcprotocol/bttc-doc/blob/master/docs/contract.md; eth_getCode on ethereum-rpc.publicnode.com returned 1935 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x9277a463a508f45115fdeaf22ffeda1b16352433",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "MintableERC20PredicateProxy; https://github.com/bttcprotocol/bttc-doc/blob/master/docs/contract.md; eth_getCode on ethereum-rpc.publicnode.com returned 1935 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "circle-cctp",
+      "kind": "protocol",
+      "name": "Circle CCTP",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://www.circle.com/cross-chain-transfer-protocol",
+      "description": "Cross-chain bridge on Ethereum",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "TokenMessengerV2; https://developers.circle.com/cctp/references/contract-addresses; eth_getCode on ethereum-rpc.publicnode.com returned 2175 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x71f54F818671cD0D7ea140Da213e5C8b5C92a408",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "TokenMessengerWithFees; https://developers.circle.com/cctp/references/contract-addresses; eth_getCode on ethereum-rpc.publicnode.com returned 130 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x81D40F21F12A8F0E3252Bccb954D722d4c464B64",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "MessageTransmitterV2; https://developers.circle.com/cctp/references/contract-addresses; eth_getCode on ethereum-rpc.publicnode.com returned 2175 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xfd78EE919681417d192449715b2594ab58f5D002",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "TokenMinterV2; https://developers.circle.com/cctp/references/contract-addresses; eth_getCode on ethereum-rpc.publicnode.com returned 9295 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xBd3fa81B58Ba92a82136038B25aDec7066af3155",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "TokenMessenger v1; https://developers.circle.com/cctp/v1/evm-smart-contracts; eth_getCode on ethereum-rpc.publicnode.com returned 13497 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x0a992d191DEeC32aFe36203Ad87D7d289a738F81",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "MessageTransmitter v1; https://developers.circle.com/cctp/v1/evm-smart-contracts; eth_getCode on ethereum-rpc.publicnode.com returned 17562 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xc4922d64a24675E16e1586e3e3Aa56C06fABe907",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "TokenMinter v1; https://developers.circle.com/cctp/v1/evm-smart-contracts; eth_getCode on ethereum-rpc.publicnode.com returned 8227 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "across",
+      "kind": "protocol",
+      "name": "Across",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://across.to",
+      "description": "Cross-chain bridge on Ethereum",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0x5c7BCd6E7De5423a257D81B442095A1a6ced35C5",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "SpokePool; https://github.com/across-protocol/contracts/blob/master/broadcast/deployed-addresses.json; eth_getCode on ethereum-rpc.publicnode.com returned 680 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x4E9eF0a5fe749079Dd11e68AAd5d75FCcfaAf9Af",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "SpokePoolPeriphery; https://github.com/across-protocol/contracts/blob/master/broadcast/deployed-addresses.json; eth_getCode on ethereum-rpc.publicnode.com returned 17588 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xC3C54DEB984E847949CB0400e0baDA8103e1F069",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Deposit contract; https://docs.across.to/llms-full.txt (Contracts); eth_getCode on ethereum-rpc.publicnode.com returned 7645 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x998d7c178A1F9607b47eA3A8e22426451b3ce707",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Gateway: executes orders; https://docs.across.to/llms-full.txt (Contracts); eth_getCode on ethereum-rpc.publicnode.com returned 87 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "wormhole",
+      "kind": "protocol",
+      "name": "Wormhole",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://wormhole.com",
+      "description": "Cross-chain bridge on Ethereum",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0x3ee18B2214AFF97000D974cf647E7C347E8fa585",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Token Bridge; https://github.com/wormhole-foundation/wormhole-sdk-ts/blob/main/core/base/src/constants/contracts/tokenBridge.ts; eth_getCode on ethereum-rpc.publicnode.com returned 680 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x98f3c9e6E3fAce36bAAd05FE09d375Ef1464288B",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Core Bridge: messages only; https://github.com/wormhole-foundation/wormhole-sdk-ts/blob/main/core/base/src/constants/contracts/core.ts; eth_getCode on ethereum-rpc.publicnode.com returned 680 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "stargate",
+      "kind": "protocol",
+      "name": "Stargate",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://stargate.finance",
+      "description": "Cross-chain bridge on Ethereum",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0xc026395860Db2d07ee33e05fE50ed7bD583189C7",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Stargate POOL USDC; https://mainnet.stargate-api.com/v1/metadata?version=v2; eth_getCode on ethereum-rpc.publicnode.com returned 23555 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x933597a323Eb81cAe705C5bC29985172fd5A3973",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Stargate POOL USDT; https://mainnet.stargate-api.com/v1/metadata?version=v2; eth_getCode on ethereum-rpc.publicnode.com returned 23741 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x77b2043768d28E9C9aB44E1aBfC95944bcE57931",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Stargate NATIVE ETH; https://mainnet.stargate-api.com/v1/metadata?version=v2; eth_getCode on ethereum-rpc.publicnode.com returned 22628 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x268Ca24DAefF1FaC2ed883c598200CcbB79E931D",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Stargate POOL mETH; https://mainnet.stargate-api.com/v1/metadata?version=v2; eth_getCode on ethereum-rpc.publicnode.com returned 22709 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x783129E4d7bA0Af0C896c239E57C06DF379aAE8c",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Stargate POOL EURC; https://mainnet.stargate-api.com/v1/metadata?version=v2; eth_getCode on ethereum-rpc.publicnode.com returned 23555 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x6d6620efa72948c5f68a3c8646d58c00d3f4a980",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "TokenMessaging; https://mainnet.stargate-api.com/v1/metadata?version=v2; eth_getCode on ethereum-rpc.publicnode.com returned 21135 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "thorchain",
+      "kind": "protocol",
+      "name": "THORChain",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://thorchain.org",
+      "description": "Cross-chain bridge on Ethereum",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0xD37BbE5744D730a1d98d8DC97c42F0Ca46aD7146",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "THORChain_Router; the vault behind it rotates and is not listed; https://gateway.liquify.com/chain/thorchain_api/thorchain/inbound_addresses; verified source on https://sourcify.dev; eth_getCode on ethereum-rpc.publicnode.com returned 5141 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "arbitrum-bridge",
+      "kind": "protocol",
+      "name": "Arbitrum Bridge",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://bridge.arbitrum.io",
+      "description": "Official bridge between Ethereum and Arbitrum One",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0x4Dbd4fc535Ac27206064B68FfCf827b0A60BAB3f",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Delayed Inbox: ETH deposits; https://docs.arbitrum.io/build-decentralized-apps/reference/contract-addresses; eth_getCode on ethereum-rpc.publicnode.com returned 2092 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x8315177aB297bA92A06054cE80a67Ed4DBd7ed3a",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Bridge: holds the ETH; https://docs.arbitrum.io/build-decentralized-apps/reference/contract-addresses; eth_getCode on ethereum-rpc.publicnode.com returned 2147 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x0B9857ae2D4A3DBe74ffE1d7DF045bb7F96E4840",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Outbox: withdrawals; https://docs.arbitrum.io/build-decentralized-apps/reference/contract-addresses; eth_getCode on ethereum-rpc.publicnode.com returned 2147 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null,
+          "arrivals_only": true
+        },
+        {
+          "chain": 1,
+          "address": "0x72Ce9c846789fdB6fC1f34aC4AD25Dd9ef7031ef",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1 Gateway Router; https://docs.arbitrum.io/build-decentralized-apps/reference/contract-addresses; eth_getCode on ethereum-rpc.publicnode.com returned 2092 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xa3A7B6F88361F48403514059F1F16C8E78d60EeC",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1 ERC20 Gateway; https://docs.arbitrum.io/build-decentralized-apps/reference/contract-addresses; eth_getCode on ethereum-rpc.publicnode.com returned 2092 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xcEe284F754E854890e311e3280b767F80797180d",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1 Arb-Custom Gateway; https://docs.arbitrum.io/build-decentralized-apps/reference/contract-addresses; eth_getCode on ethereum-rpc.publicnode.com returned 2092 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xd92023E9d9911199a6711321D1277285e6d4e2db",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1 Weth Gateway; https://docs.arbitrum.io/build-decentralized-apps/reference/contract-addresses; eth_getCode on ethereum-rpc.publicnode.com returned 2092 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "optimism-bridge",
+      "kind": "protocol",
+      "name": "Optimism Bridge",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://www.optimism.io",
+      "description": "Official bridge between Ethereum and OP Mainnet",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0x99C9fc46f92E8a1c0deC1b1747d010903E884bE1",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1StandardBridgeProxy; https://github.com/ethereum-optimism/superchain-registry/blob/main/superchain/extra/addresses/addresses.json; eth_getCode on ethereum-rpc.publicnode.com returned 1825 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xbEb5Fc579115071764c7423A4f12eDde41f106Ed",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "OptimismPortalProxy; https://github.com/ethereum-optimism/superchain-registry/blob/main/superchain/extra/addresses/addresses.json; eth_getCode on ethereum-rpc.publicnode.com returned 2055 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "base-bridge",
+      "kind": "protocol",
+      "name": "Base Bridge",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://base.org",
+      "description": "Official bridge between Ethereum and Base",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0x3154Cf16ccdb4C6d922629664174b904d80F2C35",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1StandardBridge; https://docs.base.org/base-chain/network-information/base-contracts; eth_getCode on ethereum-rpc.publicnode.com returned 2513 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x49048044D57e1C92A77f79988d21Fa8fAF74E97e",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "OptimismPortal; https://docs.base.org/base-chain/network-information/base-contracts; eth_getCode on ethereum-rpc.publicnode.com returned 2096 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "polygon-bridge",
+      "kind": "protocol",
+      "name": "Polygon PoS Bridge",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://polygon.technology",
+      "description": "Official bridge between Ethereum and Polygon PoS",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0xA0c68C638235ee32657e8f720a23ceC1bFc77C77",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "RootChainManagerProxy; https://static.polygon.technology/network/mainnet/v1/index.json; eth_getCode on ethereum-rpc.publicnode.com returned 2949 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x40ec5B33f54e0E8A33A975908C5BA1c14e5BbbDf",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "ERC20PredicateProxy: holds the locked tokens; https://static.polygon.technology/network/mainnet/v1/index.json; eth_getCode on ethereum-rpc.publicnode.com returned 2949 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x9923263fA127b3d1484cFD649df8f1831c2A74e4",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "MintableERC20PredicateProxy; https://static.polygon.technology/network/mainnet/v1/index.json; eth_getCode on ethereum-rpc.publicnode.com returned 2949 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x8484Ef722627bf18ca5Ae6BcF031c23E6e922B30",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "EtherPredicateProxy: holds the locked ETH; https://static.polygon.technology/network/mainnet/v1/index.json; eth_getCode on ethereum-rpc.publicnode.com returned 2949 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x401F6c983eA34274ec46f84D70b31C151321188b",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "DepositManagerProxy (Plasma); https://static.polygon.technology/network/mainnet/v1/index.json; eth_getCode on ethereum-rpc.publicnode.com returned 1909 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x2A88696e0fFA76bAA1338F2C74497cC013495922",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "WithdrawManagerProxy (Plasma); https://static.polygon.technology/network/mainnet/v1/index.json; eth_getCode on ethereum-rpc.publicnode.com returned 1748 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null,
+          "arrivals_only": true
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "zksync-bridge",
+      "kind": "protocol",
+      "name": "ZKsync Bridge",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://zksync.io",
+      "description": "Official bridge between Ethereum and ZKsync chains",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0x303a465B659cBB0ab36eE643eA362c509EEb5213",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Bridgehub, shared by all ZKsync chains; https://github.com/matter-labs/zksync-docs/blob/main/content/20.zksync-protocol/20.contracts/10.l1-contracts/30.zk-chain-addresses.md; eth_getCode on ethereum-rpc.publicnode.com returned 2837 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xD7f9f54194C633F36CCD5F3da84ad4a1c38cB2cB",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "Shared Bridge; https://github.com/matter-labs/zksync-docs/blob/main/content/20.zksync-protocol/20.contracts/10.l1-contracts/30.zk-chain-addresses.md; eth_getCode on ethereum-rpc.publicnode.com returned 2837 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x8829AD80E425C646DAB305381ff105169FeEcE56",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1AssetRouter; https://github.com/matter-labs/zksync-docs/blob/main/content/20.zksync-protocol/20.contracts/10.l1-contracts/30.zk-chain-addresses.md; eth_getCode on ethereum-rpc.publicnode.com returned 2143 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xbeD1EB542f9a5aA6419Ff3deb921A372681111f6",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1NativeTokenVault; https://github.com/matter-labs/zksync-docs/blob/main/content/20.zksync-protocol/20.contracts/10.l1-contracts/30.zk-chain-addresses.md; eth_getCode on ethereum-rpc.publicnode.com returned 2143 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x32400084c286cf3e17e7b677ea9583e60a000324",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "ZKsync Era DiamondProxy; https://github.com/matter-labs/zksync-docs/blob/main/content/20.zksync-protocol/20.contracts/10.l1-contracts/30.zk-chain-addresses.md; eth_getCode on ethereum-rpc.publicnode.com returned 4247 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "linea-bridge",
+      "kind": "protocol",
+      "name": "Linea Bridge",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://linea.build",
+      "description": "Official bridge between Ethereum and Linea",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0xd19d4B5d358258f05D7B411E21A1460D11B0876F",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "LineaRollup and L1 Message Service: holds the ETH; https://docs.linea.build/network/build/contracts; eth_getCode on ethereum-rpc.publicnode.com returned 2227 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x051F1D88f0aF5763fB888eC4378b4D8B29ea3319",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1 Token Bridge; https://docs.linea.build/network/build/contracts; eth_getCode on ethereum-rpc.publicnode.com returned 2227 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    },
+    {
+      "ref": "scroll-bridge",
+      "kind": "protocol",
+      "name": "Scroll Bridge",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://scroll.io",
+      "description": "Official bridge between Ethereum and Scroll",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 1,
+          "address": "0x6774Bcbd5ceCeF1336b5300fb5186a12DDD8b367",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1 Messenger; https://docs.scroll.io/en/developers/scroll-contracts/; eth_getCode on ethereum-rpc.publicnode.com returned 2206 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xF8B1378579659D8F7EE5f3C929c2f3E332E41Fd6",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1 Gateway Router; https://docs.scroll.io/en/developers/scroll-contracts/; eth_getCode on ethereum-rpc.publicnode.com returned 2206 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x7F2b8C31F88B6006c382775eea88297Ec1e3E905",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1 ETH Gateway; https://docs.scroll.io/en/developers/scroll-contracts/; eth_getCode on ethereum-rpc.publicnode.com returned 2206 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0x7AC440cAe8EB6328de4fA621163a792c1EA9D4fE",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1 WETH Gateway; https://docs.scroll.io/en/developers/scroll-contracts/; eth_getCode on ethereum-rpc.publicnode.com returned 2206 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xD8A791fE2bE73eb6E6cF1eb0cb3F36adC9B3F8f9",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1 ERC20 Standard Gateway; https://docs.scroll.io/en/developers/scroll-contracts/; eth_getCode on ethereum-rpc.publicnode.com returned 2206 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 1,
+          "address": "0xb2b10a289A229415a124EFDeF310C10cb004B6ff",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "ethereum-bridges",
+            "confidence": 0.95,
+            "evidence": "L1 ERC20 Custom Gateway; https://docs.scroll.io/en/developers/scroll-contracts/; eth_getCode on ethereum-rpc.publicnode.com returned 2206 bytes 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ],
+      "facts": []
+    }
+  ],
+  "relations": [],
+  "labels": []
+}

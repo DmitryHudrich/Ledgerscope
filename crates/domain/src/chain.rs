@@ -147,13 +147,37 @@ pub const PROFILES: &[ChainProfile] = &[
     tron(TRON_NILE, "Tron Nile", None),
     tron(TRON_SHASTA, "Tron Shasta", None),
     evm(10, "Optimism", ROLLUP_ETHER),
-    evm(56, "BNB Chain", None),
-    evm(100, "Gnosis", None),
-    evm(137, "Polygon", None),
+    evm(
+        56,
+        "BNB Chain",
+        Some(address!("0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c")),
+    ),
+    evm(
+        100,
+        "Gnosis",
+        Some(address!("0xe91d153e0b41518a2ce8dd3d7944fa863463a97d")),
+    ),
+    evm(
+        137,
+        "Polygon",
+        Some(address!("0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270")),
+    ),
     evm(8_453, "Base", ROLLUP_ETHER),
-    evm(42_161, "Arbitrum One", None),
-    evm(43_114, "Avalanche", None),
-    evm(59_144, "Linea", None),
+    evm(
+        42_161,
+        "Arbitrum One",
+        Some(address!("0x82af49447d8a07e3bd95bd0d56f35241523fbab1")),
+    ),
+    evm(
+        43_114,
+        "Avalanche",
+        Some(address!("0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7")),
+    ),
+    evm(
+        59_144,
+        "Linea",
+        Some(address!("0xe5d7c2a44ffddf6b295a15c148167daaaf5cf34f")),
+    ),
 ];
 
 pub fn profile(chain_id: u64) -> Option<&'static ChainProfile> {

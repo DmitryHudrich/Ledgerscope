@@ -9,7 +9,7 @@ use application::eth::{ScreenerError, screen_activity};
 
 use crate::{
     dto::{
-        parse_address,
+        parse_address_on,
         screener::{ActivityQuery, ActivityResponse},
     },
     routes::{ApiError, ErrorResponse, chain},
@@ -44,7 +44,7 @@ pub(crate) async fn activity(
             format!("{} has no screener", chain.meta().name),
         ));
     };
-    let address = parse_address(&query.address)
+    let address = parse_address_on(chain.meta().chain_id, &query.address)
         .map_err(|message| ApiError::new(StatusCode::BAD_REQUEST, message))?;
 
     let report = screen_activity(

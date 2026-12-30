@@ -25,6 +25,7 @@ use utoipa::ToSchema;
 use application::eth::{
     AddressGraph, ExploreLimits, GraphNode, RpcPlan, SourceChoice, methods::method_name,
 };
+use domain::chain::ChainFamily;
 use domain::eth::{
     Actor, ActorKind, AddressLabel, BlockBucket, BlockRange, BlockSource, ContractAction,
     ContractKind, EthAddress, IndexCoverage, Interaction, InteractionEdge, InteractionKind, Tag,
@@ -931,9 +932,34 @@ pub fn parse_address(value: &str) -> Result<EthAddress, String> {
     EthAddress::parse_any(value).map_err(|error| format!("{value} is not an address: {error}"))
 }
 
+pub fn parse_address_on(chain_id: u64, value: &str) -> Result<EthAddress, String> {
+    ChainFamily::of(chain_id)
+        .parse(value)
+        .map_err(|error| error.to_string())
+}
+
+pub fn parse_address_maybe_on(chain_id: Option<u64>, value: &str) -> Result<EthAddress, String> {
+    match chain_id {
+        Some(chain_id) => parse_address_on(chain_id, value),
+        None => parse_address(value),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_is_read_by_the_rules_of_its_chain() {
+        let base58 = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
+        let hex = "0xdac17f958d2ee523a2206206994597c13d831ec7";
+        assert!(parse_address_on(1, base58).is_err());
+        assert!(parse_address_on(1, hex).is_ok());
+        assert!(parse_address_on(728_126_428, base58).is_ok());
+        assert!(parse_address_maybe_on(None, base58).is_ok());
+        assert!(parse_address_maybe_on(Some(1), base58).is_err());
+    }
+
     use alloy_primitives::{Bytes, b256};
     use domain::eth::{EthReceipt, EthTx, TxMeta, graph::NativeTransfer};
     use serde_json::json;

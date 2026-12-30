@@ -17,7 +17,7 @@ use crate::{
         label_marks::{
             LabelMarkRequest, LabelMarkResponse, LabelMarkVersionResponse, LabelMarkVersionsQuery,
         },
-        parse_address,
+        parse_address_on,
     },
     routes::{ApiError, ErrorResponse},
     state::AppState,
@@ -111,7 +111,7 @@ pub(crate) async fn set_label_mark(
     current: CurrentUser,
     Json(request): Json<LabelMarkRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let address = parse_address(&request.address)
+    let address = parse_address_on(request.chain_id, &request.address)
         .map_err(|message| ApiError::new(StatusCode::BAD_REQUEST, message))?;
     accounts(&state)?
         .labels
@@ -147,7 +147,7 @@ pub(crate) async fn label_mark_versions(
     current: CurrentUser,
     Query(query): Query<LabelMarkVersionsQuery>,
 ) -> Result<Json<Vec<LabelMarkVersionResponse>>, ApiError> {
-    let address = parse_address(&query.address)
+    let address = parse_address_on(query.chain_id, &query.address)
         .map_err(|message| ApiError::new(StatusCode::BAD_REQUEST, message))?;
     let versions = accounts(&state)?
         .labels

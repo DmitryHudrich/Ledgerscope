@@ -17,7 +17,7 @@ use crate::{
             ProgressQuery, ProgressResponse, ProviderResponse, SourcedLabelResponse,
             StoredLabelsRequest, StoredLabelsResponse,
         },
-        parse_address,
+        parse_address_on,
     },
     routes::{ApiError, ErrorResponse, chain},
     state::AppState,
@@ -140,7 +140,9 @@ pub(crate) async fn fetch(
     let addresses = request
         .addresses
         .iter()
-        .map(|address| parse_address(address).map_err(ApiError::bad_request))
+        .map(|address| {
+            parse_address_on(chain.meta().chain_id, address).map_err(ApiError::bad_request)
+        })
         .collect::<Result<Vec<_>, _>>()?;
 
     let progress = chain
@@ -184,7 +186,9 @@ pub(crate) async fn stored_labels(
     let addresses = request
         .addresses
         .iter()
-        .map(|address| parse_address(address).map_err(ApiError::bad_request))
+        .map(|address| {
+            parse_address_on(chain.meta().chain_id, address).map_err(ApiError::bad_request)
+        })
         .collect::<Result<Vec<_>, _>>()?;
 
     let found = chain

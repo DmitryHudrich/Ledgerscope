@@ -173,6 +173,48 @@
           },
           "valid_from": null,
           "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TNu3QZx8U2YAZTUsB3csii1L8QVgUAY3no",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.9,
+            "evidence": "Portal, paused since 2026-10-07; found on chain by TokenTransferred events of the previous Portal TVgY3ayqTGUoe7th84ZNL5peVfRNdLFDjf; checked on Tron 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TD4tamFrCq7KvQEB1LArNXr9sKFC6GaAmt",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.9,
+            "evidence": "Portal in use, its metaRouter() is the router of the public config; found on chain by TokenTransferred events of the previous Portal; checked on Tron 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        },
+        {
+          "chain": 728126428,
+          "address": "TQDdx5hH1E6KBXdvTiYH39b3B9cTTw1wtn",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.9,
+            "evidence": "BridgeV2 returned by bridge() of the Portal in use; checked on Tron 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
         }
       ],
       "facts": []
@@ -488,6 +530,36 @@
         }
       ],
       "facts": []
+    },
+    {
+      "ref": "across",
+      "kind": "protocol",
+      "name": "Across",
+      "aliases": [],
+      "parent": null,
+      "categories": [
+        "bridge"
+      ],
+      "jurisdiction": null,
+      "website": "https://across.to",
+      "description": "Cross-chain bridge on Tron",
+      "risk_override": null,
+      "addresses": [
+        {
+          "chain": 728126428,
+          "address": "TTbCVPfUZmPhrB9sYC8GKgGBQQEdZovkmS",
+          "role": "contract",
+          "provenance": {
+            "method": "osint",
+            "source_kind": "agent",
+            "source_name": "tron-bridges",
+            "confidence": 0.95,
+            "evidence": "SpokePool; https://github.com/across-protocol/contracts/blob/master/broadcast/deployed-addresses.json; events seen on Tron 2026-12-30"
+          },
+          "valid_from": null,
+          "valid_to": null
+        }
+      ]
     }
   ],
   "relations": [],

@@ -15,7 +15,7 @@ use crate::{
     auth::{CurrentUser, accounts},
     dto::{
         account::{UserLabelResponse, parse_id},
-        parse_address,
+        parse_address_maybe_on, parse_address_on,
         registry::{
             AddMembersRequest, AddressResponse, AtQuery, AttributionResponse,
             ClusterChangeResponse, ClusterResponse, CreateAttributionRequest, CreateClusterRequest,
@@ -49,9 +49,12 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-pub(crate) fn parse_addresses(raw: &[String]) -> Result<Vec<EthAddress>, ApiError> {
+pub(crate) fn parse_addresses(
+    chain_id: Option<u64>,
+    raw: &[String],
+) -> Result<Vec<EthAddress>, ApiError> {
     raw.iter()
-        .map(|address| parse_address(address).map_err(ApiError::bad_request))
+        .map(|address| parse_address_maybe_on(chain_id, address).map_err(ApiError::bad_request))
         .collect()
 }
 
@@ -88,7 +91,7 @@ pub(crate) async fn address(
     Query(query): Query<AtQuery>,
 ) -> Result<Json<AddressResponse>, ApiError> {
     let chain_id = resolve_chain(&state, &chain)?;
-    let address = parse_address(&raw).map_err(ApiError::bad_request)?;
+    let address = parse_address_on(chain_id, &raw).map_err(ApiError::bad_request)?;
     let at = parse_time(query.at.as_deref(), "at")?;
     let accounts = accounts(&state)?;
     let resolved = accounts
@@ -129,10 +132,10 @@ pub(crate) async fn lookup(
         .items
         .iter()
         .map(|item| {
-            Ok((
-                item.chain.resolve(&state)?,
-                parse_address(&item.address).map_err(ApiError::bad_request)?,
-            ))
+            let chain_id = item.chain.resolve(&state)?;
+            let address =
+                parse_address_on(chain_id, &item.address).map_err(ApiError::bad_request)?;
+            Ok((chain_id, address))
         })
         .collect::<Result<Vec<_>, ApiError>>()?;
     let resolved = accounts(&state)?
@@ -163,10 +166,11 @@ pub(crate) async fn create_cluster(
     current: CurrentUser,
     Json(request): Json<CreateClusterRequest>,
 ) -> Result<(StatusCode, Json<ClusterChangeResponse>), ApiError> {
+    let chain_id = request.chain.resolve(&state)?;
     let new = NewCluster {
         scope: request.scope.input()?,
-        chain_id: request.chain.resolve(&state)?,
-        addresses: parse_addresses(&request.addresses)?,
+        chain_id,
+        addresses: parse_addresses(Some(chain_id), &request.addresses)?,
         heuristic: request.heuristic,
         reason: request.reason,
     };
@@ -248,7 +252,7 @@ pub(crate) async fn add_members(
         .add(
             &current.actor,
             id,
-            parse_addresses(&request.addresses)?,
+            parse_addresses(None, &request.addresses)?,
             request.heuristic,
             &request.reason,
         )
@@ -335,7 +339,7 @@ pub(crate) async fn split(
         .split(
             &current.actor,
             id,
-            parse_addresses(&request.addresses)?,
+            parse_addresses(None, &request.addresses)?,
             &request.reason,
         )
         .await?;

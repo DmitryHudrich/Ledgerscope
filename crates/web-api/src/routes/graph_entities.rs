@@ -53,7 +53,7 @@ pub(crate) async fn graph_entities(
     Json(request): Json<GraphEntitiesRequest>,
 ) -> Result<Json<GraphEntitiesResponse>, ApiError> {
     let chain_id = request.chain.resolve(&state)?;
-    let addresses = parse_addresses(&request.addresses)?;
+    let addresses = parse_addresses(Some(chain_id), &request.addresses)?;
     let overlay = accounts(&state)?
         .registry
         .graph
