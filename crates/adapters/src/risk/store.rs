@@ -15,12 +15,13 @@ use domain::{
     eth::{EthAddress, SourceKind, TagSource},
     registry::{RuleSetId, WatchEventId, WatchId},
 };
-use sqlx::{AssertSqlSafe, PgPool, Row, postgres::PgRow, types::Json};
+use sqlx::{AssertSqlSafe, PgPool, postgres::PgRow, types::Json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::account::postgres::{
-    address_bytes, chain_of, chain_param, corrupt, failed, owner_columns, owner_of, stored,
+use crate::pg::{
+    QueryExt, ResultExt, RowExt, address_bytes, chain_of, chain_param, corrupt,
+    scope::{owner_columns, owner_of},
 };
 
 #[derive(Clone)]
@@ -34,15 +35,6 @@ impl PgRisk {
     }
 }
 
-fn got<'r, T>(row: &'r PgRow, column: &str) -> Result<T, io::Error>
-where
-    T: sqlx::Decode<'r, Postgres> + sqlx::Type<Postgres>,
-{
-    row.try_get(column).map_err(failed)
-}
-
-type Postgres = sqlx::Postgres;
-
 fn address_from(raw: &[u8]) -> Result<EthAddress, io::Error> {
     <[u8; 20]>::try_from(raw)
         .map(EthAddress::from)
@@ -51,14 +43,14 @@ fn address_from(raw: &[u8]) -> Result<EthAddress, io::Error> {
 
 fn listing_of(row: &PgRow) -> Result<Listing, io::Error> {
     Ok(Listing {
-        list: got(row, "list")?,
+        list: row.got("list")?,
         chain_id: chain_of(row, "chain_id")?,
-        address: address_from(&got::<Vec<u8>>(row, "address")?)?,
-        name: got(row, "name")?,
-        evidence: got(row, "evidence")?,
-        since: got(row, "since")?,
-        until: got(row, "until")?,
-        first_seen: got(row, "first_seen")?,
+        address: address_from(&row.got::<Vec<u8>>("address")?)?,
+        name: row.got("name")?,
+        evidence: row.got("evidence")?,
+        since: row.got("since")?,
+        until: row.got("until")?,
+        first_seen: row.got("first_seen")?,
     })
 }
 
@@ -84,12 +76,8 @@ impl ListingStore for PgRisk {
         )
         .bind(addresses)
         .bind(chains)
-        .fetch_all(&self.pool)
+        .fetch_rows(&self.pool, listing_of)
         .await
-        .map_err(failed)?
-        .iter()
-        .map(listing_of)
-        .collect()
     }
 
     async fn open_count(&self, list: &str) -> Result<u64, io::Error> {
@@ -99,7 +87,7 @@ impl ListingStore for PgRisk {
         .bind(list)
         .fetch_one(&self.pool)
         .await
-        .map_err(failed)?;
+        .pg()?;
         Ok(u64::try_from(count).unwrap_or_default())
     }
 
@@ -121,7 +109,7 @@ impl ListingStore for PgRisk {
             names.push(listing.name.clone());
             evidence.push(listing.evidence.clone());
         }
-        let mut tx = self.pool.begin().await.map_err(failed)?;
+        let mut tx = self.pool.begin().await.pg()?;
         sqlx::query(
             "insert into risk_listings \
              (id, list, chain_id, address, name, evidence, first_seen, last_seen) \
@@ -139,18 +127,16 @@ impl ListingStore for PgRisk {
         .bind(names)
         .bind(evidence)
         .bind(now)
-        .execute(&mut *tx)
-        .await
-        .map_err(failed)?;
+        .run(&mut *tx)
+        .await?;
         sqlx::query(
             "update risk_listings set until = $2 \
              where list = $1 and until is null and last_seen < $2",
         )
         .bind(list)
         .bind(now)
-        .execute(&mut *tx)
-        .await
-        .map_err(failed)?;
+        .run(&mut *tx)
+        .await?;
         sqlx::query(
             "insert into risk_feeds (name, edition, entries, refreshed_at) \
              values ($1, $2, $3, $4) on conflict (name) do update \
@@ -161,10 +147,9 @@ impl ListingStore for PgRisk {
         .bind(&snapshot.edition)
         .bind(i64::try_from(snapshot.listings.len()).unwrap_or(i64::MAX))
         .bind(now)
-        .execute(&mut *tx)
-        .await
-        .map_err(failed)?;
-        tx.commit().await.map_err(failed)
+        .run(&mut *tx)
+        .await?;
+        tx.commit().await.pg()
     }
 
     async fn apply(
@@ -174,7 +159,7 @@ impl ListingStore for PgRisk {
         cursor: &str,
         now: OffsetDateTime,
     ) -> Result<(), io::Error> {
-        let mut tx = self.pool.begin().await.map_err(failed)?;
+        let mut tx = self.pool.begin().await.pg()?;
         let mut added = 0i64;
         for event in events {
             let chain = chain_param(event.chain_id)?;
@@ -196,10 +181,9 @@ impl ListingStore for PgRisk {
                 .bind(&event.evidence)
                 .bind(event.at)
                 .bind(now)
-                .execute(&mut *tx)
-                .await
-                .map_err(failed)?;
-                added += i64::try_from(done.rows_affected()).unwrap_or_default();
+                .run(&mut *tx)
+                .await?;
+                added += i64::try_from(done).unwrap_or_default();
             } else {
                 sqlx::query(
                     "update risk_listings set until = $4 where list = $1 and chain_id = $2 \
@@ -209,9 +193,8 @@ impl ListingStore for PgRisk {
                 .bind(chain)
                 .bind(address)
                 .bind(event.at)
-                .execute(&mut *tx)
-                .await
-                .map_err(failed)?;
+                .run(&mut *tx)
+                .await?;
             }
         }
         sqlx::query(
@@ -224,10 +207,9 @@ impl ListingStore for PgRisk {
         .bind(cursor)
         .bind(added)
         .bind(now)
-        .execute(&mut *tx)
-        .await
-        .map_err(failed)?;
-        tx.commit().await.map_err(failed)
+        .run(&mut *tx)
+        .await?;
+        tx.commit().await.pg()
     }
 
     async fn feeds(&self) -> Result<Vec<FeedState>, io::Error> {
@@ -235,21 +217,17 @@ impl ListingStore for PgRisk {
             "select name, cursor, edition, entries, refreshed_at, error \
              from risk_feeds order by name",
         )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(failed)?
-        .iter()
-        .map(|row| {
+        .fetch_rows(&self.pool, |row| {
             Ok(FeedState {
-                name: got(row, "name")?,
-                cursor: got(row, "cursor")?,
-                edition: got(row, "edition")?,
-                entries: u64::try_from(got::<i64>(row, "entries")?).unwrap_or_default(),
-                refreshed_at: got(row, "refreshed_at")?,
-                error: got(row, "error")?,
+                name: row.got("name")?,
+                cursor: row.got("cursor")?,
+                edition: row.got("edition")?,
+                entries: u64::try_from(row.got::<i64>("entries")?).unwrap_or_default(),
+                refreshed_at: row.got("refreshed_at")?,
+                error: row.got("error")?,
             })
         })
-        .collect()
+        .await
     }
 
     async fn failed(&self, feed: &str, error: &str) -> Result<(), io::Error> {
@@ -259,26 +237,25 @@ impl ListingStore for PgRisk {
         )
         .bind(feed)
         .bind(error)
-        .execute(&self.pool)
-        .await
-        .map_err(failed)?;
+        .run(&self.pool)
+        .await?;
         Ok(())
     }
 }
 
 fn rule_set_of(row: &PgRow) -> Result<StoredRuleSet, io::Error> {
-    let Json(rules) = got(row, "rules")?;
+    let Json(rules) = row.got("rules")?;
     Ok(StoredRuleSet {
-        id: RuleSetId::from_uuid(got(row, "id")?),
+        id: RuleSetId::from_uuid(row.got("id")?),
         owner: owner_of(row)?,
         set: RuleSet {
-            name: got(row, "name")?,
-            version: u32::try_from(got::<i32>(row, "version")?)
+            name: row.got("name")?,
+            version: u32::try_from(row.got::<i32>("version")?)
                 .map_err(|_| corrupt("rule set version"))?,
             rules,
         },
-        created_by: UserId::from_uuid(got(row, "created_by")?),
-        created_at: got(row, "created_at")?,
+        created_by: UserId::from_uuid(row.got("created_by")?),
+        created_at: row.got("created_at")?,
     })
 }
 
@@ -296,12 +273,8 @@ impl RuleSetStore for PgRisk {
         )
         .bind(visible.user.map(|user| user.uuid()))
         .bind(teams_of(visible))
-        .fetch_all(&self.pool)
+        .fetch_rows(&self.pool, rule_set_of)
         .await
-        .map_err(failed)?
-        .iter()
-        .map(rule_set_of)
-        .collect()
     }
 
     async fn rule_set(
@@ -316,12 +289,8 @@ impl RuleSetStore for PgRisk {
         .bind(visible.user.map(|user| user.uuid()))
         .bind(teams_of(visible))
         .bind(id.uuid())
-        .fetch_optional(&self.pool)
+        .fetch_row(&self.pool, rule_set_of)
         .await
-        .map_err(failed)?
-        .as_ref()
-        .map(rule_set_of)
-        .transpose()
     }
 
     async fn version(&self, owner: Owner, name: &str) -> Result<u32, io::Error> {
@@ -334,7 +303,7 @@ impl RuleSetStore for PgRisk {
         .bind(name)
         .fetch_one(&self.pool)
         .await
-        .map_err(failed)?;
+        .pg()?;
         Ok(version
             .and_then(|version| u32::try_from(version).ok())
             .unwrap_or_default())
@@ -356,9 +325,8 @@ impl RuleSetStore for PgRisk {
         .bind(Json(&set.set.rules))
         .bind(set.created_by.uuid())
         .bind(set.created_at)
-        .execute(&self.pool)
-        .await
-        .map_err(|error| stored(error, "somebody just saved this rule set, try again"))?;
+        .run_unique(&self.pool, "somebody just saved this rule set, try again")
+        .await?;
         Ok(())
     }
 }
@@ -367,22 +335,22 @@ const WATCH_COLUMNS: &str = "w.id, w.owner_user_id, w.case_id, w.chain_id, w.add
      w.created_by, w.created_at, w.checked_at, w.error, w.seen_until";
 
 fn watch_of(row: &PgRow) -> Result<Watch, io::Error> {
-    let user: Option<Uuid> = got(row, "owner_user_id")?;
-    let case: Option<Uuid> = got(row, "case_id")?;
+    let user: Option<Uuid> = row.got("owner_user_id")?;
+    let case: Option<Uuid> = row.got("case_id")?;
     Ok(Watch {
-        id: WatchId::from_uuid(got(row, "id")?),
+        id: WatchId::from_uuid(row.got("id")?),
         place: match (user, case) {
             (Some(user), None) => WatchPlace::User(UserId::from_uuid(user)),
             (None, Some(case)) => WatchPlace::Case(CaseId::from_uuid(case)),
             _ => return Err(corrupt("watch owner")),
         },
         chain_id: chain_of(row, "chain_id")?,
-        address: address_from(&got::<Vec<u8>>(row, "address")?)?,
-        note: got(row, "note")?,
-        created_by: UserId::from_uuid(got(row, "created_by")?),
-        created_at: got(row, "created_at")?,
-        checked_at: got(row, "checked_at")?,
-        error: got(row, "error")?,
+        address: address_from(&row.got::<Vec<u8>>("address")?)?,
+        note: row.got("note")?,
+        created_by: UserId::from_uuid(row.got("created_by")?),
+        created_at: row.got("created_at")?,
+        checked_at: row.got("checked_at")?,
+        error: row.got("error")?,
     })
 }
 
@@ -394,35 +362,38 @@ fn place_columns(place: WatchPlace) -> (Option<Uuid>, Option<Uuid>) {
 }
 
 fn event_of(row: &PgRow) -> Result<WatchEvent, io::Error> {
-    let kind: String = got(row, "kind")?;
-    let source: String = got(row, "source_kind")?;
-    let amount: String = got(row, "amount")?;
+    let kind: String = row.got("kind")?;
+    let source: String = row.got("source_kind")?;
+    let amount: String = row.got("amount")?;
     Ok(WatchEvent {
-        id: WatchEventId::from_uuid(got(row, "id")?),
-        watch: WatchId::from_uuid(got(row, "watch_id")?),
-        fingerprint: got(row, "fingerprint")?,
+        id: WatchEventId::from_uuid(row.got("id")?),
+        watch: WatchId::from_uuid(row.got("watch_id")?),
+        fingerprint: row.got("fingerprint")?,
         kind: WatchKind::parse(&kind).ok_or_else(|| corrupt("watch event"))?,
-        tx_hash: got::<Option<Vec<u8>>>(row, "tx_hash")?
+        tx_hash: row
+            .got::<Option<Vec<u8>>>("tx_hash")?
             .map(|raw| TxHash::try_from(raw.as_slice()).map_err(|_| corrupt("transaction hash")))
             .transpose()?,
-        counterparty: got::<Option<Vec<u8>>>(row, "counterparty")?
+        counterparty: row
+            .got::<Option<Vec<u8>>>("counterparty")?
             .map(|raw| address_from(&raw))
             .transpose()?,
         amount: (!amount.is_empty())
             .then(|| U256::from_str(&amount).map_err(|_| corrupt("amount")))
             .transpose()?,
-        symbol: got(row, "symbol")?,
-        decimals: got::<Option<i16>>(row, "decimals")?
+        symbol: row.got("symbol")?,
+        decimals: row
+            .got::<Option<i16>>("decimals")?
             .map(|decimals| u8::try_from(decimals).map_err(|_| corrupt("decimals")))
             .transpose()?,
-        category: got(row, "category")?,
-        note: got(row, "note")?,
+        category: row.got("category")?,
+        note: row.got("note")?,
         source: TagSource::new(
             SourceKind::parse(&source).ok_or_else(|| corrupt("source"))?,
-            got::<String>(row, "source_name")?,
+            row.got::<String>("source_name")?,
             1,
         ),
-        at: got(row, "happened_at")?,
+        at: row.got("happened_at")?,
     })
 }
 
@@ -436,12 +407,8 @@ impl WatchStore for PgRisk {
         )))
         .bind(user)
         .bind(case)
-        .fetch_all(&self.pool)
+        .fetch_rows(&self.pool, watch_of)
         .await
-        .map_err(failed)?
-        .iter()
-        .map(watch_of)
-        .collect()
     }
 
     async fn watch(&self, id: WatchId) -> Result<Option<Watch>, io::Error> {
@@ -449,16 +416,12 @@ impl WatchStore for PgRisk {
             "select {WATCH_COLUMNS} from address_watches w where w.id = $1"
         )))
         .bind(id.uuid())
-        .fetch_optional(&self.pool)
+        .fetch_row(&self.pool, watch_of)
         .await
-        .map_err(failed)?
-        .as_ref()
-        .map(watch_of)
-        .transpose()
     }
 
     async fn add(&self, watches: &[Watch]) -> Result<usize, StoreError> {
-        let mut tx = self.pool.begin().await.map_err(failed)?;
+        let mut tx = self.pool.begin().await.pg()?;
         let mut added = 0;
         for watch in watches {
             let (user, case) = place_columns(watch.place);
@@ -475,22 +438,20 @@ impl WatchStore for PgRisk {
             .bind(&watch.note)
             .bind(watch.created_by.uuid())
             .bind(watch.created_at)
-            .execute(&mut *tx)
-            .await
-            .map_err(failed)?;
-            added += usize::try_from(done.rows_affected()).unwrap_or_default();
+            .run(&mut *tx)
+            .await?;
+            added += usize::try_from(done).unwrap_or_default();
         }
-        tx.commit().await.map_err(failed)?;
+        tx.commit().await.pg()?;
         Ok(added)
     }
 
     async fn remove(&self, id: WatchId) -> Result<bool, io::Error> {
         let done = sqlx::query("delete from address_watches where id = $1")
             .bind(id.uuid())
-            .execute(&self.pool)
-            .await
-            .map_err(failed)?;
-        Ok(done.rows_affected() > 0)
+            .run(&self.pool)
+            .await?;
+        Ok(done > 0)
     }
 
     async fn events(&self, place: WatchPlace, limit: usize) -> Result<Vec<WatchEvent>, io::Error> {
@@ -503,12 +464,8 @@ impl WatchStore for PgRisk {
         .bind(user)
         .bind(case)
         .bind(i64::try_from(limit).unwrap_or(i64::MAX))
-        .fetch_all(&self.pool)
+        .fetch_rows(&self.pool, event_of)
         .await
-        .map_err(failed)?
-        .iter()
-        .map(event_of)
-        .collect()
     }
 
     async fn due(&self, before: OffsetDateTime, limit: usize) -> Result<Vec<DueWatch>, io::Error> {
@@ -519,17 +476,13 @@ impl WatchStore for PgRisk {
         )))
         .bind(before)
         .bind(i64::try_from(limit).unwrap_or(i64::MAX))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(failed)?
-        .iter()
-        .map(|row| {
+        .fetch_rows(&self.pool, |row| {
             Ok(DueWatch {
                 watch: watch_of(row)?,
-                seen_until: got(row, "seen_until")?,
+                seen_until: row.got("seen_until")?,
             })
         })
-        .collect()
+        .await
     }
 
     async fn checked(
@@ -539,7 +492,7 @@ impl WatchStore for PgRisk {
         error: Option<&str>,
         events: &[WatchEvent],
     ) -> Result<(), io::Error> {
-        let mut tx = self.pool.begin().await.map_err(failed)?;
+        let mut tx = self.pool.begin().await.pg()?;
         let now = OffsetDateTime::now_utc();
         let kept = sqlx::query(
             "update address_watches set checked_at = $2, error = $3, \
@@ -549,10 +502,9 @@ impl WatchStore for PgRisk {
         .bind(now)
         .bind(error)
         .bind(seen_until)
-        .execute(&mut *tx)
-        .await
-        .map_err(failed)?;
-        if kept.rows_affected() == 0 {
+        .run(&mut *tx)
+        .await?;
+        if kept == 0 {
             return Ok(());
         }
         for event in events {
@@ -583,10 +535,9 @@ impl WatchStore for PgRisk {
             .bind(event.source.name())
             .bind(event.at)
             .bind(now)
-            .execute(&mut *tx)
-            .await
-            .map_err(failed)?;
+            .run(&mut *tx)
+            .await?;
         }
-        tx.commit().await.map_err(failed)
+        tx.commit().await.pg()
     }
 }

@@ -1,5 +1,6 @@
 mod cases;
 pub mod crypto;
+mod journal;
 pub mod postgres;
 pub mod secrets;
 
