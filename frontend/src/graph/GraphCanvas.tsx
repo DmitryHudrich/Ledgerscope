@@ -1789,7 +1789,7 @@ function LinkTip({ link, bridge }: { link: GraphLink; bridge?: LinkBridge }) {
   return (
     <>
       <div className="flex items-center gap-[6px]">
-        <Dot tone={link.tone === 'approval' || link.tone === 'swap' ? link.tone : link.tone === 'deployment' ? 'contract' : link.tone === 'call' || link.tone === 'system' ? 'quiet' : link.tone === 'eth' ? 'eoa' : 'token'} />
+        <Dot tone={link.tone === 'approval' || link.tone === 'swap' ? link.tone : link.tone === 'deployment' ? 'contract' : link.tone === 'call' || link.tone === 'wrap' || link.tone === 'system' ? 'quiet' : link.tone === 'eth' ? 'eoa' : 'token'} />
         <span className="text-[10px] uppercase tracking-[0.07em] text-text-muted">
           {toneLabel(link.tone)}
         </span>

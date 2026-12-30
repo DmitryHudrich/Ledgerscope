@@ -13,6 +13,8 @@ export function toneLabel(tone: LinkTone): string {
       return 'Swaps';
     case 'approval':
       return 'Approvals to spend tokens';
+    case 'wrap':
+      return `${nativeSymbol()} wrapping and unwrapping`;
     case 'call':
       return 'Contract calls';
     case 'deployment':

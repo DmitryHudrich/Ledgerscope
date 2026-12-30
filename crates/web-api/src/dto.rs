@@ -1098,6 +1098,35 @@ mod tests {
     }
 
     #[test]
+    fn an_unwrap_edge_names_the_event_it_was_read_from() {
+        let weth = EthAddress::from([12; 20]);
+        let tokens = Tokens::from([(&weth, ("WETH", Some(18u8)))]);
+        let unwrap = ContractAction::Unwrap(domain::eth::Wrapping {
+            token: weth,
+            holder: EthAddress::from([1; 20]),
+            amount: U256::from(5),
+            source: TagSource::new(
+                domain::eth::SourceKind::Provider,
+                "contract_event.withdrawal",
+                1,
+            ),
+        });
+
+        assert_eq!(
+            serde_json::to_value(ContractActionResponse::new(&unwrap, &tokens)).unwrap(),
+            json!({
+                "kind": "unwrap",
+                "token": weth.to_string(),
+                "holder": "0x0101010101010101010101010101010101010101",
+                "amount": "5",
+                "token_name": "WETH",
+                "decimals": 18,
+                "source": {"kind": "provider", "name": "contract_event.withdrawal", "version": 1}
+            })
+        );
+    }
+
+    #[test]
     fn your_labels_come_before_the_ones_the_server_knows() {
         let address = EthAddress::from([0x11; 20]);
         let own = [AddressLabel::new(

@@ -304,7 +304,7 @@ export function buildReport(input: ReportInput, options: ReportOptions): ReportD
     if (!transfer.ok && !o.includeFailed) return false;
     if (transfer.flavor === 'protocol') return false;
     if (transfer.flavor === 'swap' && !o.includeSwaps) return false;
-    if (['call', 'approval', 'system'].includes(transfer.flavor) && !o.includeCalls) return false;
+    if (['call', 'approval', 'wrap', 'system'].includes(transfer.flavor) && !o.includeCalls) return false;
     if (transfer.flavor === 'deployment' && !o.includeDeployments) return false;
     if (o.assetFilter === 'native' && transfer.flavor !== 'native') return false;
     if (o.assetFilter === 'tokens' && transfer.flavor !== 'token') return false;

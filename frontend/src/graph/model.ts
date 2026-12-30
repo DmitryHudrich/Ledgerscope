@@ -14,16 +14,16 @@ import { isSwapNode, tokenSymbol } from '../lib/swapNodes';
 
 export type NodeKind = 'contract' | 'eoa' | 'swap';
 
-export type QuietTone = 'approval' | 'call' | 'deployment' | 'system';
+export type QuietTone = 'approval' | 'wrap' | 'call' | 'deployment' | 'system';
 
 export type LinkTone = 'eth' | 'token' | 'mixed' | 'swap' | QuietTone;
 
-export const QUIET_TONES: readonly QuietTone[] = ['approval', 'call', 'deployment', 'system'];
+export const QUIET_TONES: readonly QuietTone[] = ['approval', 'wrap', 'call', 'deployment', 'system'];
 
 export type QuietCounts = Record<QuietTone, number>;
 
 export function noQuiet(): QuietCounts {
-  return { approval: 0, call: 0, deployment: 0, system: 0 };
+  return { approval: 0, wrap: 0, call: 0, deployment: 0, system: 0 };
 }
 
 export function isQuiet(tone: LinkTone): tone is QuietTone {
@@ -423,7 +423,7 @@ export function buildGraph(
       const sides = [[token_in, symbol_in], [token_out, symbol_out], ...(extras ?? []).map(({ token, symbol }) => [token, symbol])];
       return sides.some(([token, symbol]) => token.toLowerCase() === asset || tokenSymbol(token, symbol).toLowerCase().includes(asset));
     }
-    if (edge.kind === 'contract_interaction' && edge.action.kind === 'approval') {
+    if (edge.kind === 'contract_interaction' && (edge.action.kind === 'approval' || edge.action.kind === 'wrap' || edge.action.kind === 'unwrap')) {
       return edge.action.token.toLowerCase() === asset || edge.action.token_name.toLowerCase().includes(asset);
     }
     const transfer = edgeTransfer(edge);

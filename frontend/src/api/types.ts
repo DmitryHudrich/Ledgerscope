@@ -43,6 +43,15 @@ export type ContractAction =
       token_name: string;
       decimals: number | null;
     }
+  | {
+      kind: 'wrap' | 'unwrap';
+      token: string;
+      holder: string;
+      amount: string;
+      token_name: string;
+      decimals: number | null;
+      source: { kind: TagSourceKind; name: string; version: number };
+    }
   | { kind: 'other'; method?: string | null; selector?: string | null };
 
 export type Interaction =
@@ -54,6 +63,7 @@ export type Interaction =
 
       amount: string;
       inner?: boolean;
+      source?: { kind: TagSourceKind; name: string; version: number } | null;
     }
   | {
       kind: 'asset_transfer';

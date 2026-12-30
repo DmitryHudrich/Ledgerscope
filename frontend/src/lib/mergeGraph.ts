@@ -12,6 +12,7 @@ function edgeKey(edge: GraphEdge): string {
     transfer?.key ?? '',
     transfer?.amount.toString() ?? '',
     edge.kind === 'contract_interaction' && edge.action.kind === 'approval' ? `approval:${edge.action.token.toLowerCase()}` : '',
+    edge.kind === 'contract_interaction' && (edge.action.kind === 'wrap' || edge.action.kind === 'unwrap') ? `${edge.action.kind}:${edge.action.amount}` : '',
   ].join('|');
 }
 

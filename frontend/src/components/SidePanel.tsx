@@ -557,7 +557,7 @@ function StatsPanel({ model, innerUnknown }: { model: GraphModel; innerUnknown: 
         <div><dt>First tx</dt><dd>{formatTimestamp(stats.firstSeen)}</dd></div>
         <div><dt>Last tx</dt><dd>{formatTimestamp(stats.lastSeen)}</dd></div>
         {stats.failedTxs > 0 && <div><dt>Reverted</dt><dd>{formatCount(stats.failedTxs)} tx</dd></div>}
-        {innerUnknown > 0 && <div title="The nodes did not give the inner transfers of these transactions, so the graph may miss money contracts sent on. Build the graph again later"><dt>Inner transfers unknown</dt><dd className="text-critical">{formatCount(innerUnknown)} tx</dd></div>}
+        {innerUnknown > 0 && <div title="No source gave the exact inner transfers of these transactions, so the graph may miss money contracts sent on. On Ethereum an Etherscan key or stored AWS traces help"><dt>Inner transfers unknown</dt><dd className="text-critical">{formatCount(innerUnknown)} tx</dd></div>}
         {stats.unpricedTxs > 0 && <div><dt>Kept without a price</dt><dd>{formatCount(stats.unpricedTxs)} tx</dd></div>}
         {stats.hiddenTxs > 0 && <div><dt>Filtered out</dt><dd>{formatCount(stats.hiddenTxs)} tx</dd></div>}
       </MetaList>
