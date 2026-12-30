@@ -12,6 +12,7 @@ pub(crate) mod label_sources;
 pub(crate) mod label_table;
 pub(crate) mod labels;
 pub(crate) mod monitor;
+pub(crate) mod passages;
 pub(crate) mod raw;
 pub(crate) mod registry;
 pub(crate) mod risk;
@@ -37,6 +38,7 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use utoipa_scalar::{Scalar, Servable};
 
 use application::account::{AccountError, User};
+use application::crossings::blocks_between;
 use application::eth::{
     Exploration, ExploreError, ExploreRequest, GraphRoot, MAX_ORIGINS, RpcPlan, SpanChoice,
     TraceRequest,
@@ -84,6 +86,7 @@ pub fn router(state: AppState) -> Router {
         .merge(categories::router())
         .merge(api_keys::router())
         .merge(monitor::router())
+        .merge(passages::router())
         .merge(raw::router())
         .merge(rpc_nodes::router())
         .merge(rpc_pool::router())
@@ -98,6 +101,7 @@ pub fn router(state: AppState) -> Router {
         .route("/graph", post(graph))
         .route("/graph/taint", post(taint_graph))
         .route("/coverage", get(coverage))
+        .route("/coverage/aligned", get(aligned))
         .route("/head", get(head))
         .route("/coverage/histogram", get(histogram))
         .layer(axum::middleware::from_fn_with_state(
@@ -508,6 +512,76 @@ async fn trace_taint(
 #[into_params(parameter_in = Query)]
 pub struct ChainQuery {
     chain: Option<String>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AlignedQuery {
+    chain: Option<String>,
+    to: String,
+    from_block: u64,
+    to_block: u64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AlignedResponse {
+    chain_id: u64,
+    from_block: u64,
+    to_block: u64,
+    from_time: u64,
+    to_time: u64,
+}
+
+async fn time_on(chain: &ChainState, block: u64) -> Result<u64, ApiError> {
+    chain
+        .rpc_source()
+        .block_time(block)
+        .await
+        .map_err(|error| ApiError::upstream(error.to_string()))?
+        .ok_or_else(|| ApiError::upstream("the node named no block time"))
+}
+
+#[utoipa::path(
+    get,
+    path = "/coverage/aligned",
+    tag = "coverage",
+    params(AlignedQuery),
+    responses(
+        (status = OK, description = "The blocks of the network `to` mined in the same time as the asked blocks of `chain`", body = AlignedResponse),
+        (status = BAD_REQUEST, description = "The span is malformed", body = ErrorResponse),
+        (status = NOT_FOUND, description = "A chain is not served here", body = ErrorResponse),
+        (status = BAD_GATEWAY, description = "The node did not answer", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn aligned(
+    State(state): State<AppState>,
+    MaybeUser(user): MaybeUser,
+    Query(query): Query<AlignedQuery>,
+) -> Result<Json<AlignedResponse>, ApiError> {
+    if query.from_block > query.to_block {
+        return Err(ApiError::bad_request(
+            "from_block must not be above to_block",
+        ));
+    }
+    let near = chain(&state, query.chain.as_deref())?;
+    let far = chain(&state, Some(&query.to))?;
+    let personal = state.personal_rpc(user.as_ref()).await;
+    personal
+        .scope(async {
+            let from_time = time_on(near, query.from_block).await?;
+            let to_time = time_on(near, query.to_block).await?;
+            let span = blocks_between(far.rpc_source().as_ref(), from_time, to_time)
+                .await
+                .map_err(|error| ApiError::upstream(error.to_string()))?;
+            Ok(Json(AlignedResponse {
+                chain_id: far.meta().chain_id,
+                from_block: span.from_block(),
+                to_block: span.to_block(),
+                from_time,
+                to_time,
+            }))
+        })
+        .await
 }
 
 #[derive(Serialize, ToSchema)]

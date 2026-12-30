@@ -36,6 +36,7 @@ import {
 } from './draw';
 import { slotKey, timeScale, type SlotInput, type TimeScale } from './timeScale';
 import type { GraphGroup } from '../lib/groups';
+import { zoneColumns, type Networks } from './networks';
 import { dockReach, docksOf, placeDocked } from './dock';
 import { assetLabel, edgesOf, netFlow, withoutNodes, type GraphLink, type GraphModel, type GraphNode } from './model';
 import { fontOf, newSeed, type Annotation, type AnnotationKind, type AnnotationStyle, type AnnotationTool } from './annotations';
@@ -98,6 +99,7 @@ interface Props {
   steady?: boolean;
   onProbe?: (id: string | null, at: { x: number; y: number } | null, zoom: number, pressed?: boolean) => void;
   groups?: GraphGroup[];
+  networks?: Networks | null;
   splitOutlines?: boolean;
   fade?: SceneFade | null;
   showTransfers?: boolean;
@@ -306,6 +308,7 @@ export function GraphCanvas({
   steady = false,
   onProbe,
   groups,
+  networks = null,
   splitOutlines = false,
   fade = null,
   showTransfers = true,
@@ -356,7 +359,9 @@ export function GraphCanvas({
   const renderedModel = useRef<GraphModel | null>(null);
   const handledLayoutVersion = useRef(incrementalLayoutVersion);
   const handledRestoredVersion = useRef(restoredLayoutVersion);
-  const layoutKey = layout === 'timeline' && blockUniform ? 'timeline-uniform' : layout;
+  const layoutKey = layout === 'timeline'
+    ? blockUniform ? 'timeline-uniform' : layout
+    : networks ? `${layout}:${networks.zones.map((zone) => zone.chain).join(',')}` : layout;
   const handledLayout = useRef(layoutKey);
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
@@ -453,11 +458,11 @@ export function GraphCanvas({
   }, [hoverBus, hoverOwner]);
 
   const bridgeLinks = useMemo(() => linksThroughBridges(model, bridges), [bridges, model]);
-  const live = useRef({ bridges, bridgeLinks, nodeColors, model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull });
-  live.current = { bridges, bridgeLinks, nodeColors, model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull };
+  const live = useRef({ bridges, bridgeLinks, nodeColors, model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull, networks });
+  live.current = { bridges, bridgeLinks, nodeColors, model, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, sceneGroups, fade, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull, networks };
   useEffect(() => {
     dirty.current = true;
-  }, [bridges, bridgeLinks, nodeColors, fade, sceneGroups, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull]);
+  }, [networks, bridges, bridgeLinks, nodeColors, fade, sceneGroups, palette, selectedId, selectedIds, selectedLinkIds, marked, nodeLabels, annotationTool, annotations, annotationStyle, selectedAnnotationIds, searchMatches, deanon, labelMode, showGrid, showFlow, showTransfers, sceneEntityLinks, blockStripes, blockNumbers, blockFull]);
 
   const addressForm = useAddressForm();
   useEffect(() => {
@@ -542,13 +547,22 @@ export function GraphCanvas({
       ? stepped.reduce((sum, node) => sum + (node.taintStep ?? 0), 0) / stepped.length
       : 0;
     const column = (node: GraphNode) => ((node.taintStep ?? 0) - center) * TAINT_STEP_GAP;
-    const xForce = timeline
+    const zoned = !timeline && networks ? zoneColumns(model, networks) : null;
+    if (zoned && relaid && !restoring) {
+      for (const node of nodes) {
+        if (node.fx !== undefined && node.fx !== null) continue;
+        node.x = zoned.x(node) + (node.x % 120);
+      }
+    }
+    const xForce = zoned
+      ? forceX<GraphNode>(zoned.x).strength(0.6)
+      : timeline
       ? forceX<GraphNode>((node) => (node.firstSeen > 0 ? timeline.x(node.firstSeen) : timeline.maxX + 160)).strength(0.9)
       : model.taint && stepped.length > 0
         ? forceX<GraphNode>((node) => (node.taintStep === null ? 0 : column(node)))
           .strength((node) => (node.taintStep === null ? 0.035 : 0.3))
         : forceX(0).strength(0.035);
-    const docks = lanes ? null : docksOf(model);
+    const docks = lanes || zoned ? null : docksOf(model);
     const reach = new Map(docks?.byHome.map((dock) => [dock.home.id, dockReach(dock)] as const));
     const roomOf = (node: GraphNode) => reach.get(node.id) ?? node.r;
     const free = docks ? nodes.filter((node) => !docks.homeOf.has(node.id)) : nodes;
@@ -563,13 +577,15 @@ export function GraphCanvas({
       .force('x', xForce)
       .force('y', lanes ? forceY<GraphNode>((node) => (lanes.get(node.id) ?? 0) * laneStretch.current).strength(1) : forceY(0).strength(0.035));
     if (!lanes) {
+      const spring = forceLink<GraphNode, GraphLink>(pulls).distance(
+        (link) => 46 + roomOf(link.source) + roomOf(link.target) + 26 / (1 + link.count),
+      );
+      if (zoned && networks) {
+        const usual = spring.strength();
+        spring.strength((link, index, all) => (networks.of.get(link.source.id) === networks.of.get(link.target.id) ? usual(link, index, all) : 0.02));
+      }
       sim
-        .force(
-          'link',
-          forceLink<GraphNode, GraphLink>(pulls).distance(
-            (link) => 46 + roomOf(link.source) + roomOf(link.target) + 26 / (1 + link.count),
-          ),
-        )
+        .force('link', spring)
         .force(
           'charge',
           forceManyBody<GraphNode>()
@@ -579,6 +595,7 @@ export function GraphCanvas({
         )
         .force('collide', forceCollide<GraphNode>((node) => roomOf(node) + 7).iterations(huge ? 1 : 2));
     }
+    if (zoned) sim.force('zones', zoned.hold);
     sim
       .velocityDecay(0.42)
       .alphaDecay(0.045)
@@ -825,6 +842,7 @@ export function GraphCanvas({
         blockNumbers: state.blockNumbers,
         blockFull: state.blockFull,
         groups: state.sceneGroups,
+        networks: state.networks,
         fade: state.fade,
         showTransfers: state.showTransfers,
         entityLinks: hoveredEntityLink.current ? state.sceneEntityLinks.map((link) => (link.id === hoveredEntityLink.current ? { ...link, lit: true } : link)) : state.sceneEntityLinks,
@@ -1881,6 +1899,7 @@ function renderPng(
     labelMode: LabelMode;
     selectedId: string | null;
     sceneGroups?: SceneGroup[];
+    networks?: Networks | null;
     fade?: SceneFade | null;
     nodeColors?: ReadonlyMap<string, readonly string[]> | null;
   },
@@ -1920,6 +1939,7 @@ function renderPng(
     showGrid: false,
     showFlow: false,
     groups: state.sceneGroups,
+    networks: state.networks,
     fade: state.fade,
     nodeColors: state.nodeColors,
   });

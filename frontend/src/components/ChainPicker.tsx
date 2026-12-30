@@ -11,6 +11,8 @@ interface Props {
   disabled: boolean;
   onChange: (chainId: number) => void;
   onOpen: () => void;
+  all: boolean;
+  onAll: (on: boolean) => void;
 }
 
 type SortKey = 'name' | 'id' | 'rpc';
@@ -226,7 +228,7 @@ function chip(on: boolean): string {
   );
 }
 
-export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, onOpen }: Props) {
+export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, onOpen, all, onAll }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -307,6 +309,7 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
 
   const pick = (chainId: number) => {
     setOpen(false);
+    onAll(false);
     if (chainId !== chain?.chain_id) onChange(chainId);
   };
 
@@ -370,10 +373,10 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
         onClick={toggle}
       >
         <span className={cx('grid size-4 place-content-center rounded-full text-[9px] font-semibold', toneGlyph[tone])}>
-          {chainGlyph(chain)}
+          {all ? '∗' : chainGlyph(chain)}
         </span>
-        <span className="max-w-[16ch] overflow-hidden text-ellipsis whitespace-nowrap">{chain?.name ?? 'Ethereum'}</span>
-        {chain && chain.network !== 'mainnet' && (
+        <span className="max-w-[16ch] overflow-hidden text-ellipsis whitespace-nowrap">{all ? 'All networks' : chain?.name ?? 'Ethereum'}</span>
+        {!all && chain && chain.network !== 'mainnet' && (
           <span className="rounded-full bg-[color-mix(in_srgb,var(--series-focus)_16%,transparent)] px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-series-focus">
             {chain.network}
           </span>
@@ -459,6 +462,26 @@ export function ChainPicker({ chains, chain, defaultChain, disabled, onChange, o
               <span className="ml-auto tabular-nums">{flat.length} shown</span>
             </div>
           </div>
+
+          {chains.length > 1 && (
+            <button
+              type="button"
+              aria-pressed={all}
+              className={cx(
+                'flex h-8 flex-none cursor-pointer items-center gap-2 border-b border-hairline px-3 text-left text-xs hover:bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)]',
+                all && 'text-accent',
+                focusRing,
+              )}
+              onClick={() => {
+                setOpen(false);
+                onAll(true);
+              }}
+            >
+              <span className="grid size-4 flex-none place-content-center rounded-full bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[9px] font-semibold text-accent">∗</span>
+              <span>All networks</span>
+              <span className="ml-auto text-[11px] text-text-muted">A zone for every network</span>
+            </button>
+          )}
 
           <div ref={list} id="chain-picker-list" role="listbox" aria-label="Networks" className="min-h-0 flex-1 overflow-y-auto pb-1">
             {groups.length === 0 && (

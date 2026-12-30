@@ -22,12 +22,14 @@ const SPLIT_MIN_HOPS: usize = 3;
 const SYNC_WINDOW_SECS: u64 = 60;
 const SYNC_MIN_EVENTS: usize = 5;
 
+pub type Place = (u64, EthAddress);
+
 #[derive(Clone, Debug)]
 pub struct Transfer {
     pub tx_hash: TxHash,
     pub timestamp: u64,
-    pub from: EthAddress,
-    pub to: EthAddress,
+    pub from: Place,
+    pub to: Place,
     pub asset: String,
     pub amount: U256,
     pub resource: bool,
@@ -37,7 +39,7 @@ pub const NATIVE_ASSET: &str = "eth";
 const DELEGATE: &str = "DelegateResource";
 
 impl Transfer {
-    pub fn of_edge(edge: &InteractionEdge) -> Option<Self> {
+    pub fn of_edge(edge: &InteractionEdge, chain: u64) -> Option<Self> {
         if !edge.interaction().receipt().succeeded() {
             return None;
         }
@@ -77,8 +79,8 @@ impl Transfer {
         Some(Self {
             tx_hash: *edge.meta().tx_hash(),
             timestamp: edge.meta().timestamp(),
-            from,
-            to,
+            from: (chain, from),
+            to: (chain, to),
             asset,
             amount,
             resource,
@@ -167,7 +169,7 @@ pub struct Finding {
     pub signal: Signal,
     pub from: EntityId,
     pub to: EntityId,
-    pub via: Vec<EthAddress>,
+    pub via: Vec<Place>,
     pub txs: Vec<TxHash>,
     pub count: usize,
     pub first: u64,
@@ -203,7 +205,7 @@ impl Evidence {
     }
 }
 
-type Key = (Signal, EntityId, EntityId, Vec<EthAddress>);
+type Key = (Signal, EntityId, EntityId, Vec<Place>);
 
 fn span_text(seconds: u64) -> String {
     if seconds >= 86_400 {
@@ -219,10 +221,10 @@ fn span_text(seconds: u64) -> String {
 
 pub fn analyze(
     transfers: &[Transfer],
-    owner: &HashMap<EthAddress, EntityId>,
-    services: &HashSet<EthAddress>,
+    owner: &HashMap<Place, EntityId>,
+    services: &HashSet<Place>,
 ) -> Interplay {
-    let party = |address: &EthAddress| owner.get(address).copied();
+    let party = |address: &Place| owner.get(address).copied();
     let mut ordered: Vec<&Transfer> = transfers
         .iter()
         .filter(|transfer| {
@@ -231,23 +233,23 @@ pub fn analyze(
         .collect();
     ordered.sort_by_key(|transfer| (transfer.timestamp, transfer.tx_hash));
 
-    let mut peers: HashMap<EthAddress, HashSet<EthAddress>> = HashMap::new();
+    let mut peers: HashMap<Place, HashSet<Place>> = HashMap::new();
     for transfer in &ordered {
         peers.entry(transfer.from).or_default().insert(transfer.to);
         peers.entry(transfer.to).or_default().insert(transfer.from);
     }
-    let middle = |address: &EthAddress| {
+    let middle = |address: &Place| {
         party(address).is_none()
-            && *address != EthAddress::ZERO
+            && address.1 != EthAddress::ZERO
             && !services.contains(address)
             && peers.get(address).map_or(0, HashSet::len) <= HUB_DEGREE
     };
 
     let mut pairs: BTreeMap<(EntityId, EntityId, String), PairFlow> = BTreeMap::new();
     let mut direct: BTreeMap<(EntityId, EntityId), Vec<&Transfer>> = BTreeMap::new();
-    let mut inbound: HashMap<EthAddress, Vec<(EntityId, &Transfer)>> = HashMap::new();
-    let mut outbound: HashMap<EthAddress, Vec<(EntityId, &Transfer)>> = HashMap::new();
-    let mut spent: HashMap<EthAddress, Vec<&Transfer>> = HashMap::new();
+    let mut inbound: HashMap<Place, Vec<(EntityId, &Transfer)>> = HashMap::new();
+    let mut outbound: HashMap<Place, Vec<(EntityId, &Transfer)>> = HashMap::new();
+    let mut spent: HashMap<Place, Vec<&Transfer>> = HashMap::new();
 
     for transfer in &ordered {
         let from = party(&transfer.from);
@@ -331,7 +333,7 @@ pub fn analyze(
         }
     }
 
-    let forwards_to = |hop: &EthAddress, asset: &str| -> Option<EntityId> {
+    let forwards_to = |hop: &Place, asset: &str| -> Option<EntityId> {
         let outs: Vec<&&Transfer> = spent
             .get(hop)?
             .iter()
@@ -494,7 +496,11 @@ pub fn analyze(
             .then_with(|| left.from.cmp(&right.from))
             .then_with(|| left.to.cmp(&right.to))
             .then_with(|| {
-                let hex = |via: &[EthAddress]| via.iter().map(EthAddress::hex).collect::<Vec<_>>();
+                let hex = |via: &[Place]| {
+                    via.iter()
+                        .map(|(chain, address)| (*chain, address.hex()))
+                        .collect::<Vec<_>>()
+                };
                 hex(&left.via).cmp(&hex(&right.via))
             })
     });
@@ -516,8 +522,8 @@ pub fn analyze(
     }
 }
 
-type Told<'t> = HashMap<EthAddress, Vec<(EntityId, &'t Transfer)>>;
-type Spent<'t> = HashMap<EthAddress, Vec<&'t Transfer>>;
+type Told<'t> = HashMap<Place, Vec<(EntityId, &'t Transfer)>>;
+type Spent<'t> = HashMap<Place, Vec<&'t Transfer>>;
 
 fn sum<'t>(transfers: impl Iterator<Item = &'t Transfer>) -> U256 {
     transfers.fold(U256::ZERO, |sum, transfer| {
@@ -539,9 +545,9 @@ fn pairs_of<T>(groups: &BTreeMap<EntityId, T>) -> Vec<(EntityId, EntityId, &T, &
 fn shared_deposits(
     inbound: &Told<'_>,
     spent: &Spent<'_>,
-    services: &HashSet<EthAddress>,
-    peers: &HashMap<EthAddress, HashSet<EthAddress>>,
-    party: &impl Fn(&EthAddress) -> Option<EntityId>,
+    services: &HashSet<Place>,
+    peers: &HashMap<Place, HashSet<Place>>,
+    party: &impl Fn(&Place) -> Option<EntityId>,
     note: &mut impl FnMut(Key, &[&Transfer], String),
 ) {
     for (hop, ins) in inbound {
@@ -555,7 +561,7 @@ fn shared_deposits(
         if payers.len() < 2 || payers.len() > MAX_FUNDED {
             continue;
         }
-        let targets: HashSet<EthAddress> = outs.iter().map(|out| out.to).collect();
+        let targets: HashSet<Place> = outs.iter().map(|out| out.to).collect();
         let [target] = targets.into_iter().collect::<Vec<_>>()[..] else {
             continue;
         };
@@ -587,11 +593,11 @@ fn shared_deposits(
 
 fn shared_gas(
     transfers: &[Transfer],
-    services: &HashSet<EthAddress>,
-    party: &impl Fn(&EthAddress) -> Option<EntityId>,
+    services: &HashSet<Place>,
+    party: &impl Fn(&Place) -> Option<EntityId>,
     note: &mut impl FnMut(Key, &[&Transfer], String),
 ) {
-    let mut lent: HashMap<EthAddress, Vec<&Transfer>> = HashMap::new();
+    let mut lent: HashMap<Place, Vec<&Transfer>> = HashMap::new();
     for transfer in transfers
         .iter()
         .filter(|transfer| transfer.resource && transfer.from != transfer.to)
@@ -599,7 +605,7 @@ fn shared_gas(
         lent.entry(transfer.from).or_default().push(transfer);
     }
     for (lender, loans) in lent {
-        let clients: HashSet<EthAddress> = loans.iter().map(|loan| loan.to).collect();
+        let clients: HashSet<Place> = loans.iter().map(|loan| loan.to).collect();
         if clients.len() > MAX_GAS_CLIENTS || services.contains(&lender) || party(&lender).is_some()
         {
             continue;
@@ -629,7 +635,7 @@ fn split_gather(
     outbound: &Told<'_>,
     note: &mut impl FnMut(Key, &[&Transfer], String),
 ) {
-    type Route<'t> = (EthAddress, &'t Transfer, &'t Transfer);
+    type Route<'t> = (Place, &'t Transfer, &'t Transfer);
     let mut routes: BTreeMap<(EntityId, EntityId, &str), Vec<Route<'_>>> = BTreeMap::new();
     for (hop, ins) in inbound {
         for (b, left) in outbound.get(hop).into_iter().flatten().take(MAX_FANOUT) {
@@ -659,8 +665,7 @@ fn split_gather(
             while found[end].1.timestamp - found[start].1.timestamp > FORWARD_WINDOW_SECS {
                 start += 1;
             }
-            let hops: HashSet<EthAddress> =
-                found[start..=end].iter().map(|(hop, _, _)| *hop).collect();
+            let hops: HashSet<Place> = found[start..=end].iter().map(|(hop, _, _)| *hop).collect();
             if hops.len() > best_hops {
                 best_hops = hops.len();
                 best = &found[start..=end];
@@ -669,7 +674,7 @@ fn split_gather(
         if best_hops < SPLIT_MIN_HOPS {
             continue;
         }
-        let mut via: Vec<EthAddress> = best.iter().map(|(hop, _, _)| *hop).collect();
+        let mut via: Vec<Place> = best.iter().map(|(hop, _, _)| *hop).collect();
         via.sort();
         via.dedup();
         via.truncate(MAX_FANOUT);
@@ -690,8 +695,8 @@ fn split_gather(
 fn peel_chains(
     inbound: &Told<'_>,
     spent: &Spent<'_>,
-    middle: &impl Fn(&EthAddress) -> bool,
-    party: &impl Fn(&EthAddress) -> Option<EntityId>,
+    middle: &impl Fn(&Place) -> bool,
+    party: &impl Fn(&Place) -> Option<EntityId>,
     note: &mut impl FnMut(Key, &[&Transfer], String),
 ) {
     let next = |came: &Transfer| -> Option<(&Transfer, Vec<&Transfer>)> {
@@ -758,7 +763,7 @@ fn peel_chains(
 
 fn synchronized(
     ordered: &[&Transfer],
-    party: &impl Fn(&EthAddress) -> Option<EntityId>,
+    party: &impl Fn(&Place) -> Option<EntityId>,
     note: &mut impl FnMut(Key, &[&Transfer], String),
 ) {
     let mut sent: BTreeMap<EntityId, Vec<&Transfer>> = BTreeMap::new();
@@ -818,8 +823,8 @@ fn synchronized(
 mod tests {
     use super::*;
 
-    fn address(byte: u8) -> EthAddress {
-        EthAddress::from([byte; 20])
+    fn address(byte: u8) -> Place {
+        (1, EthAddress::from([byte; 20]))
     }
 
     fn transfer(hash: u8, timestamp: u64, from: u8, to: u8, amount: u64) -> Transfer {
@@ -838,7 +843,7 @@ mod tests {
         a: EntityId,
         b: EntityId,
         c: EntityId,
-        owner: HashMap<EthAddress, EntityId>,
+        owner: HashMap<Place, EntityId>,
     }
 
     fn world() -> World {

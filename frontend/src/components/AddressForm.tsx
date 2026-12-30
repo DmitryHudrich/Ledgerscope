@@ -1,21 +1,25 @@
 import { useState, type ClipboardEvent, type FormEvent } from 'react';
 
 import type { ChainInfo, GraphRoot } from '../api/types';
-import { addressHint, parseAddressList } from '../lib/chain';
+import { addressesOn } from '../lib/networks';
 import { Button, Input, cx } from './ui';
 
 interface Props {
   chain: ChainInfo | null;
+  chains: ChainInfo[];
   roots: GraphRoot[];
   maxRoots: number;
   onSubmit: (addresses: string[]) => void;
   loading: boolean;
 }
 
-export function AddressForm({ chain, roots, maxRoots, onSubmit, loading }: Props) {
+export function AddressForm({ chain, chains, roots, maxRoots, onSubmit, loading }: Props) {
   const [draft, setDraft] = useState('');
 
-  const { addresses: typed, invalid: rejected } = parseAddressList(draft);
+  const [network, setNetwork] = useState<number | null>(null);
+  const home = chain?.chain_id ?? null;
+  const picked = chains.some((item) => item.chain_id === network) ? network : home;
+  const { addresses: typed, invalid: rejected } = addressesOn(draft, chains, home, picked);
   const invalid = rejected.length > 0;
   const fresh = typed.filter((address) => !roots.some((root) => root.address === address));
   const room = Math.max(0, maxRoots - roots.length);
@@ -52,6 +56,16 @@ export function AddressForm({ chain, roots, maxRoots, onSubmit, loading }: Props
 
   return (
     <form className="grid gap-1.5 border-b border-hairline p-2.5" onSubmit={submit}>
+      {chains.length > 1 && (
+        <select
+          className="h-6 min-w-0 rounded-ui-sm border border-hairline bg-plane px-1.5 text-xs text-inherit"
+          aria-label="Network of the address"
+          value={picked ?? ''}
+          onChange={(event) => setNetwork(Number(event.target.value))}
+        >
+          {chains.map((item) => <option key={item.chain_id} value={item.chain_id}>{item.name}</option>)}
+        </select>
+      )}
       <label className="sr-only" htmlFor="q-wallet">Wallet or address</label>
       <Input
         id="q-wallet"
@@ -61,7 +75,7 @@ export function AddressForm({ chain, roots, maxRoots, onSubmit, loading }: Props
         value={draft}
         spellCheck={false}
         autoComplete="off"
-        placeholder={`Paste ${chain?.name ?? 'Ethereum'} ${addressHint()}`}
+        placeholder={`Paste ${chains.find((item) => item.chain_id === picked)?.name ?? 'Ethereum'} ${chains.find((item) => item.chain_id === picked)?.family === 'tron' ? 'T… or 0x… address' : '0x… address'}`}
         onChange={(event) => setDraft(event.target.value)}
         onPaste={paste}
       />

@@ -42,6 +42,7 @@ interface Props {
   buildingFromHere: boolean;
   buildFromHereDisabled: boolean;
   buildFromHereHint: string | null;
+  buildFromHereLabel: string;
   buildFeedback: { kind: 'success' | 'info' | 'error'; message: string } | null;
   onCenter: (id: string) => void;
   onShowTransactions: () => void;
@@ -98,6 +99,7 @@ export function DetailsDrawer({
   buildingFromHere,
   buildFromHereDisabled,
   buildFromHereHint,
+  buildFromHereLabel,
   buildFeedback,
   onCenter,
   onShowTransactions,
@@ -370,7 +372,7 @@ export function DetailsDrawer({
                 title={buildFromHereHint ?? undefined}
                 onClick={onBuildFromHere}
               >
-                {buildingFromHere ? 'Building…' : 'Build from here'}
+                {buildingFromHere ? 'Building…' : buildFromHereLabel}
               </Button>
               {onTrace && (
                 <Button

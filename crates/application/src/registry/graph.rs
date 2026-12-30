@@ -17,7 +17,7 @@ use crate::{
         attributions::{AttributionService, MAX_LOOKUP},
         entities::redact,
         gate::Gate,
-        interplay::{self, Interplay, Transfer},
+        interplay::{self, Interplay, Place, Transfer},
         model::{Actor, Cluster, Dismissal, Entity, Fact, Provenance, Relation, Visibility},
         ports::{DismissalStore, IdentityStore},
         resolve::{Path, Resolved},
@@ -323,9 +323,8 @@ impl GraphEntityService {
     pub async fn interplay(
         &self,
         actor: &Actor,
-        chain_id: u64,
         transfers: &[Transfer],
-        marker: &dyn Marker,
+        markers: &BTreeMap<u64, Box<dyn Marker>>,
     ) -> Result<InterplayReport, AccountError> {
         if transfers.len() > MAX_TRANSFERS {
             return Err(AccountError::invalid(format!(
@@ -334,34 +333,40 @@ impl GraphEntityService {
         }
         let viewer = self.gate.viewer(actor).await?;
         let visible = viewer.visibility();
-        let addresses: Vec<EthAddress> = transfers
-            .iter()
-            .flat_map(|transfer| [transfer.from, transfer.to])
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        let resolved = self.resolved(&visible, chain_id, &addresses).await?;
-
-        let mut owner: HashMap<EthAddress, EntityId> = HashMap::new();
-        let mut entities: HashMap<EntityId, Entity> = HashMap::new();
-        for resolved in resolved {
-            if resolved.best().is_none() {
-                continue;
+        let mut chains: BTreeMap<u64, HashSet<EthAddress>> = BTreeMap::new();
+        for transfer in transfers {
+            for (chain, address) in [transfer.from, transfer.to] {
+                chains.entry(chain).or_default().insert(address);
             }
-            let Some(entity) = resolved.entity else {
-                continue;
-            };
-            owner.insert(resolved.address, entity.id);
-            entities.entry(entity.id).or_insert(entity);
         }
 
-        let services: HashSet<EthAddress> = marker
-            .marks(&addresses)
-            .await?
-            .into_iter()
-            .filter(|(_, marks)| marks.iter().any(Mark::pooled))
-            .map(|(address, _)| address)
-            .collect();
+        let mut owner: HashMap<Place, EntityId> = HashMap::new();
+        let mut entities: HashMap<EntityId, Entity> = HashMap::new();
+        let mut services: HashSet<Place> = HashSet::new();
+        for (chain, addresses) in chains {
+            let addresses: Vec<EthAddress> = addresses.into_iter().collect();
+            for resolved in self.resolved(&visible, chain, &addresses).await? {
+                if resolved.best().is_none() {
+                    continue;
+                }
+                let Some(entity) = resolved.entity else {
+                    continue;
+                };
+                owner.insert((chain, resolved.address), entity.id);
+                entities.entry(entity.id).or_insert(entity);
+            }
+            let Some(marker) = markers.get(&chain) else {
+                continue;
+            };
+            services.extend(
+                marker
+                    .marks(&addresses)
+                    .await?
+                    .into_iter()
+                    .filter(|(_, marks)| marks.iter().any(Mark::pooled))
+                    .map(|(address, _)| (chain, address)),
+            );
+        }
         let interplay = interplay::analyze(transfers, &owner, &services);
         let mut entities: Vec<Entity> = entities.into_values().collect();
         entities.sort_by(|left, right| left.name.cmp(&right.name));

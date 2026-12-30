@@ -20,6 +20,7 @@ export interface CanvasDocument {
   kind: typeof CANVAS_KIND;
   version: typeof CANVAS_VERSION;
   chain_id: number;
+  all_networks?: boolean;
   scope: GraphScope;
   roots: GraphRoot[];
   selection: BlockSpan;
@@ -40,6 +41,7 @@ export interface CanvasDocument {
 
 export interface CanvasState {
   chainId: number;
+  allNetworks: boolean;
   scope: GraphScope;
   roots: GraphRoot[];
   selection: BlockSpan;
@@ -74,6 +76,7 @@ export function toDocument(state: CanvasState, withGraph = true): CanvasDocument
     kind: CANVAS_KIND,
     version: CANVAS_VERSION,
     chain_id: state.chainId,
+    all_networks: state.allNetworks,
     scope: state.scope,
     roots: state.roots,
     selection: state.selection,
@@ -108,6 +111,7 @@ export function fingerprint(state: CanvasState): string {
     groups: state.groups,
     dimmed: [...state.dimmed].sort(),
     path: state.path,
+    all: state.allNetworks,
     annotations: state.annotations,
     trace: state.trace
       ? [state.trace.nodes.length, state.trace.edges.length, state.trace.taint?.flows.length, state.trace.taint?.seeds, state.trace.taint?.direction]
@@ -218,6 +222,7 @@ export function parseDocument(raw: unknown): CanvasDocument {
     kind: CANVAS_KIND,
     version: CANVAS_VERSION,
     chain_id: Number(raw.chain_id),
+    all_networks: typeof raw.all_networks === 'boolean' ? raw.all_networks : undefined,
     scope: raw.scope === 'blocks' || raw.scope === 'taint' ? raw.scope : 'roots',
     roots: raw.roots,
     selection: raw.selection,

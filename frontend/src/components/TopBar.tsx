@@ -13,6 +13,8 @@ interface Props {
   defaultChain: number | null;
   onChainChange: (chainId: number) => void;
   onChainsRefresh: () => void;
+  allNetworks: boolean;
+  onAllNetworks: (on: boolean) => void;
   loading: boolean;
   theme: Theme;
   onThemeChange: (next: Theme) => void;
@@ -27,6 +29,8 @@ export function TopBar({
   defaultChain,
   onChainChange,
   onChainsRefresh,
+  allNetworks,
+  onAllNetworks,
   loading,
   theme,
   onThemeChange,
@@ -45,6 +49,8 @@ export function TopBar({
           disabled={loading}
           onChange={onChainChange}
           onOpen={onChainsRefresh}
+          all={allNetworks}
+          onAll={onAllNetworks}
         />
 
         {menuSlot}

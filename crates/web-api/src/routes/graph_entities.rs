@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -7,10 +9,17 @@ use axum::{
 };
 
 use application::{
-    eth::Exploration,
-    registry::{Suggestion, interplay::Transfer},
+    crossings::Side,
+    eth::{Exploration, marks::Marker},
+    registry::{
+        Suggestion,
+        interplay::{NATIVE_ASSET, Transfer},
+    },
 };
-use domain::registry::{DismissalId, EntityId};
+use domain::{
+    eth::EthAddress,
+    registry::{DismissalId, EntityId},
+};
 
 use crate::{
     auth::{CurrentUser, accounts},
@@ -22,6 +31,7 @@ use crate::{
             InterplayRequest, InterplayResponse, InterplayScanResponse,
         },
     },
+    passages::{self, Touch},
     risk,
     routes::{ApiError, ErrorResponse, asked, confirmation, registry::parse_addresses},
     state::AppState,
@@ -82,16 +92,15 @@ pub(crate) async fn interplay(
     let transfers = request
         .transfers
         .iter()
-        .map(|transfer| transfer.parse())
+        .map(|transfer| transfer.parse(chain_id))
         .collect::<Result<Vec<_>, _>>()?;
     let report = accounts(&state)?
         .registry
         .graph
         .interplay(
             &current.actor,
-            chain_id,
             &transfers,
-            &risk::markers(&state, chain_id, Some(&current.actor)).await?,
+            &markers_of(&state, &current, &transfers).await?,
         )
         .await?;
     Ok(Json(InterplayResponse::new(chain_id, &report)))
@@ -136,16 +145,21 @@ async fn scan_graph(
         Exploration::Graph(graph) => graph,
         Exploration::RpcNeeded(plan) => return Ok(confirmation(&plan, span)),
     };
-    let transfers: Vec<Transfer> = graph.edges().iter().filter_map(Transfer::of_edge).collect();
     let chain_id = chain.meta().chain_id;
+    let mut transfers: Vec<Transfer> = graph
+        .edges()
+        .iter()
+        .filter_map(|edge| Transfer::of_edge(edge, chain_id))
+        .collect();
+    let crossed = crossed(state, current, chain_id, &transfers).await?;
+    transfers.extend(crossed);
     let report = accounts(state)?
         .registry
         .graph
         .interplay(
             &current.actor,
-            chain_id,
             &transfers,
-            &risk::markers(state, chain_id, Some(&current.actor)).await?,
+            &markers_of(state, current, &transfers).await?,
         )
         .await?;
     Ok(Json(InterplayScanResponse::new(
@@ -155,6 +169,70 @@ async fn scan_graph(
         transfers.len(),
     ))
     .into_response())
+}
+
+async fn markers_of(
+    state: &AppState,
+    current: &CurrentUser,
+    transfers: &[Transfer],
+) -> Result<BTreeMap<u64, Box<dyn Marker>>, ApiError> {
+    let chains: BTreeSet<u64> = transfers
+        .iter()
+        .flat_map(|transfer| [transfer.from.0, transfer.to.0])
+        .collect();
+    let mut markers: BTreeMap<u64, Box<dyn Marker>> = BTreeMap::new();
+    for chain in chains {
+        markers.insert(
+            chain,
+            Box::new(risk::markers(state, chain, Some(&current.actor)).await?),
+        );
+    }
+    Ok(markers)
+}
+
+async fn crossed(
+    state: &AppState,
+    current: &CurrentUser,
+    chain_id: u64,
+    transfers: &[Transfer],
+) -> Result<Vec<Transfer>, ApiError> {
+    let touches: Vec<Touch> = transfers
+        .iter()
+        .filter(|transfer| !transfer.resource)
+        .map(|transfer| Touch {
+            tx: transfer.tx_hash,
+            from: transfer.from.1,
+            to: transfer.to.1,
+        })
+        .collect();
+    let markers = risk::markers(state, chain_id, Some(&current.actor)).await?;
+    let found = passages::find(state, chain_id, false, &touches, &markers).await;
+    Ok(found
+        .iter()
+        .filter_map(|passage| {
+            let (from, to) = (passage.from?, passage.to?);
+            let departed = match passage.link.side {
+                Side::Departure => &passage.link.near,
+                Side::Arrival => passage.link.far.as_ref()?,
+            };
+            let native = departed.token.is_none_or(|token| token == EthAddress::ZERO);
+            let asset = match departed.token.filter(|_| !native) {
+                Some(token) if departed.chain == chain_id => token.to_string(),
+                Some(token) => format!("{}:{token}", departed.chain),
+                None if departed.chain == chain_id => NATIVE_ASSET.to_owned(),
+                None => format!("{}:native", departed.chain),
+            };
+            Some(Transfer {
+                tx_hash: departed.tx,
+                timestamp: departed.time,
+                from,
+                to,
+                asset,
+                amount: departed.amount?,
+                resource: false,
+            })
+        })
+        .collect())
 }
 
 #[utoipa::path(

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 
 import { edgeEndpoints, edgeTransfer } from '../api/edges';
+import { isBridgePlace } from '../lib/place';
 import {
   registryApi,
   type GraphEntity,
@@ -485,11 +486,19 @@ interface AssetInfo {
 export function interplayTransfers(edges: GraphEdge[]): { transfers: InterplayTransfer[]; assets: Map<string, AssetInfo>; truncated: boolean } {
   const transfers: InterplayTransfer[] = [];
   const assets = new Map<string, AssetInfo>();
+  const arrivals = new Map<string, string>();
+  for (const edge of edges) {
+    if (edge.kind === 'crossing' && isBridgePlace(edge.from)) arrivals.set(edge.from.toLowerCase(), edge.to);
+  }
   for (const edge of edges) {
     if (!edge.succeeded) continue;
     const transfer = edgeTransfer(edge);
-    const ends = edgeEndpoints(edge);
-    if (!transfer || !ends || transfer.amount <= 0n) continue;
+    let ends = edgeEndpoints(edge);
+    if (edge.kind === 'crossing' && ends) {
+      const received = arrivals.get(edge.to.toLowerCase());
+      ends = received === undefined ? null : { from: edge.from, to: received };
+    }
+    if (!transfer || !ends || transfer.amount <= 0n || isBridgePlace(ends.from) || isBridgePlace(ends.to)) continue;
     const key = transfer.key.toLowerCase();
     if (!assets.has(key)) assets.set(key, { symbol: transfer.symbol, decimals: transfer.decimals });
     if (transfers.length >= MAX_TRANSFERS) return { transfers, assets, truncated: true };

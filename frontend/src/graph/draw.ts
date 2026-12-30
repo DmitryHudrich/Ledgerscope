@@ -6,6 +6,7 @@ import { slotKey, TX_STEP, type TimeScale, type TimeSlot } from './timeScale';
 import { addressName } from '../lib/labelDisplay';
 import { docksOf } from './dock';
 import { legLabels, type LegLabel } from '../lib/swapNodes';
+import type { Networks } from './networks';
 
 export interface Transform {
   x: number;
@@ -47,6 +48,7 @@ export interface Scene {
   showFlow: boolean;
   transparentBackground?: boolean;
   groups?: SceneGroup[];
+  networks?: Networks | null;
   fade?: SceneFade | null;
   showTransfers?: boolean;
   entityLinks?: SceneEntityLink[];
@@ -345,6 +347,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
   };
 
   zones.delete(model);
+  if (scene.networks && !scene.timeAxis) drawZones(ctx, scene.networks, scene);
   if (scene.groups && scene.groups.length > 0) drawGroups(ctx, scene.groups, scene);
   if (scene.timeAxis && scene.blockStripes) drawBlockStripes(ctx, scene, scene.timeAxis, view);
   const fade = scene.fade ?? null;
@@ -453,6 +456,127 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: Scene): void {
 }
 
 const ENTITY_LINK_LINES = 3;
+const SPOT_REACH = 118;
+const SPOT_SAMPLES = 14;
+const SPOT_LAYERS = 28;
+const SPOT_TINT = 0.0048;
+const SPOT_CORE = 0.35;
+const SPOT_SPREAD = 1.65;
+
+interface Spot {
+  outline: Array<[number, number]>;
+  center: [number, number];
+  top: number;
+}
+
+function hullOf(points: Array<[number, number]>): Array<[number, number]> {
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = (list: Array<[number, number]>) => {
+    const out: Array<[number, number]> = [];
+    for (const point of list) {
+      while (out.length > 1) {
+        const [ax, ay] = out[out.length - 2];
+        const [bx, by] = out[out.length - 1];
+        if ((bx - ax) * (point[1] - ay) - (by - ay) * (point[0] - ax) > 0) break;
+        out.pop();
+      }
+      out.push(point);
+    }
+    out.pop();
+    return out;
+  };
+  return [...half(sorted), ...half(sorted.reverse())];
+}
+
+function spotOf(nodes: GraphNode[], seed: number): Spot {
+  const around: Array<[number, number]> = [];
+  for (const node of nodes) {
+    for (let step = 0; step < SPOT_SAMPLES; step += 1) {
+      const angle = (step / SPOT_SAMPLES) * Math.PI * 2;
+      const reach = node.r + SPOT_REACH;
+      around.push([node.x + Math.cos(angle) * reach, node.y + Math.sin(angle) * reach]);
+    }
+  }
+  const hull = hullOf(around);
+  const xs = hull.map((point) => point[0]);
+  const ys = hull.map((point) => point[1]);
+  const center: [number, number] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+  const outline: Array<[number, number]> = [];
+  hull.forEach(([x, y], index) => {
+    const [nextX, nextY] = hull[(index + 1) % hull.length];
+    const pieces = Math.max(1, Math.round(Math.hypot(nextX - x, nextY - y) / 60));
+    for (let piece = 0; piece < pieces; piece += 1) {
+      const at = piece / pieces;
+      const px = x + (nextX - x) * at;
+      const py = y + (nextY - y) * at;
+      const angle = Math.atan2(py - center[1], px - center[0]);
+      const wobble = 1 + 0.07 * Math.sin(angle * 3 + seed) + 0.045 * Math.sin(angle * 5 + seed * 2.3);
+      outline.push([center[0] + (px - center[0]) * wobble, center[1] + (py - center[1]) * wobble]);
+    }
+  });
+  return {
+    outline,
+    center,
+    top: Math.min(...outline.map((point) => point[1])),
+  };
+}
+
+function traceSpot(ctx: CanvasRenderingContext2D, outline: Array<[number, number]>): void {
+  const middle = (index: number): [number, number] => {
+    const [x, y] = outline[index % outline.length];
+    const [nextX, nextY] = outline[(index + 1) % outline.length];
+    return [(x + nextX) / 2, (y + nextY) / 2];
+  };
+  ctx.beginPath();
+  ctx.moveTo(...middle(outline.length - 1));
+  outline.forEach(([x, y], index) => ctx.quadraticCurveTo(x, y, ...middle(index)));
+  ctx.closePath();
+}
+
+function drawZones(ctx: CanvasRenderingContext2D, networks: Networks, scene: Scene): void {
+  const { transform: t, model } = scene;
+  const members = new Map<number, GraphNode[]>();
+  for (const node of model.nodes) {
+    const chain = networks.of.get(node.id);
+    if (chain === undefined) continue;
+    const own = members.get(chain);
+    if (own) own.push(node);
+    else members.set(chain, [node]);
+  }
+
+  const unit = 1 / t.k;
+  networks.zones.forEach((zone, index) => {
+    const nodes = members.get(zone.chain);
+    if (!nodes) return;
+    const spot = spotOf(nodes, index * 2.1 + 0.7);
+
+    ctx.fillStyle = zone.color;
+    ctx.globalAlpha = SPOT_TINT;
+    for (let layer = 0; layer < SPOT_LAYERS; layer += 1) {
+      const grow = SPOT_CORE + (SPOT_SPREAD - SPOT_CORE) * (layer / (SPOT_LAYERS - 1));
+      ctx.save();
+      ctx.translate(spot.center[0], spot.center[1]);
+      ctx.scale(grow, grow);
+      ctx.translate(-spot.center[0], -spot.center[1]);
+      traceSpot(ctx, spot.outline);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+
+    const size = Math.max(30, 12 * unit);
+    ctx.save();
+    ctx.font = `600 ${size}px ${FONT}`;
+    ctx.letterSpacing = `${size * 0.42}px`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = zone.color;
+    ctx.globalAlpha = 0.24;
+    ctx.fillText(zone.name.replace(/ Mainnet$/, '').toUpperCase(), spot.center[0] + size * 0.21, spot.top + size);
+    ctx.restore();
+  });
+}
+
 
 export function findEntityLinkAt(
   links: SceneEntityLink[],

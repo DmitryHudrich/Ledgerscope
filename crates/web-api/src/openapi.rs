@@ -52,6 +52,8 @@ impl utoipa::Modify for ObserverAuth {
         routes::taint_graph,
         routes::coverage,
         routes::head,
+        routes::aligned,
+        routes::passages::crossings,
         routes::histogram,
         routes::screener::activity,
         routes::auth::auth_config,

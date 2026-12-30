@@ -115,14 +115,14 @@ function moveTaint(taint: TaintInfo, home: number, near: (timestamp: number) => 
   };
 }
 
-function nearestBlock(edges: readonly GraphEdge[], fallback: number): (timestamp: number) => number {
+export function nearestBlock(edges: readonly GraphEdge[], fallback: (timestamp: number) => number): (timestamp: number) => number {
   const known = edges
     .filter((edge) => edge.timestamp > 0)
     .map((edge) => ({ time: edge.timestamp, block: edge.block_number }))
     .sort((left, right) => left.time - right.time);
   return (timestamp) => {
     let best = known[0];
-    if (!best) return fallback;
+    if (!best) return fallback(timestamp);
     for (const item of known) {
       if (Math.abs(item.time - timestamp) < Math.abs(best.time - timestamp)) best = item;
       if (item.time > timestamp) break;
@@ -131,7 +131,7 @@ function nearestBlock(edges: readonly GraphEdge[], fallback: number): (timestamp
   };
 }
 
-function tokensOf(edges: readonly GraphEdge[]): Map<string, TokenInfo> {
+export function tokensOf(edges: readonly GraphEdge[]): Map<string, TokenInfo> {
   const found = new Map<string, TokenInfo>();
   for (const edge of edges) {
     if (edge.kind === 'contract_interaction' && edge.action.kind === 'erc20_transfer') {
@@ -184,12 +184,12 @@ function crossingEdges(flows: readonly TaintFlow[], links: readonly CrossingLink
   return out;
 }
 
-export function joinPeers(payload: TracePayload, home: number): GraphResponse {
+export function joinPeers(payload: TracePayload, home: number, fallback?: (timestamp: number) => number): GraphResponse {
   const { peers = [], ...trace } = payload;
   const links = trace.crossings ?? [];
   if (peers.length === 0 && links.length === 0) return trace;
 
-  const near = nearestBlock(trace.edges, trace.span.from_block);
+  const near = nearestBlock(trace.edges, fallback ?? (() => trace.span.from_block));
   const nodes: GraphNode[] = [...trace.nodes];
   const edges: GraphEdge[] = [...trace.edges];
   const tags: GraphTag[] = [...(trace.tags ?? [])];

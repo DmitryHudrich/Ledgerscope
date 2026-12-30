@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { ApiError, RpcConfirmationRequired, canvasContext, currentCanvasContext, fetchChains, fetchCoverage, fetchGraph, fetchHead, fetchHistogram, fetchInterplayScan, fetchTaint, setCanvasContext } from './api/client';
+import { ApiError, canvasContext, currentCanvasContext, fetchChains, fetchCoverage, fetchHead, fetchHistogram, fetchInterplayScan, setCanvasContext } from './api/client';
 import { accountApi, canEditCanvas, canvasApi, isUserLabelSource, labelApi, type SourcedLabel, type CanvasInfo, type CanvasVersion, type Me, type OwnerRequest, type UserLabel } from './api/account';
 import type {
   AddressLabel,
@@ -55,7 +55,12 @@ import { SwapInspector } from './components/SwapInspector';
 import { bridgeLinks, bridgesOf } from './lib/bridges';
 import { MAX_STOPS, findTrail, placeTrail, trailMarks } from './lib/trail';
 import { crossingAmounts, crossingOf, foldCrossed } from './lib/crossChain';
-import { placeOf } from './lib/place';
+import { fetchPassages, passageLayer, summarize, touchKey, type Passage } from './lib/passages';
+import { BridgePanel } from './components/BridgePanel';
+import { isRemotePlace, placeOf } from './lib/place';
+import { fetchCanvasGraph, fetchCanvasTraces, NetworkConfirmationRequired } from './api/canvasGraph';
+import { rehomeRoots } from './lib/networks';
+import { networksOf } from './graph/networks';
 import { CrossingCard } from './components/CrossingCard';
 import { foldSwaps, isSwapNode, swapsOf } from './lib/swapNodes';
 import { readViewSettings, writeViewSettings, type PerView, type ViewKind } from './lib/viewSettings';
@@ -121,7 +126,7 @@ import {
 } from './graph/model';
 import { clampRange, indexedWithin, mergeSpans, sameRange, type BlockLimits, type BlockSpan } from './lib/blockRange';
 import type { ImportPlan } from './lib/screener';
-import { chainFamily, parseAddressInput, readStoredChain, rememberChains, setActiveChain, setAddressForm, storeChain } from './lib/chain';
+import { chainFamily, parseAddressInput, readStoredChain, rememberChains, setActiveChain, setAddressForm, storeChain, chainName } from './lib/chain';
 import {
   documentBytes,
   fingerprint,
@@ -462,6 +467,9 @@ export default function App() {
   const [theme, setTheme] = useTheme();
   const [palette, setPalette] = useState<VizPalette>(() => readPalette());
   const [roots, setRoots] = useState<GraphRoot[]>([]);
+  const confirmedChains = useRef(new Set<number>());
+  const askingChain = useRef<number | null>(null);
+  const [allNetworks, setAllNetworks] = useState(false);
   const [scope, setScope] = useState<GraphScope>('roots');
   const [ranges, setRanges] = useState<BlockSpan[]>([INITIAL_SELECTION]);
   const [activeRange, setActiveRange] = useState(0);
@@ -479,6 +487,8 @@ export default function App() {
   const [rawNodeHosts, setRawNodeHosts] = useState<HTMLElement[]>([]);
   const [taintLayer, setTaintLayer] = useState<GraphResponse | null>(null);
   const [traceSeeds, setTraceSeeds] = useState<string[] | null>(null);
+  const waitingTrace = useRef<{ seeds: string[]; settings: TraceSettings } | null>(null);
+  const tracedChains = useRef(new Set<number>());
   const [history] = useState(() => new CanvasHistory<CanvasKind>());
   const [loadRun, setLoadRun] = useState<LoadRun | null>(null);
   const quietLoad = useRef(false);
@@ -846,10 +856,47 @@ export default function App() {
   const deferredFilters = restoredFilters.current === filterState ? filterState : laggingFilters;
   const filters = useMemo<GraphFilters>(() => ({ ...deferredFilters, focus: '' }), [deferredFilters]);
   const hidden = useMemo(() => hiddenSets(removedNodeIds, hiddenTxs, groups), [groups, hiddenTxs, removedNodeIds]);
-  const shownResponse = useMemo(
-    () => (showTaint ? foldCrossed(mergeGraphs(response, taintLayer)) : response ? withoutTaint(response) : null),
-    [response, showTaint, taintLayer],
-  );
+  const [passages, setPassages] = useState<Passage[]>([]);
+  const [seekingBridges, setSeekingBridges] = useState(false);
+  const seenBridges = useRef(new Set<string>());
+  const responseRef = useRef(response);
+  responseRef.current = response;
+  const bridgeKey = useMemo(() => touchKey(response), [response]);
+  useEffect(() => {
+    const graph = responseRef.current;
+    if (!graph || bridgeKey === '' || chainId === null || publicView) {
+      setPassages([]);
+      setSeekingBridges(false);
+      return;
+    }
+    const controller = new AbortController();
+    setSeekingBridges(true);
+    fetchPassages(graph, chainId, controller.signal)
+      .then((found) => {
+        if (controller.signal.aborted) return;
+        setPassages(found);
+        setSeekingBridges(false);
+      })
+      .catch((cause) => {
+        if (controller.signal.aborted) return;
+        setSeekingBridges(false);
+        setNotice(`Bridges are not looked up: ${cause instanceof Error ? cause.message : String(cause)}`);
+      });
+    return () => controller.abort();
+  }, [bridgeKey, chainId, publicView]);
+  const bridgeLayer = useMemo(() => (response ? passageLayer(response, passages, chainId ?? 1) : null), [chainId, passages, response]);
+  const bridgeItems = useMemo(() => summarize(bridgeLayer, passages, chainId ?? 1), [bridgeLayer, chainId, passages]);
+  useEffect(() => {
+    const fresh = bridgeItems.filter((item) => !seenBridges.current.has(item.id));
+    for (const item of fresh) seenBridges.current.add(item.id);
+    if (fresh.some((item) => [item.from, item.to].some((party) => party !== null && isRemotePlace(party)))) setAllNetworks(true);
+  }, [bridgeItems]);
+  const shownResponse = useMemo(() => {
+    if (!response) return showTaint ? foldCrossed(taintLayer) : null;
+    const stitched = mergeGraphs(withoutTaint(response), bridgeLayer) ?? response;
+    if (!showTaint) return foldCrossed(stitched);
+    return foldCrossed(mergeGraphs({ ...stitched, taint: response.taint, crossings: [...response.crossings ?? [], ...stitched.crossings ?? []] }, taintLayer));
+  }, [bridgeLayer, response, showTaint, taintLayer]);
   const labelDisplay = useLabelDisplay();
   setDisplayChain(chainId);
   setFiatChain(chainId);
@@ -1406,6 +1453,7 @@ export default function App() {
       inFlight.current = controller;
       setError(null);
       setPending(null);
+      waitingTrace.current = null;
       setBuildFeedback(null);
       dismissPanels();
       if (!confirmRpc) {
@@ -1428,18 +1476,21 @@ export default function App() {
           source: range.source ?? 'auto',
           exact: range.exact ?? false,
         })),
-        confirm_rpc: confirmRpc,
       };
+      if (!confirmRpc) confirmedChains.current.clear();
+      else if (askingChain.current !== null) confirmedChains.current.add(askingChain.current);
       try {
-        const payload = await fetchGraph(query, controller.signal);
+        const { graph: payload, failed } = await fetchCanvasGraph(query, confirmedChains.current, controller.signal);
         if (requestId.current !== id) return null;
+        if (failed.length > 0) setNotice(`Not loaded — ${failed.join('; ')}`);
         history.arrive(payload);
         setResponse(payload);
         return payload;
       } catch (cause) {
         if (requestId.current !== id) return null;
-        if (cause instanceof RpcConfirmationRequired) {
-          setPending(cause.confirmation);
+        if (cause instanceof NetworkConfirmationRequired) {
+          askingChain.current = cause.chain;
+          setPending(cause.chain === chainId ? cause.confirmation : { ...cause.confirmation, message: `${chainName(cause.chain) ?? cause.chain}: ${cause.confirmation.message}` });
         } else {
           setError(cause instanceof Error ? cause.message : String(cause));
           history.arrive(null);
@@ -1496,6 +1547,7 @@ export default function App() {
     inFlight.current?.abort();
     snapped.current = false;
     setChainId(picked.chain_id);
+    setRoots((current) => rehomeRoots(current, picked.chain_id));
     setResponse(null);
     setTaintLayer(null);
     setPending(null);
@@ -1614,13 +1666,16 @@ export default function App() {
     void run(false, roots, 'blocks');
   }, [roots, run]);
 
-  const runTrace = useCallback(async (seeds: string[], settings: TraceSettings) => {
+  const runTrace = useCallback(async (seeds: string[], settings: TraceSettings, confirmed = false) => {
     if (seeds.length === 0 || tracing) return;
+    if (!confirmed) tracedChains.current.clear();
+    waitingTrace.current = null;
+    setPending(null);
     setTraceSettings(settings);
     writeTrace(settings);
     setTracing(true);
     try {
-      const layer = await fetchTaint({
+      const layers = await fetchCanvasTraces({
         ...settings,
         hops: Math.min(settings.hops, limits.maxDepth),
         chain: chainId ?? undefined,
@@ -1633,23 +1688,27 @@ export default function App() {
           source: range.source ?? 'auto',
           exact: range.exact ?? false,
         })),
-      });
+      }, tracedChains.current);
       setTraceSeeds(null);
       setResponse((current) => (current ? withoutTaint(current) : current));
-      setTaintLayer((current) => mergeTraces(current, layer));
+      setTaintLayer((current) => layers.reduce<GraphResponse | null>(mergeTraces, current));
       setShowTaint(true);
-      if (layer.taint?.risk) openPanel('risk');
+      if (layers.some((layer) => layer.taint?.risk)) openPanel('risk');
       setIncrementalLayoutVersion((version) => version + 1);
-      const flows = layer.taint?.flows.length ?? 0;
-      const origins = layer.taint?.origins?.length ?? 0;
+      const flows = layers.reduce((sum, layer) => sum + (layer.taint?.flows.length ?? 0), 0);
+      const origins = layers.reduce((sum, layer) => sum + (layer.taint?.origins?.length ?? 0), 0);
       setNotice(flows === 0 && origins === 0
         ? 'The trace found no tainted movement in this block range.'
         : `Trace layer: ${flows} tainted transfers${origins > 0 ? `, ${origins} sources` : ''}.`);
     } catch (cause) {
       setTraceSeeds(null);
-      setNotice(cause instanceof RpcConfirmationRequired
-        ? 'The trace needs blocks that are not indexed yet. Fetch the block range first, then trace again.'
-        : `Trace failed: ${cause instanceof Error ? cause.message : String(cause)}`);
+      if (cause instanceof NetworkConfirmationRequired) {
+        waitingTrace.current = { seeds, settings };
+        askingChain.current = cause.chain;
+        setPending({ ...cause.confirmation, message: `${chainName(cause.chain) ?? cause.chain}: ${cause.confirmation.message}` });
+      } else {
+        setNotice(`Trace failed: ${cause instanceof Error ? cause.message : String(cause)}`);
+      }
     } finally {
       setTracing(false);
     }
@@ -1689,11 +1748,12 @@ export default function App() {
   const buildFromHere = useCallback(
     async (nodeId: string) => {
       if (loading || buildingFrom.current) return;
-      if (roots.some((root) => root.address === nodeId)) {
-        setBuildFeedback({ nodeId, kind: 'info', message: 'Already an investigation root.' });
+      const known = roots.find((root) => root.address === nodeId);
+      if (known && known.depth >= limits.maxDepth) {
+        setBuildFeedback({ nodeId, kind: 'info', message: 'This root is already at the largest depth.' });
         return;
       }
-      if (roots.length >= limits.maxRoots) {
+      if (!known && roots.length >= limits.maxRoots) {
         setBuildFeedback({
           nodeId,
           kind: 'error',
@@ -1702,7 +1762,9 @@ export default function App() {
         return;
       }
 
-      const nextRoots = [...roots, { address: nodeId, depth: 1 }];
+      const nextRoots = known
+        ? roots.map((root) => (root === known ? { ...root, depth: root.depth + 1 } : root))
+        : [...roots, { address: nodeId, depth: 1 }];
       buildingFrom.current = true;
       setBuildingFromId(nodeId);
       setRoots(nextRoots);
@@ -1720,7 +1782,7 @@ export default function App() {
 
   const scanFromSelected = useCallback(async () => {
     if (loading || buildingFrom.current) return;
-    const fresh = [...selectedIds].filter((id) => isAddressNode(id) && !roots.some((root) => root.address === id));
+    const fresh = [...selectedIds].filter((id) => (isAddressNode(id) || isRemotePlace(id)) && !roots.some((root) => root.address === id));
     if (fresh.length === 0) {
       setNotice('Every selected address is already an investigation root.');
       return;
@@ -1759,13 +1821,18 @@ export default function App() {
     });
   }, [dismissPanels]);
 
+  const networks = useMemo(() => networksOf(model, chainId ?? 1), [chainId, chains, model]);
+  const showNetworks = useCallback((on: boolean) => {
+    setAllNetworks(on);
+    if (on) setFrozen(false);
+  }, []);
   const addressIds = useMemo(() => new Set(addressModel.nodes.map((node) => node.id)), [addressModel]);
   const seedsOf = useCallback((ids: string[]) => {
     const seeds = new Set<string>();
     for (const id of ids) {
       const entity = entityIdOf(id);
       if (entity) for (const member of entityMembers.get(entity) ?? []) seeds.add(member);
-      else if (isAddressNode(id)) seeds.add(id);
+      else if (isAddressNode(id) || isRemotePlace(id)) seeds.add(id);
     }
     return [...seeds];
   }, [entityMembers]);
@@ -2092,6 +2159,7 @@ export default function App() {
 
   const canvasState = useCallback((): CanvasState => ({
     chainId: chainId ?? defaultChain ?? 1,
+    allNetworks,
     scope,
     roots,
     selection,
@@ -2108,7 +2176,7 @@ export default function App() {
     positions: positionsOf(modelRef.current),
     graph: response,
     trace: taintLayer,
-  }), [annotations, chainId, defaultChain, dimmed, filterState, groups, hiddenTxs, views.graph.labelMode, ranges, removedNodeIds, response, taintLayer, roots, scope, selection, stops, views.graph.showFlow]);
+  }), [allNetworks, annotations, chainId, defaultChain, dimmed, filterState, groups, hiddenTxs, views.graph.labelMode, ranges, removedNodeIds, response, taintLayer, roots, scope, selection, stops, views.graph.showFlow]);
 
   const currentPrint = useMemo(() => fingerprint(canvasState()), [canvasState]);
   const saveState: SaveState = saving ? 'saving' : saveError ? 'error' : canvas && savedPrint === currentPrint ? 'clean' : 'dirty';
@@ -2152,6 +2220,8 @@ export default function App() {
     setScope(document.scope === 'blocks' ? 'blocks' : 'roots');
     setTaintLayer(document.trace);
     setTraceSeeds(null);
+    const across = document.all_networks ?? document.roots.some((root) => isRemotePlace(root.address));
+    setAllNetworks(across);
     setRoots(document.roots);
     setRanges(document.ranges);
     setActiveRange(Math.max(document.ranges.findIndex((range) => range.from === document.selection.from && range.to === document.selection.to), 0));
@@ -2179,6 +2249,7 @@ export default function App() {
 
     return fingerprint({
       chainId: document.chain_id,
+      allNetworks: across,
       scope: document.scope,
       roots: document.roots,
       selection: document.selection,
@@ -2251,7 +2322,7 @@ export default function App() {
       adoptLayout(at ? `${opened.canvas.id}@${at}` : opened.canvas.id, document, Date.parse(opened.opened?.created_at ?? opened.canvas.updated_at));
       const print = applyDocument(document);
       const saved = [...document.graph?.nodes ?? [], ...document.trace?.nodes ?? []];
-      void refreshUserLabels([...new Set(saved.map((node) => node.address))], document.chain_id).catch(() => undefined);
+      void refreshUserLabels([...new Set(saved.map((node) => node.address).filter(isAddressNode))], document.chain_id).catch(() => undefined);
       const fromAutosave = opened.opened?.kind === 'autosave';
       setCanvas(opened.canvas);
       setOpenedVersion(opened.opened);
@@ -3217,6 +3288,7 @@ export default function App() {
       addressesForm={panel === 'addresses' && (
         <AddressForm
           chain={chain}
+          chains={chains}
           roots={roots}
           maxRoots={limits.maxRoots}
           onSubmit={submitFromTopBar}
@@ -3280,7 +3352,7 @@ export default function App() {
           readOnly={publicView}
           groups={groups}
           scanning={loading || buildingFromId !== null}
-          scannable={[...selectedIds].filter((id) => isAddressNode(id) && !roots.some((root) => root.address === id)).length}
+          scannable={[...selectedIds].filter((id) => (isAddressNode(id) || isRemotePlace(id)) && !roots.some((root) => root.address === id)).length}
           fadedCount={[...selectedIds].filter((id) => dimmed.has(id)).length}
           onSignIn={() => setDialog('auth')}
           onOpenEntity={openEntity}
@@ -3365,14 +3437,17 @@ export default function App() {
           onBuildFromHere={() => void buildFromHere(selectedNode.id)}
           buildingFromHere={buildingFromId === selectedNode.id}
           buildFromHereDisabled={
-            !local || loading || roots.some((root) => root.address === selectedNode.id)
+            (!local && place.chain === null) || loading || roots.some((root) => root.address === selectedNode.id && root.depth >= limits.maxDepth)
           }
+          buildFromHereLabel={roots.some((root) => root.address === selectedNode.id) ? 'Go one step further' : 'Build from here'}
           buildFromHereHint={
-            !local
-              ? 'An address of another network. Switch the canvas to that network to build from it.'
-              : roots.some((root) => root.address === selectedNode.id)
-                ? 'Already an investigation root.'
-                : null
+            !local && place.chain === null
+              ? 'Only an address can be a root.'
+              : roots.some((root) => root.address === selectedNode.id && root.depth >= limits.maxDepth)
+                ? 'This root is already at the largest depth.'
+                : roots.some((root) => root.address === selectedNode.id)
+                  ? 'Already a root: this loads one more step from it.'
+                  : null
           }
           buildFeedback={
             buildFeedback?.nodeId === selectedNode.id
@@ -3381,7 +3456,7 @@ export default function App() {
           }
           onCenter={(id) => graph.current?.centerOn(id)}
           onShowTransactions={() => showTransactions(selectedNode.id, null)}
-          onTrace={publicView || !local ? undefined : () => setTraceSeeds([selectedNode.id])}
+          onTrace={publicView || (!local && place.chain === null) ? undefined : () => setTraceSeeds([selectedNode.id])}
           tracing={tracing}
           chain={place.chain === null ? chain : chains.find((item) => item.chain_id === place.chain) ?? null}
           actionsSlot={(
@@ -3460,6 +3535,7 @@ export default function App() {
       <div className="absolute inset-0" onPointerDownCapture={() => { focusedCanvas.current = layout; focusedCopy.current = copy; setActiveView(layout); }}>
         <GraphCanvas
           model={main ? model : entities ? entitiesModel : timelineModel}
+          networks={main && allNetworks ? networks : null}
           palette={palette}
           selectedId={selectedId}
           selectedIds={selectedIds}
@@ -3513,6 +3589,23 @@ export default function App() {
           resolveFocus={resolveFocus}
           handle={copy > 1 ? copyHandle(CANVAS_WINDOW[layout], copy) : canvasHandles[layout]}
         />
+        {main && (
+          <BridgePanel
+            items={bridgeItems}
+            looking={seekingBridges}
+            roots={new Set(roots.map((root) => root.address))}
+            onShow={(node) => {
+              const id = model.byId.has(node) ? node : node.toLowerCase();
+              if (!model.byId.has(id)) {
+                setNotice('This is not on the canvas now: a filter may hide it, or it is not loaded.');
+                return;
+              }
+              select(id);
+              graph.current?.centerOn(id);
+            }}
+            onFollow={(address) => void buildFromHere(address)}
+          />
+        )}
         <Button variant="ghost" icon className="absolute bottom-2 right-2 z-10" title={VIEW_PANEL_TITLE[layout]} aria-label={VIEW_PANEL_TITLE[layout]} aria-pressed={viewPanels.includes(layout)} onClick={() => toggleWindow(VIEW_PANEL_ID[layout], viewPanels.includes(layout), () => openViewPanel(layout), () => closeViewPanel(layout))}>
           <IconSettings />
         </Button>
@@ -3901,6 +3994,8 @@ export default function App() {
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <TopBar
+        allNetworks={allNetworks}
+        onAllNetworks={showNetworks}
         chains={chains}
         chain={chain}
         defaultChain={defaultChain}
@@ -3992,11 +4087,20 @@ export default function App() {
         {pending && (
           <RpcConfirm
             confirmation={pending}
-            onConfirm={() => void run(true).then((payload) => {
-              void refreshCoverage();
-              finishImport(payload);
-            })}
+            onConfirm={() => {
+              const waiting = waitingTrace.current;
+              if (waiting) {
+                if (askingChain.current !== null) tracedChains.current.add(askingChain.current);
+                void runTrace(waiting.seeds, waiting.settings, true);
+                return;
+              }
+              void run(true).then((payload) => {
+                void refreshCoverage();
+                finishImport(payload);
+              });
+            }}
             onCancel={() => {
+              waitingTrace.current = null;
               importFollowUp.current = null;
               setPending(null);
             }}

@@ -11,12 +11,9 @@ use application::eth::AddressGraph;
 use application::registry::{
     Dismissal, EntityLink, GraphEntity, GraphMember, InterplayReport, LinkBasis, Overlay, Path,
     Suggestion,
-    interplay::{Finding, NATIVE_ASSET, PairFlow, Transfer},
+    interplay::{Finding, NATIVE_ASSET, PairFlow, Place, Transfer},
 };
-use domain::{
-    eth::{EthAddress, InteractionKind},
-    registry::AddressRole,
-};
+use domain::{eth::InteractionKind, registry::AddressRole};
 
 use crate::{
     dto::{
@@ -256,14 +253,25 @@ pub struct TransferRequest {
 }
 
 impl TransferRequest {
-    pub fn parse(&self) -> Result<Transfer, ApiError> {
+    pub fn parse(&self, home: u64) -> Result<Transfer, ApiError> {
         let bad = |message: String| ApiError::new(axum::http::StatusCode::BAD_REQUEST, message);
         let tx_hash = TxHash::from_str(self.tx_hash.trim())
             .map_err(|_| bad(format!("{} is not a transaction hash", self.tx_hash)))?;
         let amount = U256::from_str_radix(self.amount.trim(), 10)
             .map_err(|_| bad(format!("{} is not a whole amount", self.amount)))?;
-        let address =
-            |raw: &str| -> Result<EthAddress, ApiError> { parse_address(raw).map_err(bad) };
+        let place = |raw: &str| -> Result<Place, ApiError> {
+            let raw = raw.trim();
+            let (chain, address) = match raw.split_once(':') {
+                Some((chain, address)) => (
+                    chain
+                        .parse()
+                        .map_err(|_| bad(format!("{raw} is not an address of a network")))?,
+                    address,
+                ),
+                None => (home, raw),
+            };
+            Ok((chain, parse_address(address).map_err(bad)?))
+        };
         let asset = self.asset.trim().to_lowercase();
         if asset.is_empty() || asset.len() > 128 {
             return Err(bad("the asset key must be 1 to 128 characters".to_owned()));
@@ -271,8 +279,8 @@ impl TransferRequest {
         Ok(Transfer {
             tx_hash,
             timestamp: self.timestamp,
-            from: address(&self.from)?,
-            to: address(&self.to)?,
+            from: place(&self.from)?,
+            to: place(&self.to)?,
             asset,
             amount,
             resource: false,
@@ -338,7 +346,14 @@ impl FindingResponse {
             via: finding
                 .via
                 .iter()
-                .map(|address| display_address(chain_id, address))
+                .map(|(chain, address)| {
+                    let shown = display_address(*chain, address);
+                    if *chain == chain_id {
+                        shown
+                    } else {
+                        format!("{chain}:{shown}")
+                    }
+                })
                 .collect(),
             txs: finding.txs.iter().map(ToString::to_string).collect(),
             count: finding.count,
