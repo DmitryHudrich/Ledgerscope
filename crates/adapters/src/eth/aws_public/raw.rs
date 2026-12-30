@@ -382,4 +382,38 @@ mod tests {
         assert_eq!(tx.tx["valueRounded"], true);
         assert_eq!(tx.receipt["gasUsed"], "0x5208");
     }
+
+    #[test]
+    fn dataset_traces_are_read_as_inner_transfers() {
+        let hash = format!("0x{}", "ab".repeat(32));
+        let (a, b) = (
+            format!("0x{}", "11".repeat(20)),
+            format!("0x{}", "22".repeat(20)),
+        );
+        let text = |values: [&str; 3]| Arc::new(StringArray::from(values.to_vec())) as ArrayRef;
+        let whole = |values: [i64; 3]| Arc::new(Int64Array::from(values.to_vec())) as ArrayRef;
+        let batch = RecordBatch::try_from_iter([
+            ("transaction_hash", text([&hash; 3])),
+            ("from_address", text([&a, &b, &b])),
+            ("to_address", text([&b, &a, &a])),
+            (
+                "value",
+                Arc::new(Float64Array::from(vec![9e18, 5.0, 7.0])) as ArrayRef,
+            ),
+            ("trace_type", text(["call"; 3])),
+            ("call_type", text(["call"; 3])),
+            ("trace_address", text(["", "0", "1"])),
+            ("subtraces", whole([2, 0, 0])),
+            ("error", text(["", "", "Reverted"])),
+            ("status", whole([1, 1, 0])),
+        ])
+        .unwrap();
+        let traces: Vec<Value> = rows(&batch).into_iter().map(Value::Object).collect();
+
+        let found = crate::eth::traces::moves_of_block(&traces);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].exact);
+        assert_eq!(found[0].moves.len(), 1);
+        assert_eq!(found[0].moves[0].amount.to::<u64>(), 5);
+    }
 }

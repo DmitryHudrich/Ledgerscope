@@ -43,7 +43,7 @@ impl NativeMoveSource for StoredTraces {
     }
 }
 
-fn moves_of_block(rows: &[Value]) -> Vec<FoundMoves> {
+pub(crate) fn moves_of_block(rows: &[Value]) -> Vec<FoundMoves> {
     let mut by_tx: HashMap<TxHash, Vec<&Row>> = HashMap::new();
     for row in rows.iter().filter_map(Value::as_object) {
         let tx = row
