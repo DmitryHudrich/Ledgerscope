@@ -20,7 +20,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::pg::{
-    QueryExt, ResultExt, RowExt, address_bytes, chain_of, chain_param, corrupt,
+    QueryExt, ResultExt, RowExt, address_bytes, chain_of, chain_param, column, corrupt,
     scope::{owner_columns, owner_of},
 };
 
@@ -421,29 +421,31 @@ impl WatchStore for PgRisk {
     }
 
     async fn add(&self, watches: &[Watch]) -> Result<usize, StoreError> {
-        let mut tx = self.pool.begin().await.pg()?;
-        let mut added = 0;
-        for watch in watches {
-            let (user, case) = place_columns(watch.place);
-            let done = sqlx::query(
-                "insert into address_watches (id, owner_user_id, case_id, chain_id, address, \
-                 note, created_by, created_at, seen_until) \
-                 values ($1, $2, $3, $4, $5, $6, $7, $8, $8) on conflict do nothing",
-            )
-            .bind(watch.id.uuid())
-            .bind(user)
-            .bind(case)
-            .bind(chain_param(watch.chain_id)?)
-            .bind(address_bytes(&watch.address))
-            .bind(&watch.note)
-            .bind(watch.created_by.uuid())
-            .bind(watch.created_at)
-            .run(&mut *tx)
-            .await?;
-            added += usize::try_from(done).unwrap_or_default();
-        }
-        tx.commit().await.pg()?;
-        Ok(added)
+        let chains = watches
+            .iter()
+            .map(|watch| chain_param(watch.chain_id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let added = sqlx::query(
+            "insert into address_watches (id, owner_user_id, case_id, chain_id, address, \
+             note, created_by, created_at, seen_until) \
+             select t.id, t.owner_user, t.case_id, t.chain_id, t.address, t.note, t.created_by, \
+             t.created_at, t.created_at \
+             from unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::bigint[], $5::bytea[], \
+             $6::text[], $7::uuid[], $8::timestamptz[]) \
+             as t (id, owner_user, case_id, chain_id, address, note, created_by, created_at) \
+             on conflict do nothing",
+        )
+        .bind(column(watches, |watch| watch.id.uuid()))
+        .bind(column(watches, |watch| place_columns(watch.place).0))
+        .bind(column(watches, |watch| place_columns(watch.place).1))
+        .bind(chains)
+        .bind(column(watches, |watch| address_bytes(&watch.address)))
+        .bind(column(watches, |watch| watch.note.clone()))
+        .bind(column(watches, |watch| watch.created_by.uuid()))
+        .bind(column(watches, |watch| watch.created_at))
+        .run(&self.pool)
+        .await?;
+        Ok(usize::try_from(added).unwrap_or_default())
     }
 
     async fn remove(&self, id: WatchId) -> Result<bool, io::Error> {
@@ -507,37 +509,48 @@ impl WatchStore for PgRisk {
         if kept == 0 {
             return Ok(());
         }
-        for event in events {
-            sqlx::query(
-                "insert into watch_events (id, watch_id, fingerprint, kind, tx_hash, \
-                 counterparty, amount, symbol, decimals, category, note, source_kind, \
-                 source_name, happened_at, created_at) \
-                 values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) \
-                 on conflict do nothing",
-            )
-            .bind(event.id.uuid())
-            .bind(id.uuid())
-            .bind(&event.fingerprint)
-            .bind(event.kind.as_str())
-            .bind(event.tx_hash.map(|hash| hash.as_slice().to_vec()))
-            .bind(event.counterparty.as_ref().map(address_bytes))
-            .bind(
-                event
-                    .amount
-                    .map(|amount| amount.to_string())
-                    .unwrap_or_default(),
-            )
-            .bind(&event.symbol)
-            .bind(event.decimals.map(i16::from))
-            .bind(&event.category)
-            .bind(&event.note)
-            .bind(event.source.kind().as_str())
-            .bind(event.source.name())
-            .bind(event.at)
-            .bind(now)
-            .run(&mut *tx)
-            .await?;
-        }
+        sqlx::query(
+            "insert into watch_events (id, watch_id, fingerprint, kind, tx_hash, counterparty, \
+             amount, symbol, decimals, category, note, source_kind, source_name, happened_at, \
+             created_at) \
+             select t.id, $1, t.fingerprint, t.kind, t.tx_hash, t.counterparty, t.amount, \
+             t.symbol, t.decimals, t.category, t.note, t.source_kind, t.source_name, \
+             t.happened_at, $2 \
+             from unnest($3::uuid[], $4::text[], $5::text[], $6::bytea[], $7::bytea[], \
+             $8::text[], $9::text[], $10::smallint[], $11::text[], $12::text[], $13::text[], \
+             $14::text[], $15::timestamptz[]) \
+             as t (id, fingerprint, kind, tx_hash, counterparty, amount, symbol, decimals, \
+             category, note, source_kind, source_name, happened_at) \
+             on conflict do nothing",
+        )
+        .bind(id.uuid())
+        .bind(now)
+        .bind(column(events, |event| event.id.uuid()))
+        .bind(column(events, |event| event.fingerprint.clone()))
+        .bind(column(events, |event| event.kind.as_str()))
+        .bind(column(events, |event| {
+            event.tx_hash.map(|hash| hash.as_slice().to_vec())
+        }))
+        .bind(column(events, |event| {
+            event.counterparty.as_ref().map(address_bytes)
+        }))
+        .bind(column(events, |event| {
+            event
+                .amount
+                .map(|amount| amount.to_string())
+                .unwrap_or_default()
+        }))
+        .bind(column(events, |event| event.symbol.clone()))
+        .bind(column(events, |event| event.decimals.map(i16::from)))
+        .bind(column(events, |event| event.category.clone()))
+        .bind(column(events, |event| event.note.clone()))
+        .bind(column(events, |event| {
+            event.source.kind().as_str().to_owned()
+        }))
+        .bind(column(events, |event| event.source.name().to_owned()))
+        .bind(column(events, |event| event.at))
+        .run(&mut *tx)
+        .await?;
         tx.commit().await.pg()
     }
 }

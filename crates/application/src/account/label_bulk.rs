@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use time::OffsetDateTime;
 
 use domain::account::{LabelId, TeamId};
@@ -5,7 +7,8 @@ use domain::account::{LabelId, TeamId};
 use crate::{
     account::{
         AccountError,
-        labels::{LabelChange, LabelService, MAX_LABEL_BATCH, SourceInput},
+        labels::{LabelChange, LabelService, MAX_LABEL_BATCH, SourceInput, editable},
+        model::UserLabel,
     },
     registry::{Actor, ScopeInput},
 };
@@ -24,6 +27,13 @@ pub struct BulkOutcome {
     pub outcome: Result<(), AccountError>,
 }
 
+fn failed(id: LabelId, error: &AccountError) -> BulkOutcome {
+    BulkOutcome {
+        id,
+        outcome: Err(error.repeat()),
+    }
+}
+
 impl LabelService {
     pub async fn bulk(
         &self,
@@ -36,12 +46,69 @@ impl LabelService {
                 "at most {MAX_LABEL_BATCH} labels at a time"
             )));
         }
+        if matches!(action, BulkAction::Delete) {
+            return Ok(self.erase(actor, ids).await);
+        }
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
             let outcome = self.apply(actor, id, &action).await;
             out.push(BulkOutcome { id, outcome });
         }
         Ok(out)
+    }
+
+    async fn erase(&self, actor: &Actor, ids: Vec<LabelId>) -> Vec<BulkOutcome> {
+        let checked = match self.erasable(actor, &ids).await {
+            Ok(checked) => checked,
+            Err(error) => return ids.into_iter().map(|id| failed(id, &error)).collect(),
+        };
+        let doomed: Vec<LabelId> = checked
+            .iter()
+            .filter(|item| item.outcome.is_ok())
+            .map(|item| item.id)
+            .collect();
+        match self.labels.delete(&doomed).await {
+            Ok(()) => checked,
+            Err(error) => {
+                let error = AccountError::from(error);
+                checked
+                    .into_iter()
+                    .map(|item| match item.outcome {
+                        Ok(()) => failed(item.id, &error),
+                        Err(_) => item,
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    async fn erasable(
+        &self,
+        actor: &Actor,
+        ids: &[LabelId],
+    ) -> Result<Vec<BulkOutcome>, AccountError> {
+        let viewer = self.gate.viewer(actor).await?;
+        let mut found: HashMap<LabelId, UserLabel> = self
+            .labels
+            .labels(ids, &viewer.visibility())
+            .await?
+            .into_iter()
+            .map(|label| (label.id, label))
+            .collect();
+        Ok(ids
+            .iter()
+            .map(|id| {
+                let outcome = match found.get(id).map(|label| editable(&viewer, label)) {
+                    Some(Ok(())) => {
+                        found.remove(id);
+                        Ok(())
+                    }
+                    Some(Err(error)) => Err(error),
+                    None => Err(AccountError::NotFound("label")),
+                };
+                BulkOutcome { id: *id, outcome }
+            })
+            .collect())
     }
 
     async fn apply(

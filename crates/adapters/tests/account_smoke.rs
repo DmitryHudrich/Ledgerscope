@@ -5,15 +5,16 @@ use application::{
     account::{
         AccountError, ActorVia, AuthService, BulkAction, CanvasPatch, CanvasService, CaseEdit,
         CaseService, CommentTarget, JournalPage, JournalStore, KEPT_AUTOSAVES, LabelChange,
-        LabelMark, LabelService, NewCanvas, NewCase, NewEntry, NewLabel, OpenAt, Opened, RpcHeader,
-        RpcNodeProbe, RpcNodeService, SourceInput, SubjectKind, TeamService, User,
+        LabelMark, LabelService, NewCanvas, NewCase, NewEntry, NewLabel, NewLabels, OpenAt, Opened,
+        Place, RpcHeader, RpcNodeProbe, RpcNodeService, SharedRpcNode, SharedRpcStore, SourceInput,
+        SubjectKind, TeamService, User,
     },
     registry::{Actor, Gate, ScopeInput},
 };
 use domain::{
     account::{
-        CanvasAccess, CanvasOpening, CasePriority, CaseStatus, CheckState, LabelAccess, Owner,
-        ShareAccess, TeamRole, VersionKind,
+        CanvasAccess, CanvasOpening, CasePriority, CaseStatus, CheckState, LabelAccess, LabelId,
+        Owner, RpcNodeId, ShareAccess, TeamRole, VersionKind,
     },
     eth::{EthAddress, SourceKind},
 };
@@ -1501,7 +1502,7 @@ async fn cases_keep_canvases_comments_and_an_append_only_log() {
     let place = h.store.canvas_place(canvases[0]).await.unwrap().unwrap();
     assert_eq!(place.case, Some(id));
     h.store
-        .append(&NewEntry {
+        .append(&[NewEntry {
             actor: owner.id,
             actor_name: "owner".to_owned(),
             via: ActorVia::Agent,
@@ -1511,7 +1512,7 @@ async fn cases_keep_canvases_comments_and_an_append_only_log() {
             title: Some("One".to_owned()),
             details: json!({}),
             place,
-        })
+        }])
         .await
         .unwrap();
     for sql in [
@@ -1842,6 +1843,103 @@ async fn a_case_carries_its_labels_guests_and_numbers() {
         values(on(&editor, canvases[0])).await,
         ["Maybe an exchange", "Team secret"]
     );
+
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn batches_of_labels_nodes_and_log_entries_keep_every_outcome() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let user = h
+        .auth
+        .register("batch@example.com", "Batch", "correct horse battery")
+        .await
+        .unwrap()
+        .user;
+    let actor = Actor::session(user.clone());
+    let wallet = |byte: u8| EthAddress::from([byte; 20]);
+    let labels = |bytes: &[u8]| NewLabels {
+        scope: ScopeInput::User,
+        chain_id: 1,
+        addresses: bytes.iter().map(|byte| wallet(*byte)).collect(),
+        value: "Desk".to_owned(),
+        note: "seen".to_owned(),
+        source: None,
+        share_with: Vec::new(),
+    };
+    let first = h
+        .labels
+        .create_many(&actor, labels(&[1, 1, 2]))
+        .await
+        .unwrap();
+    assert_eq!(first.len(), 2);
+    assert!(first.iter().all(|item| item.outcome.is_ok()));
+    let second = h.labels.create_many(&actor, labels(&[2, 3])).await.unwrap();
+    assert!(matches!(
+        &second[0].outcome,
+        Err(AccountError::Conflict(message)) if message == "this address already carries that label"
+    ));
+    let id = second[1].outcome.as_ref().unwrap().label.id;
+    assert_eq!(h.labels.versions(&actor, id).await.unwrap().len(), 1);
+
+    let lost = LabelId::new();
+    let gone = h
+        .labels
+        .bulk(&actor, vec![id, lost, id], BulkAction::Delete)
+        .await
+        .unwrap();
+    assert_eq!(
+        gone.iter()
+            .map(|item| (item.id, item.outcome.is_ok()))
+            .collect::<Vec<_>>(),
+        [(id, true), (lost, false), (id, false)]
+    );
+    let left = h.labels.visible(&actor, Some(1), None).await.unwrap();
+    assert_eq!(left.len(), 2);
+
+    let node = |url: &str| SharedRpcNode {
+        id: RpcNodeId::new(),
+        chain_id: 1,
+        url: url.to_owned(),
+        headers: Vec::new(),
+        enabled: true,
+        source: "chainlist".to_owned(),
+        created_at: time::OffsetDateTime::now_utc(),
+    };
+    let nodes = [
+        node("https://a.example"),
+        node("https://a.example"),
+        node("https://b.example"),
+    ];
+    let shared: &dyn SharedRpcStore = h.store.as_ref();
+    assert_eq!(shared.insert_new(&nodes).await.unwrap(), 2);
+    assert_eq!(shared.insert_new(&nodes[..1]).await.unwrap(), 0);
+    assert_eq!(shared.list(Some(1)).await.unwrap().len(), 2);
+
+    let entry = |action: &str| NewEntry {
+        actor: user.id,
+        actor_name: "Batch".to_owned(),
+        via: ActorVia::Session,
+        via_name: None,
+        action: action.to_owned(),
+        subject: None,
+        title: None,
+        details: json!({ "count": 1 }),
+        place: Place::default(),
+    };
+    h.store
+        .append(&[entry("one"), entry("two"), entry("three")])
+        .await
+        .unwrap();
+    let page = JournalPage {
+        before: None,
+        limit: 10,
+    };
+    let log = h.store.of_actor(user.id, page).await.unwrap();
+    let actions: Vec<&str> = log.iter().map(|entry| entry.action.as_str()).collect();
+    assert_eq!(actions, ["three", "two", "one"]);
 
     h.stop().await;
 }

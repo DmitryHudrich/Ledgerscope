@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     account::PgAccounts,
-    pg::{QueryExt, ResultExt, RowExt, scope::owner_columns},
+    pg::{QueryExt, ResultExt, RowExt, column, scope::owner_columns},
 };
 
 fn snapshot_sql(kind: SubjectKind) -> &'static str {
@@ -185,26 +185,45 @@ impl JournalStore for PgAccounts {
             .pg()
     }
 
-    async fn append(&self, entry: &NewEntry) -> Result<(), io::Error> {
-        let (user, team) = entry.place.owner.map_or((None, None), owner_columns);
+    async fn append(&self, entries: &[NewEntry]) -> Result<(), io::Error> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let owner = |entry: &NewEntry| entry.place.owner.map_or((None, None), owner_columns);
         sqlx::query(
             "insert into activity_log (actor_id, actor_name, via, via_name, action, subject_kind, \
              subject_id, subject_title, details, owner_user_id, owner_team_id, case_id, canvas_id) \
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+             select t.actor_id, t.actor_name, t.via, t.via_name, t.action, t.subject_kind, \
+             t.subject_id, t.subject_title, t.details, t.owner_user, t.owner_team, t.case_id, \
+             t.canvas_id \
+             from unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], \
+             $7::text[], $8::text[], $9::jsonb[], $10::uuid[], $11::uuid[], $12::uuid[], \
+             $13::uuid[]) with ordinality \
+             as t (actor_id, actor_name, via, via_name, action, subject_kind, subject_id, \
+             subject_title, details, owner_user, owner_team, case_id, canvas_id, nth) \
+             order by t.nth",
         )
-        .bind(entry.actor.uuid())
-        .bind(&entry.actor_name)
-        .bind(entry.via.as_str())
-        .bind(&entry.via_name)
-        .bind(&entry.action)
-        .bind(entry.subject.as_ref().map(|(kind, _)| kind.as_str()))
-        .bind(entry.subject.as_ref().map(|(_, id)| id))
-        .bind(&entry.title)
-        .bind(Json(&entry.details))
-        .bind(user)
-        .bind(team)
-        .bind(entry.place.case.map(|case| case.uuid()))
-        .bind(entry.place.canvas.map(|canvas| canvas.uuid()))
+        .bind(column(entries, |entry| entry.actor.uuid()))
+        .bind(column(entries, |entry| entry.actor_name.clone()))
+        .bind(column(entries, |entry| entry.via.as_str()))
+        .bind(column(entries, |entry| entry.via_name.clone()))
+        .bind(column(entries, |entry| entry.action.clone()))
+        .bind(column(entries, |entry| {
+            entry.subject.as_ref().map(|(kind, _)| kind.as_str())
+        }))
+        .bind(column(entries, |entry| {
+            entry.subject.as_ref().map(|(_, id)| id.clone())
+        }))
+        .bind(column(entries, |entry| entry.title.clone()))
+        .bind(column(entries, |entry| Json(entry.details.clone())))
+        .bind(column(entries, |entry| owner(entry).0))
+        .bind(column(entries, |entry| owner(entry).1))
+        .bind(column(entries, |entry| {
+            entry.place.case.map(|case| case.uuid())
+        }))
+        .bind(column(entries, |entry| {
+            entry.place.canvas.map(|canvas| canvas.uuid())
+        }))
         .run(self.pool())
         .await?;
         Ok(())

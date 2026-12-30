@@ -17,7 +17,7 @@ use crate::{
         model::{LabelSource, LabelVersion, User, UserLabel},
         ports::{LabelStore, VersionDeleted},
     },
-    registry::{Actor, Gate, ScopeInput},
+    registry::{Actor, Gate, ScopeInput, gate::Viewer},
 };
 
 pub const PERSONAL_SOURCE: &str = "you";
@@ -317,37 +317,50 @@ impl LabelService {
         let shared_with = self.gate.shares(scope, &new.share_with).await?;
 
         let mut seen = std::collections::HashSet::new();
-        let mut out = Vec::new();
-        for address in new.addresses {
-            if !seen.insert(address) {
-                continue;
-            }
-            let now = OffsetDateTime::now_utc();
-            let label = UserLabel {
-                id: LabelId::new(),
-                scope,
-                team_name: team_name.clone(),
-                shared_with: shared_with.clone(),
-                chain_id: new.chain_id,
-                address,
-                value: value.clone(),
-                note: note.clone(),
-                source: source.clone(),
-                created_by: actor.user.id,
-                created_at: now,
-                updated_at: now,
-            };
-            let outcome = match self.labels.insert(&label).await {
-                Ok(()) => Ok(VisibleLabel {
-                    label,
-                    access: LabelAccess::Write,
-                    via: None,
-                }),
-                Err(error) => Err(error.into()),
-            };
-            out.push(LabelBatchItem { address, outcome });
-        }
-        Ok(out)
+        let labels: Vec<UserLabel> = new
+            .addresses
+            .into_iter()
+            .filter(|address| seen.insert(*address))
+            .map(|address| {
+                let now = OffsetDateTime::now_utc();
+                UserLabel {
+                    id: LabelId::new(),
+                    scope,
+                    team_name: team_name.clone(),
+                    shared_with: shared_with.clone(),
+                    chain_id: new.chain_id,
+                    address,
+                    value: value.clone(),
+                    note: note.clone(),
+                    source: source.clone(),
+                    created_by: actor.user.id,
+                    created_at: now,
+                    updated_at: now,
+                }
+            })
+            .collect();
+        let kept = self
+            .labels
+            .insert_new(&labels)
+            .await
+            .map_err(AccountError::from);
+        Ok(labels
+            .into_iter()
+            .map(|label| LabelBatchItem {
+                address: label.address,
+                outcome: match &kept {
+                    Ok(kept) if kept.contains(&label.id) => Ok(VisibleLabel {
+                        label,
+                        access: LabelAccess::Write,
+                        via: None,
+                    }),
+                    Ok(_) => Err(AccountError::Conflict(
+                        "this address already carries that label".to_owned(),
+                    )),
+                    Err(error) => Err(error.repeat()),
+                },
+            })
+            .collect())
     }
 
     pub async fn update(
@@ -388,7 +401,7 @@ impl LabelService {
 
     pub async fn delete(&self, actor: &Actor, id: LabelId) -> Result<(), AccountError> {
         self.writable(actor, id).await?;
-        Ok(self.labels.delete(id).await?)
+        Ok(self.labels.delete(&[id]).await?)
     }
 
     pub async fn versions(
@@ -436,8 +449,12 @@ impl LabelService {
             .label(id, &viewer.visibility())
             .await?
             .ok_or(AccountError::NotFound("label"))?;
-        let shared: Vec<TeamId> = label.shared_with.iter().map(|team| team.id).collect();
-        viewer.writable_shared(label.scope, &shared)?;
+        editable(&viewer, &label)?;
         Ok(label)
     }
+}
+
+pub(super) fn editable(viewer: &Viewer, label: &UserLabel) -> Result<(), AccountError> {
+    let shared: Vec<TeamId> = label.shared_with.iter().map(|team| team.id).collect();
+    viewer.writable_shared(label.scope, &shared)
 }

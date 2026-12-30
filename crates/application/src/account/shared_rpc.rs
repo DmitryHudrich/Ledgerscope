@@ -122,15 +122,12 @@ impl SharedRpcService {
     }
 
     pub async fn seed(&self, chain_id: u64, urls: Vec<String>) -> Result<usize, AccountError> {
-        let mut stored = 0;
-        for url in urls.into_iter().take(MAX_PER_CHAIN) {
-            let node = self.fresh(chain_id, url, Vec::new(), SOURCE_CHAINLIST);
-            match self.store.insert(&node).await {
-                Ok(()) => stored += 1,
-                Err(StoreError::Conflict(_)) => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
+        let nodes: Vec<SharedRpcNode> = urls
+            .into_iter()
+            .take(MAX_PER_CHAIN)
+            .map(|url| self.fresh(chain_id, url, Vec::new(), SOURCE_CHAINLIST))
+            .collect();
+        let stored = self.store.insert_new(&nodes).await?;
         self.store.mark_discovered(chain_id).await?;
         Ok(stored)
     }

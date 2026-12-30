@@ -415,7 +415,7 @@ async fn write(
         place,
         ..seen.entry(action)
     };
-    accounts.journal.append(&entry).await
+    accounts.journal.append(&[entry]).await
 }
 
 async fn write_batch(
@@ -442,7 +442,7 @@ async fn write_batch(
         place: settled(accounts, seen, label.place).await?,
         ..seen.entry(rule.action)
     };
-    accounts.journal.append(&entry).await
+    accounts.journal.append(&[entry]).await
 }
 
 async fn write_bulk(
@@ -480,15 +480,15 @@ async fn write_bulk(
         .and_then(|request| request.pointer("/action/type"))
         .cloned()
         .unwrap_or(Value::Null);
+    let mut entries = Vec::with_capacity(groups.len());
     for (place, count) in groups {
-        let entry = NewEntry {
+        entries.push(NewEntry {
             details: json!({ "count": count, "what": what }),
             place: settled(accounts, seen, place).await?,
             ..seen.entry(rule.action)
-        };
-        accounts.journal.append(&entry).await?;
+        });
     }
-    Ok(())
+    accounts.journal.append(&entries).await
 }
 
 pub async fn record(State(state): State<AppState>, request: Request, next: Next) -> Response {

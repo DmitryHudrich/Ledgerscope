@@ -44,6 +44,18 @@ impl AccountError {
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::Invalid(message.into())
     }
+
+    pub fn repeat(&self) -> Self {
+        match self {
+            Self::Invalid(message) => Self::Invalid(message.clone()),
+            Self::Unauthenticated => Self::Unauthenticated,
+            Self::Forbidden(message) => Self::Forbidden(message.clone()),
+            Self::NotFound(what) => Self::NotFound(what),
+            Self::Conflict(message) => Self::Conflict(message.clone()),
+            Self::Unprocessable(message) => Self::Unprocessable(message.clone()),
+            Self::Storage(error) => Self::Storage(io::Error::new(error.kind(), error.to_string())),
+        }
+    }
 }
 
 impl fmt::Display for AccountError {

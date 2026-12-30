@@ -1,4 +1,4 @@
-use std::io;
+use std::{collections::HashSet, io};
 
 use time::OffsetDateTime;
 
@@ -194,9 +194,15 @@ pub trait LabelStore: Send + Sync {
         visible: &Visibility,
     ) -> Result<Option<UserLabel>, io::Error>;
 
+    async fn labels(
+        &self,
+        ids: &[LabelId],
+        visible: &Visibility,
+    ) -> Result<Vec<UserLabel>, io::Error>;
+
     async fn team_name(&self, team: TeamId) -> Result<Option<String>, io::Error>;
 
-    async fn insert(&self, label: &UserLabel) -> Result<(), StoreError>;
+    async fn insert_new(&self, labels: &[UserLabel]) -> Result<HashSet<LabelId>, io::Error>;
 
     async fn update(
         &self,
@@ -204,7 +210,7 @@ pub trait LabelStore: Send + Sync {
         new_version_by: Option<UserId>,
     ) -> Result<(), StoreError>;
 
-    async fn delete(&self, id: LabelId) -> Result<(), io::Error>;
+    async fn delete(&self, ids: &[LabelId]) -> Result<(), io::Error>;
 
     async fn move_scope(
         &self,
@@ -280,6 +286,8 @@ pub trait SharedRpcStore: Send + Sync {
     async fn get(&self, id: RpcNodeId) -> Result<Option<SharedRpcNode>, io::Error>;
 
     async fn insert(&self, node: &SharedRpcNode) -> Result<(), StoreError>;
+
+    async fn insert_new(&self, nodes: &[SharedRpcNode]) -> Result<usize, io::Error>;
 
     async fn update(&self, node: &SharedRpcNode) -> Result<bool, StoreError>;
 

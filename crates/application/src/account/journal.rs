@@ -114,7 +114,7 @@ pub trait JournalStore: Send + Sync {
 
     async fn member_role(&self, team: TeamId, user: UserId) -> Result<Option<String>, io::Error>;
 
-    async fn append(&self, entry: &NewEntry) -> Result<(), io::Error>;
+    async fn append(&self, entries: &[NewEntry]) -> Result<(), io::Error>;
 
     async fn of_case(&self, case: CaseId, page: JournalPage) -> Result<Vec<LogEntry>, io::Error>;
 

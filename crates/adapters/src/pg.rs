@@ -9,6 +9,7 @@ use sqlx::{
     postgres::{PgArguments, PgRow},
     query::Query,
 };
+use uuid::Uuid;
 
 pub(crate) fn failed(error: sqlx::Error) -> io::Error {
     io::Error::other(format!("postgres: {error}"))
@@ -42,6 +43,15 @@ pub(crate) fn chain_of(row: &PgRow, column: &str) -> Result<u64, io::Error> {
 
 pub(crate) fn address_bytes(address: &EthAddress) -> Vec<u8> {
     address.address().as_slice().to_vec()
+}
+
+pub(crate) fn column<T, V>(rows: &[T], value: impl Fn(&T) -> V) -> Vec<V> {
+    rows.iter().map(value).collect()
+}
+
+pub(crate) fn array_literal(ids: &[Uuid]) -> String {
+    let ids: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+    format!("{{{}}}", ids.join(","))
 }
 
 pub(crate) trait ResultExt<T> {

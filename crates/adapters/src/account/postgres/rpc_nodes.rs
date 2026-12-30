@@ -12,7 +12,7 @@ use crate::{
         PgAccounts,
         secrets::{SecretBox, is_sealed},
     },
-    pg::{QueryExt, ResultExt, RowExt, chain_of, chain_param},
+    pg::{QueryExt, ResultExt, RowExt, chain_of, chain_param, column},
 };
 
 impl PgAccounts {
@@ -303,6 +303,41 @@ impl SharedRpcStore for PgAccounts {
         .run_unique(&self.pool, "the pool already has this node on that chain")
         .await?;
         Ok(())
+    }
+
+    async fn insert_new(&self, nodes: &[SharedRpcNode]) -> Result<usize, io::Error> {
+        if nodes.is_empty() {
+            return Ok(0);
+        }
+        let mut chains = Vec::with_capacity(nodes.len());
+        let mut urls = Vec::with_capacity(nodes.len());
+        let mut hashes = Vec::with_capacity(nodes.len());
+        let mut headers = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            let id = node.id.uuid();
+            let (url, hash) = self.seal_url(id, &node.url)?;
+            chains.push(chain_param(node.chain_id)?);
+            urls.push(url);
+            hashes.push(hash);
+            headers.push(self.seal_headers(id, &node.headers)?);
+        }
+        let stored = sqlx::query(
+            "insert into shared_rpc_nodes \
+             (id, chain_id, url, url_hash, headers, enabled, source, created_at) \
+             select * from unnest($1::uuid[], $2::bigint[], $3::text[], $4::text[], $5::jsonb[], \
+             $6::boolean[], $7::text[], $8::timestamptz[]) on conflict do nothing",
+        )
+        .bind(column(nodes, |node| node.id.uuid()))
+        .bind(chains)
+        .bind(urls)
+        .bind(hashes)
+        .bind(headers)
+        .bind(column(nodes, |node| node.enabled))
+        .bind(column(nodes, |node| node.source.clone()))
+        .bind(column(nodes, |node| node.created_at))
+        .run(&self.pool)
+        .await?;
+        Ok(usize::try_from(stored).unwrap_or(usize::MAX))
     }
 
     async fn update(&self, node: &SharedRpcNode) -> Result<bool, StoreError> {

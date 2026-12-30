@@ -1,4 +1,4 @@
-use std::io;
+use std::{collections::HashSet, io};
 
 use application::{
     account::{
@@ -14,14 +14,16 @@ use domain::{
 };
 use sqlx::{AssertSqlSafe, Postgres, Transaction, postgres::PgRow};
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::{
     account::PgAccounts,
     pg::{
-        QueryExt, ResultExt, RowExt, address_bytes, chain_of, chain_param, corrupt,
+        QueryExt, ResultExt, RowExt, address_bytes, array_literal, chain_of, chain_param, column,
+        corrupt,
         scope::{
-            scope_columns, scope_of, seen_shared, share_ids, shared_teams, viewer_teams,
-            viewer_user,
+            ScopeColumns, scope_columns, scope_of, seen_shared, share_ids, shared_teams,
+            viewer_teams, viewer_user,
         },
     },
 };
@@ -394,6 +396,22 @@ impl LabelStore for PgAccounts {
         .await
     }
 
+    async fn labels(
+        &self,
+        ids: &[LabelId],
+        visible: &Visibility,
+    ) -> Result<Vec<UserLabel>, io::Error> {
+        sqlx::query(AssertSqlSafe(format!(
+            "{LABEL_SELECT} where l.id = any($3) and {}",
+            seen_shared("l", 1, 2)
+        )))
+        .bind(viewer_user(visible))
+        .bind(viewer_teams(visible))
+        .bind(ids.iter().map(LabelId::uuid).collect::<Vec<_>>())
+        .fetch_rows(&self.pool, label_of)
+        .await
+    }
+
     async fn team_name(&self, team: TeamId) -> Result<Option<String>, io::Error> {
         sqlx::query_scalar("select name from teams where id = $1")
             .bind(team.uuid())
@@ -402,38 +420,75 @@ impl LabelStore for PgAccounts {
             .pg()
     }
 
-    async fn insert(&self, label: &UserLabel) -> Result<(), StoreError> {
-        let columns = scope_columns(label.scope);
+    async fn insert_new(&self, labels: &[UserLabel]) -> Result<HashSet<LabelId>, io::Error> {
+        if labels.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let scopes: Vec<ScopeColumns> = labels
+            .iter()
+            .map(|label| scope_columns(label.scope))
+            .collect();
+        let chains = labels
+            .iter()
+            .map(|label| chain_param(label.chain_id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let ids: Vec<Uuid> = labels.iter().map(|label| label.id.uuid()).collect();
         let mut tx = self.begin().await?;
-        sqlx::query(
-            "insert into labels (id, owner_user_id, owner_team_id, canvas_id, chain_id, address, \
-             value, note, source_kind, source_name, source_ref, created_by, created_at, updated_at, \
-             shared_team_ids, confidence, evidence, case_id) \
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
+        let kept = sqlx::query(
+            "insert into labels (id, owner_user_id, owner_team_id, canvas_id, case_id, chain_id, \
+             address, value, note, source_kind, source_name, source_ref, confidence, evidence, \
+             created_by, created_at, updated_at, shared_team_ids) \
+             select t.id, t.owner_user, t.owner_team, t.canvas, t.case_id, t.chain_id, t.address, \
+             t.value, t.note, t.source_kind, t.source_name, t.source_ref, t.confidence, \
+             t.evidence, t.created_by, t.created_at, t.updated_at, t.shared::uuid[] \
+             from unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[], $6::bigint[], \
+             $7::bytea[], $8::text[], $9::text[], $10::text[], $11::text[], $12::text[], \
+             $13::smallint[], $14::text[], $15::uuid[], $16::timestamptz[], $17::timestamptz[], \
+             $18::text[]) \
+             as t (id, owner_user, owner_team, canvas, case_id, chain_id, address, value, note, \
+             source_kind, source_name, source_ref, confidence, evidence, created_by, created_at, \
+             updated_at, shared) \
+             on conflict do nothing returning id",
         )
-        .bind(label.id.uuid())
-        .bind(columns.user)
-        .bind(columns.team)
-        .bind(columns.canvas)
-        .bind(chain_param(label.chain_id)?)
-        .bind(address_bytes(&label.address))
-        .bind(label.value.as_str())
-        .bind(&label.note)
-        .bind(label.source.kind.as_str())
-        .bind(&label.source.name)
-        .bind(&label.source.reference)
-        .bind(label.created_by.uuid())
-        .bind(label.created_at)
-        .bind(label.updated_at)
-        .bind(share_ids(&label.shared_with))
-        .bind(i16::from(label.source.confidence))
-        .bind(&label.source.evidence)
-        .bind(columns.case)
-        .run_unique(&mut *tx, "this address already carries that label")
+        .bind(&ids)
+        .bind(column(&scopes, |scope| scope.user))
+        .bind(column(&scopes, |scope| scope.team))
+        .bind(column(&scopes, |scope| scope.canvas))
+        .bind(column(&scopes, |scope| scope.case))
+        .bind(chains)
+        .bind(column(labels, |label| address_bytes(&label.address)))
+        .bind(column(labels, |label| label.value.as_str().to_owned()))
+        .bind(column(labels, |label| label.note.clone()))
+        .bind(column(labels, |label| {
+            label.source.kind.as_str().to_owned()
+        }))
+        .bind(column(labels, |label| label.source.name.clone()))
+        .bind(column(labels, |label| label.source.reference.clone()))
+        .bind(column(labels, |label| i16::from(label.source.confidence)))
+        .bind(column(labels, |label| label.source.evidence.clone()))
+        .bind(column(labels, |label| label.created_by.uuid()))
+        .bind(column(labels, |label| label.created_at))
+        .bind(column(labels, |label| label.updated_at))
+        .bind(column(labels, |label| {
+            array_literal(&share_ids(&label.shared_with))
+        }))
+        .fetch_rows(&mut *tx, |row| Ok(LabelId::from_uuid(row.got("id")?)))
         .await?;
-        record_label_version(&mut tx, label, label.created_by).await?;
+        sqlx::query(
+            "insert into label_versions (id, label_id, value, note, source_kind, source_name, \
+             source_ref, changed_by, created_at, confidence, evidence) \
+             select t.version, l.id, l.value, l.note, l.source_kind, l.source_name, l.source_ref, \
+             l.created_by, l.updated_at, l.confidence, l.evidence \
+             from unnest($1::uuid[], $2::uuid[]) as t (id, version) \
+             join labels l on l.id = t.id where l.id = any($3)",
+        )
+        .bind(&ids)
+        .bind(column(labels, |_| LabelVersionId::new().uuid()))
+        .bind(column(&kept, LabelId::uuid))
+        .run(&mut *tx)
+        .await?;
         tx.commit().await.pg()?;
-        Ok(())
+        Ok(kept.into_iter().collect())
     }
 
     async fn update(
@@ -465,9 +520,12 @@ impl LabelStore for PgAccounts {
         Ok(())
     }
 
-    async fn delete(&self, id: LabelId) -> Result<(), io::Error> {
-        sqlx::query("delete from labels where id = $1")
-            .bind(id.uuid())
+    async fn delete(&self, ids: &[LabelId]) -> Result<(), io::Error> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        sqlx::query("delete from labels where id = any($1)")
+            .bind(ids.iter().map(LabelId::uuid).collect::<Vec<_>>())
             .run(&self.pool)
             .await?;
         Ok(())
