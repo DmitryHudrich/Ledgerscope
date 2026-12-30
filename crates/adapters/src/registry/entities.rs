@@ -172,6 +172,24 @@ impl EntityStore for PgRegistry {
         .await
     }
 
+    async fn entities_named(
+        &self,
+        name: &str,
+        visible: &Visibility,
+    ) -> Result<Vec<Entity>, io::Error> {
+        sqlx::query(AssertSqlSafe(format!(
+            "{ENTITY_SELECT} where {} and (lower(e.name) = lower($3) \
+             or exists (select 1 from unnest(e.aliases) alias where lower(alias) = lower($3))) \
+             order by e.id",
+            seen_shared("e", 1, 2)
+        )))
+        .bind(viewer_user(visible))
+        .bind(viewer_teams(visible))
+        .bind(name)
+        .fetch_rows(&self.pool, entity_of)
+        .await
+    }
+
     async fn entities_by_id(&self, ids: &[EntityId]) -> Result<Vec<Entity>, io::Error> {
         if ids.is_empty() {
             return Ok(Vec::new());

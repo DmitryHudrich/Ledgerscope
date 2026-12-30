@@ -16,11 +16,12 @@ use crate::{
         account::{parse_id, team_ids},
         parse_address,
         registry::{
-            AddEntityAddressesRequest, AddressBatchResponse, AttributionPage, ChainQuery,
-            ClusterResponse, CreateEntityRequest, CreateFactRequest, CreateRelationRequest,
-            CreatedEntityResponse, EntitiesQuery, EntityAddressRequest, EntityDetailResponse,
-            EntityPage, EntityResponse, FactResponse, PageQuery, RelationResponse,
-            UpdateEntityRequest, address_provenance, parse_time, resolve_chain,
+            AddEntityAddressesRequest, AddExchangeAddressesRequest, AddressBatchResponse,
+            AttributionPage, ChainQuery, ClusterResponse, CreateEntityRequest, CreateFactRequest,
+            CreateRelationRequest, CreatedEntityResponse, EntitiesQuery, EntityAddressRequest,
+            EntityDetailResponse, EntityPage, EntityResponse, ExchangeAddressesResponse,
+            FactResponse, PageQuery, RelationResponse, UpdateEntityRequest, address_provenance,
+            parse_time, resolve_chain,
         },
     },
     routes::{ApiError, ErrorResponse},
@@ -30,6 +31,7 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/entities", get(entities).post(create_entity))
+        .route("/entities/exchange-addresses", post(add_exchange_addresses))
         .route("/entities/{entity_id}", get(entity).patch(update_entity))
         .route("/entities/{entity_id}/clusters", get(entity_clusters))
         .route("/entities/{entity_id}/addresses", post(add_addresses))
@@ -209,6 +211,32 @@ pub(crate) async fn add_addresses(
         .attribute_many(&current.actor, &scope, id, items, &provenance)
         .await?;
     Ok(Json(AddressBatchResponse::new(outcome)))
+}
+
+#[utoipa::path(
+    post,
+    path = "/entities/exchange-addresses",
+    tag = "entities",
+    request_body = AddExchangeAddressesRequest,
+    responses(
+        (status = OK, description = "Known addresses of an exchange, found by name or alias or created with the exchange category. Every address needs a chain, a role and a source: a link or how it is known, for the whole list or per row. Each row answers in the same order: added, already, conflict with the entity that holds it, repeated, wrong_address for the chain, or failed", body = ExchangeAddressesResponse),
+        (status = BAD_REQUEST, description = "No source or role, no addresses or more than 1000 of them", body = ErrorResponse),
+        (status = FORBIDDEN, description = "Only curators write the global registry, only canvas editors write a canvas", body = ErrorResponse),
+        (status = CONFLICT, description = "An entity with this name exists but is not an exchange", body = ErrorResponse),
+    ),
+)]
+pub(crate) async fn add_exchange_addresses(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Json(request): Json<AddExchangeAddressesRequest>,
+) -> Result<Json<ExchangeAddressesResponse>, ApiError> {
+    let import = request.import(&state)?;
+    let imported = accounts(&state)?
+        .registry
+        .exchanges
+        .import(&current.actor, import)
+        .await?;
+    Ok(Json(imported.into()))
 }
 
 #[utoipa::path(

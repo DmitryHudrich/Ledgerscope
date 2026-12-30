@@ -4,6 +4,7 @@ pub mod categories;
 pub mod claims;
 pub mod clusters;
 pub mod entities;
+pub mod exchanges;
 pub mod gate;
 pub mod graph;
 pub mod identity;
@@ -21,6 +22,9 @@ pub use categories::{CategoryPatch, CategoryService, NewCategory};
 pub use claims::ClaimService;
 pub use clusters::{ClusterService, MAX_CLUSTER_ADDRESSES, NewCluster};
 pub use entities::{EntityPatch, EntityService, NewEntity};
+pub use exchanges::{
+    ExchangeImport, ExchangeImported, ExchangeRow, ExchangeService, ImportedRow, RowOutcome,
+};
 pub use gate::Gate;
 pub use graph::{
     EntityLink, GraphEntity, GraphEntityService, GraphMember, InterplayReport, LinkBasis, Overlay,

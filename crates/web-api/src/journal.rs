@@ -23,6 +23,7 @@ use crate::{
     state::{Accounts, AppState},
 };
 
+const EXCHANGE_ADDRESSES: &str = "entity.exchange_addresses";
 const MAX_BULK_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
@@ -164,6 +165,9 @@ fn rule(method: &Method, path: &str) -> Option<Rule> {
         ("PATCH", "/entities/{entity_id}") => Rule::on("entity.update", K::Entity, "entity_id"),
         ("POST", "/entities/{entity_id}/addresses") => {
             Rule::on("entity.addresses", K::Entity, "entity_id").keep(&["attributed"])
+        }
+        ("POST", "/entities/exchange-addresses") => {
+            Rule::made(EXCHANGE_ADDRESSES, K::Entity, "/entity/id").keep(&["attributed"])
         }
         ("POST", "/entities/{entity_id}/facts") => Rule::made("fact.create", K::Fact, "/id"),
         ("DELETE", "/entities/{entity_id}/facts/{fact_id}") => {
@@ -354,6 +358,9 @@ async fn write(
             return write_bulk(accounts, seen, rule, before.labels, request, answer).await;
         }
     };
+    if rule.action == EXCHANGE_ADDRESSES && id.is_none() {
+        return Ok(());
+    }
     let after = snapshot(accounts, kind, id.as_deref()).await?;
     let mut details = serde_json::Map::new();
     match (&before.subject, &after) {

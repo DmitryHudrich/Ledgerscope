@@ -51,6 +51,12 @@ pub trait EntityStore: Send + Sync {
     async fn entity(&self, id: EntityId, visible: &Visibility)
     -> Result<Option<Entity>, io::Error>;
 
+    async fn entities_named(
+        &self,
+        name: &str,
+        visible: &Visibility,
+    ) -> Result<Vec<Entity>, io::Error>;
+
     async fn entities_by_id(&self, ids: &[EntityId]) -> Result<Vec<Entity>, io::Error>;
 
     async fn children(

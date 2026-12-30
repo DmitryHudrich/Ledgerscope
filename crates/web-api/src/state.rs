@@ -46,7 +46,7 @@ use application::eth::{
 use application::observe::{ObservationStore, TlsCorrelationConfig};
 use application::registry::{
     ApiKeyService, AttributionService, CategoryService, ClaimService, ClusterService,
-    EntityService, Gate, GraphEntityService, IdentityService,
+    EntityService, ExchangeService, Gate, GraphEntityService, IdentityService,
 };
 use application::risk::{ListingStore, RuleSetService, WatchService, WatchStore};
 use domain::{
@@ -244,7 +244,8 @@ pub struct Risk {
 pub struct Registry {
     pub gate: Arc<Gate>,
     pub categories: CategoryService,
-    pub entities: EntityService,
+    pub entities: Arc<EntityService>,
+    pub exchanges: ExchangeService,
     pub clusters: ClusterService,
     pub attributions: Arc<AttributionService>,
     pub identity: Arc<IdentityService>,
@@ -280,15 +281,22 @@ impl Registry {
             store.clone(),
             gate.clone(),
         );
+        let entities = Arc::new(EntityService::new(
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            gate.clone(),
+        ));
         Self {
             categories: CategoryService::new(store.clone(), gate.clone()),
-            entities: EntityService::new(
+            exchanges: ExchangeService::new(
+                entities.clone(),
                 store.clone(),
-                store.clone(),
-                store.clone(),
-                store.clone(),
+                attributions.clone(),
                 gate.clone(),
             ),
+            entities,
             clusters: ClusterService::new(store.clone(), gate.clone()),
             claims: ClaimService::new(
                 store,

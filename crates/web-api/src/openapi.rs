@@ -170,6 +170,7 @@ impl utoipa::Modify for ObserverAuth {
         routes::entities::update_entity,
         routes::entities::entity_clusters,
         routes::entities::add_addresses,
+        routes::entities::add_exchange_addresses,
         routes::entities::entity_attributions,
         routes::entities::add_fact,
         routes::entities::retire_fact,
@@ -285,6 +286,7 @@ mod tests {
         assert!(spec["paths"]["/clusters/operations/{op_id}/revert"]["post"].is_object());
         assert!(spec["paths"]["/attributions/{attribution_id}"]["delete"].is_object());
         assert!(spec["paths"]["/entities/{entity_id}/facts"]["post"].is_object());
+        assert!(spec["paths"]["/entities/exchange-addresses"]["post"].is_object());
         assert!(spec["paths"]["/identity/fields/{field_id}"]["patch"].is_object());
         assert!(spec["paths"]["/identity/claims/{claim_id}/accept"]["post"].is_object());
         assert!(spec["paths"]["/categories/{category_id}"]["patch"].is_object());

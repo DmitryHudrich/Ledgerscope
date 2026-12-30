@@ -12,9 +12,9 @@ use uuid::Uuid;
 
 use application::registry::{
     ApiKey, Attribution, BatchItem, BatchOutcome, Category, CategoryRef, Claim, ClaimPayload,
-    Cluster, Effective, Entity, EntityDetail, EntityRef, Fact, Field, Member, Operation, Page,
-    Paged, Path, Provenance, ProvenanceInput, Relation, Resolved, ScopeInput, Target, UnknownField,
-    scope_label,
+    Cluster, Effective, Entity, EntityDetail, EntityRef, ExchangeImport, ExchangeImported,
+    ExchangeRow, Fact, Field, ImportedRow, Member, Operation, Page, Paged, Path, Provenance,
+    ProvenanceInput, Relation, Resolved, RowOutcome, ScopeInput, Target, UnknownField, scope_label,
 };
 use domain::{
     account::{CanvasId, CaseId, LabelAccess, Owner, TeamId},
@@ -581,6 +581,161 @@ impl AddressBatchResponse {
             }
         }
         out
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct ExchangeAddressRequest {
+    pub chain: ChainRef,
+    #[schema(example = "0x28c6c06298d514db089934071355e5743bf21d60")]
+    pub address: String,
+    #[serde(default)]
+    #[schema(schema_with = kind_schema::<AddressRole>)]
+    pub role: Option<AddressRole>,
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct AddExchangeAddressesRequest {
+    pub scope: ScopeDto,
+    #[schema(example = "Binance")]
+    pub exchange: String,
+    #[serde(default)]
+    #[schema(schema_with = kind_schema::<AddressRole>)]
+    pub role: Option<AddressRole>,
+    #[serde(default)]
+    #[schema(example = "https://etherscan.io/accounts/label/binance")]
+    pub source: Option<String>,
+    #[serde(default)]
+    #[schema(schema_with = kind_schema::<Method>)]
+    pub method: Option<Method>,
+    #[serde(default)]
+    #[schema(minimum = 0.0, maximum = 1.0, example = 0.8)]
+    pub confidence: Option<f32>,
+    pub addresses: Vec<ExchangeAddressRequest>,
+}
+
+const EXCHANGE_CONFIDENCE: f32 = 0.8;
+
+impl AddExchangeAddressesRequest {
+    pub fn import(self, state: &AppState) -> Result<ExchangeImport, ApiError> {
+        Ok(ExchangeImport {
+            scope: self.scope.input()?,
+            exchange: self.exchange,
+            role: self.role,
+            provenance: ProvenanceInput {
+                method: self.method.unwrap_or(Method::Osint),
+                source_name: None,
+                confidence: self.confidence.unwrap_or(EXCHANGE_CONFIDENCE),
+                evidence: self.source.unwrap_or_default(),
+            },
+            rows: self
+                .addresses
+                .into_iter()
+                .map(|row| {
+                    Ok(ExchangeRow {
+                        chain_id: row.chain.resolve(state)?,
+                        address: row.address,
+                        role: row.role,
+                        source: row.source,
+                    })
+                })
+                .collect::<Result<_, ApiError>>()?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExchangeRowOutcome {
+    Added,
+    Already,
+    Conflict,
+    Repeated,
+    WrongAddress,
+    Failed,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ExchangeRowResponse {
+    pub chain_id: u64,
+    pub address: String,
+    #[schema(schema_with = kind_schema::<AddressRole>)]
+    pub role: AddressRole,
+    pub outcome: ExchangeRowOutcome,
+    pub attribution_id: Option<String>,
+    pub held_by: Vec<EntityRefResponse>,
+    pub message: Option<String>,
+}
+
+impl From<ImportedRow> for ExchangeRowResponse {
+    fn from(row: ImportedRow) -> Self {
+        let mut out = Self {
+            chain_id: row.chain_id,
+            address: row.address,
+            role: row.role,
+            outcome: ExchangeRowOutcome::Added,
+            attribution_id: None,
+            held_by: Vec::new(),
+            message: None,
+        };
+        match row.outcome {
+            RowOutcome::Added(id) => out.attribution_id = Some(id.to_string()),
+            RowOutcome::AlreadyThere(id, held) => {
+                out.outcome = ExchangeRowOutcome::Already;
+                out.attribution_id = Some(id.to_string());
+                if held != row.role {
+                    out.message = Some(format!("the registry keeps it as {held}"));
+                }
+            }
+            RowOutcome::Taken(others) => {
+                out.outcome = ExchangeRowOutcome::Conflict;
+                let names: Vec<&str> = others.iter().map(|entity| entity.name.as_str()).collect();
+                out.message = Some(format!("already belongs to {}", names.join(", ")));
+                out.held_by = others.iter().map(EntityRefResponse::from).collect();
+            }
+            RowOutcome::Repeated(first) => {
+                out.outcome = ExchangeRowOutcome::Repeated;
+                out.message = Some(format!("the same address as in row {}", first + 1));
+            }
+            RowOutcome::WrongAddress(message) => {
+                out.outcome = ExchangeRowOutcome::WrongAddress;
+                out.message = Some(message);
+            }
+            RowOutcome::Failed(error) => {
+                out.outcome = ExchangeRowOutcome::Failed;
+                out.message = Some(ApiError::from(error).message().to_owned());
+            }
+        }
+        out
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ExchangeAddressesResponse {
+    pub entity: Option<EntityResponse>,
+    pub created: bool,
+    pub attributed: usize,
+    pub rows: Vec<ExchangeRowResponse>,
+}
+
+impl From<ExchangeImported> for ExchangeAddressesResponse {
+    fn from(imported: ExchangeImported) -> Self {
+        let rows: Vec<ExchangeRowResponse> = imported
+            .rows
+            .into_iter()
+            .map(ExchangeRowResponse::from)
+            .collect();
+        Self {
+            entity: imported.entity.as_ref().map(EntityResponse::from),
+            created: imported.created,
+            attributed: rows
+                .iter()
+                .filter(|row| row.outcome == ExchangeRowOutcome::Added)
+                .count(),
+            rows,
+        }
     }
 }
 

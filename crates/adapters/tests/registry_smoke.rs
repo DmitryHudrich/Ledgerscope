@@ -6,15 +6,19 @@ use adapters::{
 };
 use application::{
     account::{AccountError, AuthService, TeamService},
+    eth::marks::Marker,
     registry::{
         Actor, AddressItem, ApiKeyService, AttributionService, BatchOutcome, ClaimPayload,
-        ClaimService, ClusterService, EntityFilter, EntityPatch, EntityService, FieldPatch, Gate,
-        GraphEntityService, IdentityService, NewAttribution, NewCluster, NewEntity, NewFact,
-        NewField, NewRelation, Page, Path, ProvenanceInput, ScopeInput, TargetInput,
+        ClaimService, ClusterService, EntityFilter, EntityPatch, EntityService, ExchangeImport,
+        ExchangeRow, ExchangeService, FieldPatch, Gate, GraphEntityService, IdentityService,
+        NewAttribution, NewCluster, NewEntity, NewFact, NewField, NewRelation, Page, Path,
+        ProvenanceInput, RowOutcome, ScopeInput, TargetInput,
     },
+    risk::RegistryMarker,
 };
 use domain::{
     account::TeamRole,
+    chain::{ChainFamily, TRON_MAINNET},
     eth::{EthAddress, SourceKind},
     registry::{
         AddressRole, ClaimStatus, ClusterId, EntityId, EntityKind, FieldKind, Heuristic, KeyScope,
@@ -28,13 +32,15 @@ const POSTGRES_URL: &str = "LEDGERSCOPE_TEST_POSTGRES_URL";
 struct Harness {
     auth: AuthService,
     teams: TeamService,
-    entities: EntityService,
+    entities: Arc<EntityService>,
     clusters: ClusterService,
     attributions: Arc<AttributionService>,
     identity: Arc<IdentityService>,
     claims: ClaimService,
     keys: ApiKeyService,
     graph: GraphEntityService,
+    exchanges: ExchangeService,
+    gate: Arc<Gate>,
     admin_url: String,
     database: String,
 }
@@ -82,6 +88,14 @@ impl Harness {
             gate.clone(),
         ));
 
+        let entities = Arc::new(EntityService::new(
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            store.clone(),
+            gate.clone(),
+        ));
+
         Some(Self {
             auth: AuthService::new(
                 accounts.clone(),
@@ -92,13 +106,13 @@ impl Harness {
                 true,
             ),
             teams: TeamService::new(accounts.clone(), accounts.clone()),
-            entities: EntityService::new(
+            exchanges: ExchangeService::new(
+                entities.clone(),
                 store.clone(),
-                store.clone(),
-                store.clone(),
-                store.clone(),
+                attributions.clone(),
                 gate.clone(),
             ),
+            entities,
             clusters: ClusterService::new(store.clone(), gate.clone()),
             claims: ClaimService::new(
                 store.clone(),
@@ -108,7 +122,13 @@ impl Harness {
                 HashMap::from([(SourceKind::Provider, 0.9)]),
             ),
             keys: ApiKeyService::new(store.clone(), tokens, 3),
-            graph: GraphEntityService::new(attributions.clone(), store.clone(), store, gate),
+            graph: GraphEntityService::new(
+                attributions.clone(),
+                store.clone(),
+                store,
+                gate.clone(),
+            ),
+            gate,
             attributions,
             identity,
             admin_url,
@@ -126,6 +146,8 @@ impl Harness {
         drop(self.claims);
         drop(self.keys);
         drop(self.graph);
+        drop(self.exchanges);
+        drop(self.gate);
         let mut admin = PgConnection::connect(&self.admin_url).await.unwrap();
         sqlx::query(AssertSqlSafe(format!(
             "drop database if exists {} with (force)",
@@ -874,6 +896,140 @@ async fn facts_relations_and_keys_are_handled_together() {
     }
     assert!(h.keys.authenticate(&tokens[0]).await.unwrap().is_none());
     assert!(h.keys.authenticate(&tokens[1]).await.unwrap().is_some());
+
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn known_exchange_addresses_are_kept_and_stop_a_trace() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let alice = h.actor("alice@example.com", "Alice").await;
+    let bob = h.actor("bob@example.com", "Bob").await;
+    let row = |chain_id: u64, address: &str, role: Option<AddressRole>| ExchangeRow {
+        chain_id,
+        address: address.to_owned(),
+        role,
+        source: None,
+    };
+    let import = |scope: ScopeInput, exchange: &str, rows: Vec<ExchangeRow>| ExchangeImport {
+        scope,
+        exchange: exchange.to_owned(),
+        role: Some(AddressRole::Deposit),
+        provenance: ProvenanceInput {
+            method: Method::Osint,
+            source_name: None,
+            confidence: 0.8,
+            evidence: "https://example.com/proof".to_owned(),
+        },
+        rows,
+    };
+    let text = |byte: u8| address(byte).to_string();
+    let tron = ChainFamily::Tron.show(&address(1));
+
+    assert!(matches!(
+        h.exchanges
+            .import(
+                &bob,
+                import(ScopeInput::Global, "Kraken", vec![row(1, &text(1), None)])
+            )
+            .await,
+        Err(AccountError::Forbidden(_))
+    ));
+    let nothing = h
+        .exchanges
+        .import(
+            &alice,
+            import(ScopeInput::Global, "Kraken", vec![row(1, &tron, None)]),
+        )
+        .await
+        .unwrap();
+    assert!(nothing.entity.is_none() && !nothing.created);
+
+    let first = h
+        .exchanges
+        .import(
+            &alice,
+            import(
+                ScopeInput::Global,
+                "Kraken",
+                vec![
+                    row(1, &text(1), None),
+                    row(1, &tron, None),
+                    row(TRON_MAINNET, &tron, Some(AddressRole::HotWallet)),
+                    row(1, &text(1), None),
+                ],
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(first.created);
+    let kraken = first.entity.unwrap();
+    assert_eq!(kraken.categories[0].slug, "exchange");
+    assert!(matches!(first.rows[0].outcome, RowOutcome::Added(_)));
+    assert!(matches!(first.rows[1].outcome, RowOutcome::WrongAddress(_)));
+    assert!(matches!(first.rows[2].outcome, RowOutcome::Added(_)));
+    assert!(matches!(first.rows[3].outcome, RowOutcome::Repeated(0)));
+
+    let second = h
+        .exchanges
+        .import(
+            &alice,
+            import(
+                ScopeInput::Global,
+                " kraken ",
+                vec![row(1, &text(1), None), row(1, &text(2), None)],
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(!second.created);
+    assert_eq!(second.entity.unwrap().id, kraken.id);
+    assert!(matches!(
+        second.rows[0].outcome,
+        RowOutcome::AlreadyThere(_, AddressRole::Deposit)
+    ));
+    assert!(matches!(second.rows[1].outcome, RowOutcome::Added(_)));
+
+    let taken = h
+        .exchanges
+        .import(
+            &alice,
+            import(ScopeInput::Global, "Bybit", vec![row(1, &text(1), None)]),
+        )
+        .await
+        .unwrap();
+    assert!(taken.entity.is_none());
+    assert!(matches!(
+        &taken.rows[0].outcome,
+        RowOutcome::Taken(others) if others[0].id == kraken.id
+    ));
+
+    let own = h
+        .exchanges
+        .import(
+            &bob,
+            import(ScopeInput::User, "Kraken", vec![row(1, &text(3), None)]),
+        )
+        .await
+        .unwrap();
+    assert!(!own.created);
+    assert_eq!(own.entity.unwrap().id, kraken.id);
+
+    let marks = RegistryMarker::new(h.attributions.clone(), &h.gate, &bob, 1)
+        .await
+        .unwrap()
+        .marks(&[address(1), address(3), address(9)])
+        .await
+        .unwrap();
+    for byte in [1, 3] {
+        let mark = &marks[&address(byte)][0];
+        assert!(mark.pooled());
+        assert_eq!(mark.category, "exchange");
+        assert_eq!(mark.note, "deposit: https://example.com/proof");
+    }
+    assert!(!marks.contains_key(&address(9)));
 
     h.stop().await;
 }
