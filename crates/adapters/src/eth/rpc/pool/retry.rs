@@ -93,7 +93,7 @@ pub fn failed_response(response: &ResponsePacket, requests: usize, method: &str)
     response.iter_errors().find_map(Retry::of)
 }
 
-fn traces(method: &str) -> bool {
+pub(crate) fn traces(method: &str) -> bool {
     method.starts_with("debug_") || method.starts_with("trace_")
 }
 

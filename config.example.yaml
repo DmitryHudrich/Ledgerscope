@@ -20,6 +20,7 @@ rpc:
   chainlist_max_nodes: 16
   rescan_interval_secs: 1800
   exclude_rpc: []
+  debug_calls: ${RPC_DEBUG_CALLS:-false}
 
 chains:
   default: 1

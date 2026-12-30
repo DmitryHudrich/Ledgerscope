@@ -726,6 +726,7 @@ fn pool_config(
         exclude: rpc.exclude,
         max_public: if public { rpc.chainlist_max_nodes } else { 0 },
         headers: node_headers(config, chain_id, family),
+        debug_calls: rpc.debug_calls,
     }))
 }
 

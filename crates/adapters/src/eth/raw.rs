@@ -193,6 +193,12 @@ impl RawArchive {
         self.source.traces_apart()
     }
 
+    pub fn dataset_traces(&self) -> bool {
+        self.dataset
+            .as_ref()
+            .is_some_and(|dataset| dataset.traces_apart())
+    }
+
     fn lock(&self) -> MutexGuard<'_, BackfillStatus> {
         self.status.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -238,6 +244,7 @@ impl RawArchive {
             (true, Some(dataset)) => dataset.clone(),
             _ => self.source.clone(),
         };
+        let traces = traces && source.traces_apart();
         {
             let mut status = self.lock();
             if status.running {
@@ -263,9 +270,6 @@ impl RawArchive {
 
     async fn run(&self, source: &dyn RawSource, spans: &[(u64, u64)], mut traces: bool) {
         let window = source.window().max(1);
-        if traces && !source.traces_apart() {
-            traces = false;
-        }
         let mut broken = 0;
         let mut note = None;
         for (start, end) in windows(spans, window) {

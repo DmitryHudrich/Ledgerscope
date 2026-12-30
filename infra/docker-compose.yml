@@ -9,6 +9,7 @@ services:
     environment:
       ETH_RPC_URL: ${ETH_RPC_URL:-}
       RPC_CHAINLIST: ${RPC_CHAINLIST:-true}
+      RPC_DEBUG_CALLS: ${RPC_DEBUG_CALLS:-false}
       CHAINS_DEFAULT: ${CHAINS_DEFAULT:-1}
       CHAINS_ETHEREUM_L2: ${CHAINS_ETHEREUM_L2:-true}
       CHAINS_TRON: ${CHAINS_TRON:-true}

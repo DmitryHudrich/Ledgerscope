@@ -251,7 +251,7 @@ impl RawSource for RpcTxSource {
     }
 
     fn traces_apart(&self) -> bool {
-        true
+        self.pool.debug_calls()
     }
 
     async fn traces(&self, from: u64, to: u64) -> io::Result<Vec<(u64, Value)>> {
@@ -464,6 +464,9 @@ impl EthRpcSource for RpcTxSource {
     }
 
     async fn native_moves(&self, tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error> {
+        if !self.pool.debug_calls() {
+            return Ok(None);
+        }
         let trace: Value = self
             .provider
             .raw_request(

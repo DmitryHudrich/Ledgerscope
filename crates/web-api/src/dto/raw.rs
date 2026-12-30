@@ -119,6 +119,7 @@ pub struct BackfillResponse {
     problem: Option<String>,
     dataset_available: bool,
     traces_available: bool,
+    dataset_traces_available: bool,
 }
 
 impl BackfillResponse {
@@ -136,6 +137,7 @@ impl BackfillResponse {
             problem: status.problem,
             dataset_available: archive.has_dataset(),
             traces_available: archive.traces_apart(),
+            dataset_traces_available: archive.dataset_traces(),
         }
     }
 }

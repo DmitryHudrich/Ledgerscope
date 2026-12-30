@@ -52,6 +52,10 @@ impl Capability {
         }
     }
 
+    fn needs_debug(self) -> bool {
+        matches!(self, Self::DebugTrace | Self::ParityTrace)
+    }
+
     fn bit(self) -> u8 {
         1 << self as u8
     }
@@ -257,7 +261,10 @@ impl RpcPool {
             Dialect::EvmJsonRpc => &Capability::ALL,
             Dialect::TronHttp => &[Capability::Blocks, Capability::Receipts],
         };
-        for &capability in capabilities {
+        let asked = capabilities
+            .iter()
+            .filter(|capability| self.debug_calls() || !capability.needs_debug());
+        for &capability in asked {
             let tip = head.saturating_sub(BEHIND_HEAD).max(1);
             let found = earliest(tip, |block| self.survey_reply(node, capability, block)).await;
             data.record(capability, found);
@@ -350,7 +357,18 @@ impl NodeSurvey {
 
 #[cfg(test)]
 mod tests {
+    use alloy_primitives::TxHash;
+    use application::eth::ports::EthRpcSource;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{TcpListener, TcpStream},
+    };
+
     use super::*;
+    use crate::eth::{
+        raw::RawSource,
+        rpc::{RpcTxSource, pool::traces},
+    };
 
     async fn kept_from(first: u64, tip: u64) -> Served {
         earliest(tip, |block| async move {
@@ -400,5 +418,86 @@ mod tests {
         );
         assert_eq!(evm_reply(200, r#"{"result":"0x0"}"#), Some(Reply::Yes));
         assert_eq!(evm_reply(200, r#"{"result":null}"#), Some(Reply::No));
+    }
+
+    async fn methods_asked(debug_calls: bool) -> Vec<String> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let asked = seen.clone();
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let request = read_request(&mut socket).await;
+                let answer = match &request {
+                    Value::Array(calls) => calls.iter().map(|call| answer(call, &asked)).collect(),
+                    call => answer(call, &asked),
+                };
+                let body = answer.to_string();
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                socket
+                    .write_all(format!("{head}{body}").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let pool = RpcPool::fixed_with(
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+            vec![reqwest::Url::parse(&url).unwrap()],
+            1_000,
+            debug_calls,
+        );
+        for node in pool.survey_nodes() {
+            pool.survey(&node).await;
+        }
+        let source = RpcTxSource::new(pool);
+        let moves = source.native_moves(&TxHash::ZERO).await;
+        let traces = RawSource::traces(&source, 1, 2).await;
+        assert_eq!(source.traces_apart(), debug_calls);
+        assert!(matches!(moves, Ok(None)));
+        assert_eq!(traces.is_ok(), debug_calls);
+
+        server.abort();
+        let mut methods = seen.lock().unwrap().clone();
+        methods.sort();
+        methods.dedup();
+        methods
+    }
+
+    async fn read_request(socket: &mut TcpStream) -> Value {
+        let mut raw = Vec::new();
+        loop {
+            let mut buffer = [0u8; 4096];
+            let read = socket.read(&mut buffer).await.unwrap();
+            raw.extend_from_slice(&buffer[..read]);
+            let text = String::from_utf8_lossy(&raw);
+            if let Some((_, body)) = text.split_once("\r\n\r\n")
+                && let Ok(request) = serde_json::from_str(body)
+            {
+                return request;
+            }
+            assert!(read > 0, "the request ended early");
+        }
+    }
+
+    fn answer(call: &Value, asked: &Mutex<Vec<String>>) -> Value {
+        let method = call["method"].as_str().unwrap().to_owned();
+        asked.lock().unwrap().push(method);
+        json!({ "jsonrpc": "2.0", "id": call["id"], "result": "0x64" })
+    }
+
+    #[tokio::test]
+    async fn no_debug_request_leaves_while_they_are_off() {
+        let traced = |methods: &[String]| methods.iter().filter(|name| traces(name)).count();
+
+        let methods = methods_asked(false).await;
+        assert!(methods.iter().any(|name| name == "eth_getBlockReceipts"));
+        assert_eq!(traced(&methods), 0, "{methods:?}");
+
+        let methods = methods_asked(true).await;
+        assert_eq!(traced(&methods), 4, "{methods:?}");
     }
 }

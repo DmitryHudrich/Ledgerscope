@@ -444,6 +444,7 @@ pub struct RpcConfig {
     pub exclude_rpc: Vec<String>,
     pub chainlist_url: Option<String>,
     pub rescan_interval_secs: Option<u64>,
+    pub debug_calls: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -509,6 +510,7 @@ pub struct ChainRpc {
     pub chainlist_max_nodes: usize,
     pub own: Vec<String>,
     pub exclude: Vec<String>,
+    pub debug_calls: bool,
 }
 
 impl Default for ChainsConfig {
@@ -608,6 +610,7 @@ impl Config {
                 .chainlist_max_nodes
                 .or(shared.chainlist_max_nodes)
                 .unwrap_or(DEFAULT_CHAINLIST_MAX_NODES),
+            debug_calls: own.debug_calls.or(shared.debug_calls).unwrap_or(false),
             own: own.own_urls().map(str::to_owned).collect(),
             exclude: shared
                 .exclude_rpc
@@ -756,6 +759,12 @@ impl Config {
                 Some(parse_bool(&chainlist).with_context(|| {
                     format!("RPC_CHAINLIST must be a boolean, got {chainlist}")
                 })?);
+        }
+        if let Some(debug) = env_set("RPC_DEBUG_CALLS") {
+            self.rpc.debug_calls = Some(
+                parse_bool(&debug)
+                    .with_context(|| format!("RPC_DEBUG_CALLS must be a boolean, got {debug}"))?,
+            );
         }
         if let Some(l2) = env_set("CHAINS_ETHEREUM_L2") {
             self.chains.ethereum_l2 = parse_bool(&l2)
@@ -1071,6 +1080,18 @@ mod tests {
         assert_eq!(config.indexer.aws_public.prefix, "v1.0/eth");
         assert!(config.prices.enabled);
         assert_eq!(config.prices.min_confidence_percent, 80);
+        assert!(!config.chain_rpc(1).debug_calls);
+    }
+
+    #[test]
+    fn debug_calls_are_off_until_asked_for() {
+        assert!(!Config::default().chain_rpc(1).debug_calls);
+        let config = Config::from_yaml(
+            "rpc: { debug_calls: true }\nchains: { networks: { 1: { rpc: { debug_calls: false } } } }",
+        )
+        .unwrap();
+        assert!(!config.chain_rpc(1).debug_calls);
+        assert!(config.chain_rpc(10).debug_calls);
     }
 
     const YAML: &str = "

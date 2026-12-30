@@ -14,6 +14,7 @@ export interface Backfill {
   problem: string | null;
   dataset_available: boolean;
   traces_available: boolean;
+  dataset_traces_available: boolean;
 }
 
 export interface RawTransaction {

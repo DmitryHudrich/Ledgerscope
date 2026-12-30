@@ -39,8 +39,8 @@ export function RawBackfill({ chains, chainId }: Props) {
 
   const running = status?.running ?? false;
   const current = status && status.chain_id === chain ? status : null;
-  const tracesAvailable = current?.traces_available ?? false;
   const datasetAvailable = current?.dataset_available ?? false;
+  const tracesAvailable = (dataset && datasetAvailable ? current?.dataset_traces_available : current?.traces_available) ?? false;
 
   useEffect(() => {
     if (!running) return;

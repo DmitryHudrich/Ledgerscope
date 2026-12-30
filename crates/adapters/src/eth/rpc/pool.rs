@@ -1,6 +1,8 @@
 pub(crate) mod probe;
 mod retry;
 
+pub(crate) use retry::traces;
+
 use std::{
     collections::{HashMap, HashSet},
     io,
@@ -80,6 +82,7 @@ pub struct RpcPoolConfig {
     pub exclude: Vec<String>,
     pub max_public: usize,
     pub headers: Vec<NodeHeader>,
+    pub debug_calls: bool,
 }
 
 #[derive(Clone)]
@@ -568,6 +571,10 @@ impl RpcPool {
     }
 
     pub fn fixed(http: Client, urls: Vec<Url>, rps: u32) -> Arc<Self> {
+        Self::fixed_with(http, urls, rps, false)
+    }
+
+    pub fn fixed_with(http: Client, urls: Vec<Url>, rps: u32, debug_calls: bool) -> Arc<Self> {
         let pool = Self::new(
             http,
             RpcPoolConfig {
@@ -579,6 +586,7 @@ impl RpcPool {
                 exclude: Vec::new(),
                 max_public: 0,
                 headers: Vec::new(),
+                debug_calls,
             },
             None,
         );
@@ -594,6 +602,10 @@ impl RpcPool {
 
     pub fn chain_id(&self) -> u64 {
         self.config.chain_id
+    }
+
+    pub fn debug_calls(&self) -> bool {
+        self.config.debug_calls
     }
 
     pub fn dialect(&self) -> Dialect {
@@ -1104,6 +1116,13 @@ impl RpcPool {
     }
 
     async fn send(&self, request: RequestPacket) -> Result<ResponsePacket, TransportError> {
+        if !self.config.debug_calls
+            && let Some(method) = request.method_names().find(|method| traces(method))
+        {
+            return Err(TransportErrorKind::custom_str(&format!(
+                "{method} is not sent, rpc.debug_calls is off"
+            )));
+        }
         let requests = request.len();
         let method = request
             .method_names()
@@ -1428,6 +1447,7 @@ mod tests {
                 exclude: exclude.iter().map(|rule| (*rule).to_owned()).collect(),
                 max_public,
                 headers: Vec::new(),
+                debug_calls: false,
             },
             None,
         )
