@@ -47,6 +47,7 @@ import {
   percent,
   useDebounced,
 } from './common';
+import { ExchangeAddressesForm } from './ExchangeAddressesForm';
 import { addressName } from '../../lib/labelDisplay';
 import { readStored, text, useStored, writeStored, type Parse } from '../../lib/stored';
 
@@ -69,7 +70,7 @@ interface Props {
   canvas?: CanvasBridge;
 }
 
-type View = { kind: 'list' } | { kind: 'entity'; id: string } | { kind: 'new'; name: string };
+type View = { kind: 'list' } | { kind: 'entity'; id: string } | { kind: 'new'; name: string } | { kind: 'exchange' };
 
 const storedView: Parse<View> = (raw) => {
   if (typeof raw !== 'object' || raw === null) return undefined;
@@ -81,7 +82,7 @@ const storedView: Parse<View> = (raw) => {
 export function EntityRegistryPanel({ me, chains, defaultChain, initialEntity, onFocusAddress, canvas }: Props) {
   const [view, setView] = useState<View>(() => (initialEntity ? { kind: 'entity', id: initialEntity } : readStored<View>('registry.view', { kind: 'list' }, storedView)));
   useEffect(() => {
-    if (view.kind !== 'new') writeStored('registry.view', view);
+    if (view.kind === 'list' || view.kind === 'entity') writeStored('registry.view', view);
   }, [view]);
   const [trail, setTrail] = useState<View[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -109,7 +110,16 @@ export function EntityRegistryPanel({ me, chains, defaultChain, initialEntity, o
         <Button variant="ghost" className="mb-2 h-7 px-2 text-xs" onClick={back}>← Back</Button>
       )}
       {view.kind === 'list' && (
-        <EntityList categories={categories} onOpen={(id) => go({ kind: 'entity', id })} onCreate={(name) => go({ kind: 'new', name })} />
+        <EntityList categories={categories} onOpen={(id) => go({ kind: 'entity', id })} onCreate={(name) => go({ kind: 'new', name })} onExchange={() => go({ kind: 'exchange' })} />
+      )}
+      {view.kind === 'exchange' && (
+        <ExchangeAddressesForm
+          me={me}
+          chains={chains}
+          initialChain={startChain(chains, defaultChain)}
+          chainName={chainName}
+          onOpen={(id) => go({ kind: 'entity', id })}
+        />
       )}
       {view.kind === 'new' && (
         <EntityForm
@@ -140,10 +150,11 @@ export function EntityRegistryPanel({ me, chains, defaultChain, initialEntity, o
   );
 }
 
-function EntityList({ categories, onOpen, onCreate }: {
+function EntityList({ categories, onOpen, onCreate, onExchange }: {
   categories: Category[];
   onOpen: (id: string) => void;
   onCreate: (name: string) => void;
+  onExchange: () => void;
 }) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useStored('registry.category', '', text);
@@ -199,6 +210,7 @@ function EntityList({ categories, onOpen, onCreate }: {
           {ENTITY_KINDS.map((item) => <option key={item} value={item}>{KIND_TITLE[item]}</option>)}
         </Select>
         <Button variant="primary" className="h-8" onClick={() => onCreate(search.trim())}>New entity</Button>
+        <Button className="h-8" onClick={onExchange}>Exchange addresses</Button>
       </div>
       <FormError message={error} />
       {items === null && <p className="m-0 text-[13px] text-text-muted">Loading…</p>}

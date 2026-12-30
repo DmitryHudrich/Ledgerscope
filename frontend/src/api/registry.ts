@@ -268,6 +268,40 @@ export interface CreatedEntity extends Entity {
   addresses: AddressBatch;
 }
 
+export interface ExchangeAddress {
+  chain: number;
+  address: string;
+  role?: AddressRole;
+  source?: string;
+}
+
+export interface NewExchangeAddresses {
+  scope: ScopeRequest;
+  exchange: string;
+  role?: AddressRole;
+  source?: string;
+  addresses: ExchangeAddress[];
+}
+
+export type ExchangeRowOutcome = 'added' | 'already' | 'conflict' | 'repeated' | 'wrong_address' | 'failed';
+
+export interface ExchangeRow {
+  chain_id: number;
+  address: string;
+  role: AddressRole;
+  outcome: ExchangeRowOutcome;
+  attribution_id: string | null;
+  held_by: EntityRef[];
+  message: string | null;
+}
+
+export interface ExchangeAddressesResult {
+  entity: Entity | null;
+  created: boolean;
+  attributed: number;
+  rows: ExchangeRow[];
+}
+
 export interface UnknownField {
   key: string;
   scope: ScopeInfo;
@@ -497,6 +531,8 @@ export const registryApi = {
   createEntity: (entity: NewEntityWithAddresses) => post<CreatedEntity>('/entities', entity),
   addEntityAddresses: (id: string, request: { scope?: ScopeRequest; addresses: EntityAddress[]; provenance?: ProvenanceRequest }) =>
     post<AddressBatch>(`/entities/${id}/addresses`, request),
+  addExchangeAddresses: (request: NewExchangeAddresses) =>
+    post<ExchangeAddressesResult>('/entities/exchange-addresses', request),
   updateEntity: (id: string, change: EntityPatch) => patch<Entity>(`/entities/${id}`, change),
   entityAttributions: (id: string, cursor?: string | null) =>
     get<Page<Attribution>>(`/entities/${id}/attributions${query({ cursor })}`),

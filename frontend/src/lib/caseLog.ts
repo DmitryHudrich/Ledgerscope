@@ -43,6 +43,7 @@ const ACTIONS: Record<string, string> = {
   'entity.create': 'created an entity',
   'entity.update': 'changed an entity',
   'entity.addresses': 'added addresses to an entity',
+  'entity.exchange_addresses': 'added known addresses of an exchange',
   'fact.create': 'added a fact',
   'fact.retire': 'removed a fact',
   'relation.create': 'added a relation',
