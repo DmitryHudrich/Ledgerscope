@@ -1,16 +1,18 @@
-use std::{str::FromStr, time::Duration};
+use std::time::Duration;
 
-use alloy_primitives::{TxHash, U256};
 use application::eth::ports::{AddressScreener, ScreenedActivity, ScreenerError};
-use domain::eth::{
-    ActivityDirection, ActivityEvent, ActivityToken, BlockAnchor, EthAddress, estimate_block,
-};
+use domain::eth::{ActivityEvent, ActivityToken, BlockAnchor, EthAddress, estimate_block};
 use futures::StreamExt;
 use reqwest::{StatusCode, Url};
 use serde_json::{Value, json};
 
-use crate::eth::tron::{
-    AMOUNT_FIELDS, COUNTERPARTY_FIELDS, TRON_MAINNET, TRON_NILE, TRON_SHASTA, number, text,
+use crate::eth::{
+    screening::{
+        Attempt, Listing, covered, refused, sides, token_amount, tx_hash, unreachable, with_retries,
+    },
+    tron::{
+        AMOUNT_FIELDS, COUNTERPARTY_FIELDS, TRON_MAINNET, TRON_NILE, TRON_SHASTA, number, text,
+    },
 };
 
 const NAME: &str = "TronGrid";
@@ -95,31 +97,19 @@ impl TronGridScreener {
         &self,
         build: impl Fn() -> reqwest::RequestBuilder,
     ) -> Result<Value, ScreenerError> {
-        let mut waits = RETRY_WAITS.iter();
-        loop {
-            match self.attempt(build()).await {
-                Attempt::Done(done) => return done,
-                Attempt::Limited(hint) => match waits.next() {
-                    Some(wait) => {
-                        let wait = hint.map_or(*wait, |hint| {
-                            (hint + SUSPENSION_SLACK).min(LONGEST_SUSPENSION)
-                        });
-                        tokio::time::sleep(wait).await;
-                    }
-                    None => return Err(ScreenerError::RateLimited),
-                },
-            }
-        }
+        with_retries(&RETRY_WAITS, || self.attempt(build())).await
     }
 
     async fn attempt(&self, request: reqwest::RequestBuilder) -> Attempt {
         match self.fetch(request).await {
             Ok(body) => match refusal(&body) {
-                Some(ScreenerError::RateLimited) => Attempt::Limited(suspension(&body)),
+                Some(ScreenerError::RateLimited) => {
+                    Attempt::Limited(suspension(&body).map(patience))
+                }
                 Some(error) => Attempt::Done(Err(error)),
                 None => Attempt::Done(Ok(body)),
             },
-            Err(Fetched::Limited(hint)) => Attempt::Limited(hint),
+            Err(Fetched::Limited(hint)) => Attempt::Limited(hint.map(patience)),
             Err(Fetched::Failed(error)) => Attempt::Done(Err(error)),
         }
     }
@@ -133,9 +123,7 @@ impl TronGridScreener {
             .timeout(REQUEST_TIMEOUT)
             .send()
             .await
-            .map_err(|error| {
-                Fetched::Failed(ScreenerError::Upstream(error.without_url().to_string()))
-            })?;
+            .map_err(|error| Fetched::Failed(unreachable(error)))?;
 
         match response.status() {
             StatusCode::TOO_MANY_REQUESTS | StatusCode::FORBIDDEN => {
@@ -150,9 +138,10 @@ impl TronGridScreener {
             _ => {}
         }
 
-        response.json().await.map_err(|error| {
-            Fetched::Failed(ScreenerError::Upstream(error.without_url().to_string()))
-        })
+        response
+            .json()
+            .await
+            .map_err(|error| Fetched::Failed(unreachable(error)))
     }
 
     async fn pages(
@@ -193,21 +182,9 @@ impl TronGridScreener {
             match &fingerprint {
                 Some(_) if full && items.len() < max_events => continue,
                 Some(_) if full => {
-                    let oldest = items
-                        .iter()
-                        .filter_map(|item| item["block_timestamp"].as_u64())
-                        .min();
-                    return Ok(Listing {
-                        items,
-                        cutoff_ms: oldest,
-                    });
+                    return Ok(Listing::cut(items, |item| item["block_timestamp"].as_u64()));
                 }
-                _ => {
-                    return Ok(Listing {
-                        items,
-                        cutoff_ms: None,
-                    });
-                }
+                _ => return Ok(Listing::whole(items)),
             }
         }
     }
@@ -273,14 +250,13 @@ impl TronGridScreener {
     }
 }
 
-enum Attempt {
-    Done(Result<Value, ScreenerError>),
-    Limited(Option<Duration>),
-}
-
 enum Fetched {
     Limited(Option<Duration>),
     Failed(ScreenerError),
+}
+
+fn patience(hint: Duration) -> Duration {
+    (hint + SUSPENSION_SLACK).min(LONGEST_SUSPENSION)
 }
 
 fn suspension(body: &Value) -> Option<Duration> {
@@ -304,7 +280,7 @@ fn refusal(body: &Value) -> Option<ScreenerError> {
     if lowered.contains("rate") || lowered.contains("suspended") || lowered.contains("limit") {
         return Some(ScreenerError::RateLimited);
     }
-    Some(ScreenerError::Upstream(message.chars().take(200).collect()))
+    Some(refused(message))
 }
 
 fn anchor(body: &Value) -> Result<BlockAnchor, ScreenerError> {
@@ -318,11 +294,6 @@ fn anchor(body: &Value) -> Result<BlockAnchor, ScreenerError> {
             "the node named no block".to_owned(),
         )),
     }
-}
-
-struct Listing {
-    items: Vec<Value>,
-    cutoff_ms: Option<u64>,
 }
 
 #[async_trait::async_trait]
@@ -353,7 +324,7 @@ impl AddressScreener for TronGridScreener {
         .await?;
 
         let cutoff_ms = native.cutoff_ms.max(tokens.cutoff_ms);
-        let events: Vec<ActivityEvent> = native
+        let found = native
             .items
             .iter()
             .filter_map(|item| native_event(item, address))
@@ -362,9 +333,8 @@ impl AddressScreener for TronGridScreener {
                     .items
                     .iter()
                     .filter_map(|item| token_event(item, address)),
-            )
-            .filter(|event| cutoff_ms.is_none_or(|cutoff| event.timestamp_ms >= cutoff))
-            .collect();
+            );
+        let events = covered(found, cutoff_ms);
 
         let known = std::iter::once(head)
             .chain(events.iter().filter_map(|event| {
@@ -393,9 +363,10 @@ fn native_event(item: &Value, me: &EthAddress) -> Option<ActivityEvent> {
     let kind = contract["type"].as_str()?;
     let value = &contract["parameter"]["value"];
     let owner = address(&value["owner_address"])?;
-    let counterparty = COUNTERPARTY_FIELDS
+    let target = COUNTERPARTY_FIELDS
         .iter()
         .find_map(|field| address(&value[*field]));
+    let (direction, counterparty) = sides(me, Some(owner), target);
 
     let (amount, token) = match kind {
         "TriggerSmartContract" => (number(&value["call_value"]), None),
@@ -422,15 +393,11 @@ fn native_event(item: &Value, me: &EthAddress) -> Option<ActivityEvent> {
     };
 
     Some(ActivityEvent {
-        tx_hash: TxHash::from_str(item["txID"].as_str()?).ok()?,
+        tx_hash: tx_hash(&item["txID"])?,
         block: item["blockNumber"].as_u64(),
         timestamp_ms: item["block_timestamp"].as_u64()?,
-        direction: direction(me, Some(&owner), counterparty.as_ref()),
-        counterparty: if owner == *me {
-            counterparty
-        } else {
-            Some(owner)
-        },
+        direction,
+        counterparty,
         amount,
         token,
         action: kind.trim_end_matches("Contract").to_owned(),
@@ -444,18 +411,14 @@ fn internal_event(item: &Value, me: &EthAddress) -> Option<ActivityEvent> {
     }
     let from = address(&item["from_address"]);
     let to = address(&item["to_address"]);
-    let direction = direction(me, from.as_ref(), to.as_ref());
+    let (direction, counterparty) = sides(me, from, to);
 
     Some(ActivityEvent {
-        tx_hash: TxHash::from_str(item["tx_id"].as_str()?).ok()?,
+        tx_hash: tx_hash(&item["tx_id"])?,
         block: None,
         timestamp_ms: item["block_timestamp"].as_u64()?,
         direction,
-        counterparty: if direction == ActivityDirection::Out {
-            to
-        } else {
-            from
-        },
+        counterparty,
         amount,
         token: None,
         action: "Internal".to_owned(),
@@ -465,23 +428,16 @@ fn internal_event(item: &Value, me: &EthAddress) -> Option<ActivityEvent> {
 fn token_event(item: &Value, me: &EthAddress) -> Option<ActivityEvent> {
     let from = address(&item["from"]);
     let to = address(&item["to"]);
-    let direction = direction(me, from.as_ref(), to.as_ref());
+    let (direction, counterparty) = sides(me, from, to);
     let info = &item["token_info"];
 
     Some(ActivityEvent {
-        tx_hash: TxHash::from_str(item["transaction_id"].as_str()?).ok()?,
+        tx_hash: tx_hash(&item["transaction_id"])?,
         block: None,
         timestamp_ms: item["block_timestamp"].as_u64()?,
         direction,
-        counterparty: if direction == ActivityDirection::Out {
-            to
-        } else {
-            from
-        },
-        amount: item["value"]
-            .as_str()
-            .and_then(|raw| U256::from_str(raw).ok())
-            .unwrap_or_default(),
+        counterparty,
+        amount: token_amount(&item["value"]),
         token: Some(ActivityToken {
             contract: address(&info["address"]),
             symbol: info["symbol"]
@@ -497,24 +453,15 @@ fn token_event(item: &Value, me: &EthAddress) -> Option<ActivityEvent> {
     })
 }
 
-fn direction(
-    me: &EthAddress,
-    from: Option<&EthAddress>,
-    to: Option<&EthAddress>,
-) -> ActivityDirection {
-    match (from == Some(me), to == Some(me)) {
-        (true, true) => ActivityDirection::Within,
-        (true, false) => ActivityDirection::Out,
-        _ => ActivityDirection::In,
-    }
-}
-
 fn address(value: &Value) -> Option<EthAddress> {
     EthAddress::parse_any(value.as_str()?).ok()
 }
 
 #[cfg(test)]
 mod tests {
+    use alloy_primitives::U256;
+    use domain::eth::ActivityDirection;
+
     use super::*;
 
     const ME: &str = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";

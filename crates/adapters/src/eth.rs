@@ -11,6 +11,7 @@ mod rate_limiter;
 pub mod raw;
 pub mod redis;
 pub mod rpc;
+mod screening;
 pub mod tron;
 pub mod trongrid;
 pub mod tronscan;

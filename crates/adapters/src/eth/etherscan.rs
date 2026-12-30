@@ -1,10 +1,14 @@
-use std::{str::FromStr, time::Duration};
+use std::time::Duration;
 
 use alloy_primitives::{TxHash, U256};
 use application::eth::ports::{AddressScreener, ScreenedActivity, ScreenerError};
-use domain::eth::{ActivityDirection, ActivityEvent, ActivityToken, EthAddress};
+use domain::eth::{ActivityEvent, ActivityToken, EthAddress, NativeMove};
 use reqwest::Url;
 use serde_json::Value;
+
+use crate::eth::screening::{
+    Attempt, Listing, covered, refused, sides, token_amount, tx_hash, unreachable, with_retries,
+};
 
 const NAME: &str = "Etherscan";
 const API: &str = "https://api.etherscan.io/v2/api";
@@ -18,6 +22,9 @@ const RETRY_WAITS: [Duration; 4] = [
     Duration::from_secs(4),
 ];
 const FALLBACK_BLOCK_TIME_MS: u64 = 12_000;
+const PAID_CHAIN_REFUSAL: &str = "free api access is not supported for this chain";
+const PAID_CHAIN: &str = "this network is available only on a paid Etherscan plan";
+const DELEGATED_CALLS: [&str; 3] = ["delegatecall", "callcode", "staticcall"];
 
 const CHAINS: &[(u64, u64)] = &[
     (1, 12_000),
@@ -26,23 +33,15 @@ const CHAINS: &[(u64, u64)] = &[
     (100, 5_000),
     (137, 2_000),
     (146, 1_000),
-    (204, 1_000),
     (252, 2_000),
-    (324, 1_000),
     (480, 2_000),
-    (1101, 3_000),
-    (1284, 6_000),
     (5000, 2_000),
     (8453, 2_000),
     (42161, 250),
-    (42170, 250),
     (43114, 2_000),
     (59144, 2_000),
-    (81457, 2_000),
     (130, 1_000),
     (167000, 12_000),
-    (534352, 3_000),
-    (17000, 12_000),
     (560048, 12_000),
     (11155111, 12_000),
     (84532, 2_000),
@@ -72,19 +71,17 @@ impl EtherscanScreener {
     }
 
     async fn call(&self, params: &[(&str, String)]) -> Result<Value, ScreenerError> {
-        let mut waits = RETRY_WAITS.iter();
-        loop {
-            match self.attempt(params).await {
-                Err(ScreenerError::RateLimited) => match waits.next() {
-                    Some(wait) => tokio::time::sleep(*wait).await,
-                    None => return Err(ScreenerError::RateLimited),
-                },
-                done => return done,
-            }
+        with_retries(&RETRY_WAITS, || self.attempt(params)).await
+    }
+
+    async fn attempt(&self, params: &[(&str, String)]) -> Attempt {
+        match self.fetch(params).await {
+            Err(ScreenerError::RateLimited) => Attempt::Limited(None),
+            done => Attempt::Done(done),
         }
     }
 
-    async fn attempt(&self, params: &[(&str, String)]) -> Result<Value, ScreenerError> {
+    async fn fetch(&self, params: &[(&str, String)]) -> Result<Value, ScreenerError> {
         let url = Url::parse(API).map_err(|error| ScreenerError::Upstream(error.to_string()))?;
         let response = self
             .client
@@ -95,7 +92,7 @@ impl EtherscanScreener {
             .timeout(REQUEST_TIMEOUT)
             .send()
             .await
-            .map_err(|error| ScreenerError::Upstream(error.without_url().to_string()))?;
+            .map_err(unreachable)?;
 
         let status = response.status();
         if status.as_u16() == 429 {
@@ -104,10 +101,7 @@ impl EtherscanScreener {
         if !status.is_success() {
             return Err(ScreenerError::Upstream(format!("answered {status}")));
         }
-        let body: Value = response
-            .json()
-            .await
-            .map_err(|error| ScreenerError::Upstream(error.without_url().to_string()))?;
+        let body: Value = response.json().await.map_err(unreachable)?;
         verdict(body)
     }
 
@@ -143,21 +137,12 @@ impl EtherscanScreener {
             items.extend(batch);
 
             if !full {
-                return Ok(Listing {
-                    items,
-                    cutoff_ms: None,
-                });
+                return Ok(Listing::whole(items));
             }
             if items.len() >= budget || (page + 1) * offset > WINDOW_LIMIT {
-                let oldest = items
-                    .iter()
-                    .filter_map(|item| whole(&item["timeStamp"]))
-                    .min()
-                    .map(|stamp| stamp.saturating_mul(1000));
-                return Ok(Listing {
-                    items,
-                    cutoff_ms: oldest,
-                });
+                return Ok(Listing::cut(items, |item| {
+                    whole(&item["timeStamp"]).map(|stamp| stamp.saturating_mul(1000))
+                }));
             }
             page += 1;
         }
@@ -175,11 +160,17 @@ impl EtherscanScreener {
         whole(&body["result"])
             .ok_or_else(|| ScreenerError::Upstream("no block for that time".to_owned()))
     }
-}
 
-struct Listing {
-    items: Vec<Value>,
-    cutoff_ms: Option<u64>,
+    pub async fn inner_moves(&self, tx_hash: &TxHash) -> Result<Vec<NativeMove>, ScreenerError> {
+        let body = self
+            .call(&[
+                ("module", "account".to_owned()),
+                ("action", "txlistinternal".to_owned()),
+                ("txhash", tx_hash.to_string()),
+            ])
+            .await?;
+        moves(&body)
+    }
 }
 
 #[async_trait::async_trait]
@@ -236,12 +227,10 @@ impl AddressScreener for EtherscanScreener {
                     .items
                     .iter()
                     .filter_map(|item| token_event(item, address)),
-            )
-            .filter(|event| cutoff_ms.is_none_or(|cutoff| event.timestamp_ms >= cutoff))
-            .collect();
+            );
 
         Ok(ScreenedActivity {
-            events,
+            events: covered(events, cutoff_ms),
             anchors: Vec::new(),
             cutoff_ms,
         })
@@ -260,10 +249,71 @@ fn verdict(body: Value) -> Result<Value, ScreenerError> {
     {
         return Ok(body);
     }
-    if detail.to_ascii_lowercase().contains("rate limit") {
+    let lowered = detail.to_ascii_lowercase();
+    if lowered.contains("rate limit") {
         return Err(ScreenerError::RateLimited);
     }
-    Err(ScreenerError::Upstream(detail.chars().take(200).collect()))
+    if lowered.contains(PAID_CHAIN_REFUSAL) {
+        return Err(ScreenerError::Upstream(PAID_CHAIN.to_owned()));
+    }
+    Err(refused(detail))
+}
+
+fn moves(body: &Value) -> Result<Vec<NativeMove>, ScreenerError> {
+    let status = body["status"].as_str();
+    if status == Some("0") {
+        return Ok(Vec::new());
+    }
+    let items = match body["result"].as_array() {
+        Some(items) if status == Some("1") => items,
+        _ => {
+            return Err(refused(
+                body["message"]
+                    .as_str()
+                    .filter(|message| !message.is_empty() && *message != "OK")
+                    .unwrap_or("answered without the inner transfers"),
+            ));
+        }
+    };
+    if items.len() >= WINDOW_LIMIT {
+        return Err(refused("the list of inner transfers may be incomplete"));
+    }
+    items
+        .iter()
+        .filter_map(|item| inner_move(item).transpose())
+        .collect()
+}
+
+fn inner_move(item: &Value) -> Result<Option<NativeMove>, ScreenerError> {
+    let broken = |field: &str| refused(&format!("an inner transfer has no readable {field}"));
+
+    match item["isError"].as_str() {
+        Some("0") => {}
+        Some("1") => return Ok(None),
+        _ => return Err(broken("outcome")),
+    }
+    let kind = item["type"].as_str().ok_or_else(|| broken("type"))?;
+    if DELEGATED_CALLS
+        .iter()
+        .any(|delegated| kind.eq_ignore_ascii_case(delegated))
+    {
+        return Ok(None);
+    }
+    let amount = item["value"]
+        .as_str()
+        .filter(|raw| !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|raw| U256::from_str_radix(raw, 10).ok())
+        .ok_or_else(|| broken("amount"))?;
+    if amount.is_zero() {
+        return Ok(None);
+    }
+    Ok(Some(NativeMove {
+        from: address(&item["from"]).ok_or_else(|| broken("sender"))?,
+        to: address(&item["to"])
+            .or_else(|| address(&item["contractAddress"]))
+            .ok_or_else(|| broken("recipient"))?,
+        amount,
+    }))
 }
 
 fn whole(value: &Value) -> Option<u64> {
@@ -272,94 +322,54 @@ fn whole(value: &Value) -> Option<u64> {
         .or_else(|| value.as_str().and_then(|raw| raw.parse().ok()))
 }
 
-fn base_event(
-    item: &Value,
-    me: &EthAddress,
-) -> Option<(TxHash, u64, u64, ActivityDirection, Option<EthAddress>)> {
-    let from = address(&item["from"]);
-    let to = address(&item["to"]).or_else(|| address(&item["contractAddress"]));
-    let direction = match (from.as_ref() == Some(me), to.as_ref() == Some(me)) {
-        (true, true) => ActivityDirection::Within,
-        (true, false) => ActivityDirection::Out,
-        _ => ActivityDirection::In,
-    };
-    let counterparty = if direction == ActivityDirection::Out {
-        to
-    } else {
-        from
-    };
-    Some((
-        TxHash::from_str(item["hash"].as_str()?).ok()?,
-        whole(&item["blockNumber"])?,
-        whole(&item["timeStamp"])?.saturating_mul(1000),
-        direction,
-        counterparty,
-    ))
-}
-
 fn plain_event(item: &Value, me: &EthAddress, action: &str) -> Option<ActivityEvent> {
     if item["isError"].as_str() == Some("1") {
         return None;
     }
-    let (tx_hash, block, timestamp_ms, direction, counterparty) = base_event(item, me)?;
+    let to = address(&item["to"]).or_else(|| address(&item["contractAddress"]));
     let call = item["functionName"]
         .as_str()
         .and_then(|name| name.split('(').next())
         .filter(|name| !name.is_empty());
-    Some(ActivityEvent {
-        tx_hash,
-        block: Some(block),
-        timestamp_ms,
-        direction,
-        counterparty,
-        amount: amount(&item["value"]),
-        token: None,
-        action: call.unwrap_or(action).chars().take(48).collect(),
-    })
+    event(item, me, to, None, call.unwrap_or(action))
 }
 
 fn token_event(item: &Value, me: &EthAddress) -> Option<ActivityEvent> {
-    let from = address(&item["from"]);
-    let to = address(&item["to"]);
-    let direction = match (from.as_ref() == Some(me), to.as_ref() == Some(me)) {
-        (true, true) => ActivityDirection::Within,
-        (true, false) => ActivityDirection::Out,
-        _ => ActivityDirection::In,
+    let token = ActivityToken {
+        contract: address(&item["contractAddress"]),
+        symbol: item["tokenSymbol"]
+            .as_str()
+            .filter(|symbol| !symbol.trim().is_empty())
+            .map_or_else(
+                || "ERC20".to_owned(),
+                |symbol| symbol.chars().take(32).collect(),
+            ),
+        decimals: item["tokenDecimal"]
+            .as_str()
+            .and_then(|raw| raw.parse::<u8>().ok())
+            .unwrap_or_default(),
     };
+    event(item, me, address(&item["to"]), Some(token), "Transfer")
+}
+
+fn event(
+    item: &Value,
+    me: &EthAddress,
+    to: Option<EthAddress>,
+    token: Option<ActivityToken>,
+    action: &str,
+) -> Option<ActivityEvent> {
+    let (direction, counterparty) = sides(me, address(&item["from"]), to);
     Some(ActivityEvent {
-        tx_hash: TxHash::from_str(item["hash"].as_str()?).ok()?,
+        tx_hash: tx_hash(&item["hash"])?,
         block: Some(whole(&item["blockNumber"])?),
         timestamp_ms: whole(&item["timeStamp"])?.saturating_mul(1000),
         direction,
-        counterparty: if direction == ActivityDirection::Out {
-            to
-        } else {
-            from
-        },
-        amount: amount(&item["value"]),
-        token: Some(ActivityToken {
-            contract: address(&item["contractAddress"]),
-            symbol: item["tokenSymbol"]
-                .as_str()
-                .filter(|symbol| !symbol.trim().is_empty())
-                .map_or_else(
-                    || "ERC20".to_owned(),
-                    |symbol| symbol.chars().take(32).collect(),
-                ),
-            decimals: item["tokenDecimal"]
-                .as_str()
-                .and_then(|raw| raw.parse::<u8>().ok())
-                .unwrap_or_default(),
-        }),
-        action: "Transfer".to_owned(),
+        counterparty,
+        amount: token_amount(&item["value"]),
+        token,
+        action: action.chars().take(48).collect(),
     })
-}
-
-fn amount(value: &Value) -> U256 {
-    value
-        .as_str()
-        .and_then(|raw| U256::from_str(raw).ok())
-        .unwrap_or_default()
 }
 
 fn address(value: &Value) -> Option<EthAddress> {
@@ -371,6 +381,7 @@ fn address(value: &Value) -> Option<EthAddress> {
 
 #[cfg(test)]
 mod tests {
+    use domain::eth::ActivityDirection;
     use serde_json::json;
 
     use super::*;
@@ -444,5 +455,136 @@ mod tests {
             verdict(json!({"status": "0", "message": "NOTOK", "result": "Invalid API Key"})),
             Err(ScreenerError::Upstream(_))
         ));
+    }
+
+    #[test]
+    fn a_network_outside_the_plan_is_named_as_such() {
+        let refusal = verdict(json!({
+            "status": "0",
+            "message": "NOTOK",
+            "result": "Free API access is not supported for this chain. Please upgrade your api plan for full chain coverage. https://etherscan.io/apis"
+        }));
+
+        assert!(matches!(refusal, Err(ScreenerError::Upstream(reason)) if reason == PAID_CHAIN));
+    }
+
+    #[test]
+    fn retired_networks_are_not_served() {
+        for retired in [204, 324, 1101, 1284, 17000, 42170, 81457, 534352] {
+            assert!(!serves(retired));
+        }
+        for kept in [1, 10, 56, 100, 8453, 43114] {
+            assert!(serves(kept));
+        }
+    }
+
+    fn inner(kind: &str, value: &str, failed: &str) -> Value {
+        json!({
+            "blockNumber": "1743059",
+            "timeStamp": "1466489498",
+            "from": "0x2cac6e4b11d6b58f6d3c1c9d5fe8faa89f60e5a2",
+            "to": "0x66a1c3eaf0f1ffc28d209c0763ed0ca614f3b002",
+            "value": value,
+            "contractAddress": "",
+            "input": "",
+            "type": kind,
+            "gas": "2300",
+            "gasUsed": "0",
+            "isError": failed,
+            "errCode": ""
+        })
+    }
+
+    fn listed(items: Vec<Value>) -> Result<Vec<NativeMove>, ScreenerError> {
+        verdict(json!({"status": "1", "message": "OK", "result": items}))
+            .and_then(|body| moves(&body))
+    }
+
+    #[test]
+    fn an_inner_transfer_keeps_its_exact_amount() {
+        let huge = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+        let found = listed(vec![
+            inner("call", "7106740000000000", "0"),
+            inner("call", huge, "0"),
+        ])
+        .unwrap();
+
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].amount, U256::from(7_106_740_000_000_000u64));
+        assert_eq!(found[1].amount, U256::MAX);
+        assert_eq!(
+            found[0].from,
+            "0x2cac6e4b11d6b58f6d3c1c9d5fe8faa89f60e5a2"
+                .parse()
+                .unwrap()
+        );
+        assert_eq!(
+            found[0].to,
+            "0x66a1c3eaf0f1ffc28d209c0763ed0ca614f3b002"
+                .parse()
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn failed_empty_and_delegated_calls_move_nothing() {
+        let found = listed(vec![
+            inner("call", "5", "1"),
+            inner("call", "0", "0"),
+            inner("delegatecall", "5", "0"),
+            inner("callcode", "5", "0"),
+            inner("self-destruct", "7", "0"),
+        ])
+        .unwrap();
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].amount, U256::from(7));
+    }
+
+    #[test]
+    fn a_created_contract_receives_its_endowment() {
+        let mut item = inner("create", "9", "0");
+        item["to"] = json!("");
+        item["contractAddress"] = json!(ME);
+
+        assert_eq!(listed(vec![item]).unwrap()[0].to, me());
+    }
+
+    #[test]
+    fn no_inner_transfers_is_an_answer() {
+        assert!(listed(Vec::new()).unwrap().is_empty());
+        for result in [json!([]), json!("No transactions found"), Value::Null] {
+            let body = json!({"status": "0", "message": "No transactions found", "result": result});
+            assert!(
+                verdict(body)
+                    .and_then(|body| moves(&body))
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn an_unclear_answer_is_not_taken_for_no_transfers() {
+        let unprocessed = json!({
+            "status": "2",
+            "message": "Some internal transactions have not been processed",
+            "result": []
+        });
+        for body in [
+            unprocessed,
+            json!({}),
+            json!({"status": "1", "message": "OK", "result": "x"}),
+            json!({"status": "0", "message": "NOTOK", "result": "Invalid API Key"}),
+        ] {
+            assert!(verdict(body).and_then(|body| moves(&body)).is_err());
+        }
+        for value in ["", "0x5", "1_0", "-1", "1e18"] {
+            assert!(listed(vec![inner("call", value, "0")]).is_err());
+        }
+        let mut nowhere = inner("call", "5", "0");
+        nowhere["to"] = json!("");
+        assert!(listed(vec![nowhere]).is_err());
+        assert!(listed(vec![json!({})]).is_err());
     }
 }
