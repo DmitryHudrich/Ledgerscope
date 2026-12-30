@@ -1,0 +1,1127 @@
+# roots
+truncated false
+## nodes 26
+@01 depth=0 root=true expanded=true labels=[]
+@02 depth=0 root=true expanded=true labels=[]
+@03 depth=1 root=false expanded=true labels=[]
+@04 depth=1 root=false expanded=true labels=[]
+@05 depth=1 root=false expanded=true labels=[]
+@06 depth=1 root=false expanded=true labels=[]
+@07 depth=1 root=false expanded=true labels=[]
+@08 depth=1 root=false expanded=true labels=[]
+@09 depth=2 root=false expanded=false labels=[]
+@0a depth=1 root=false expanded=true labels=[]
+@0b depth=1 root=false expanded=true labels=[]
+@0c depth=2 root=false expanded=false labels=[]
+@0d depth=1 root=false expanded=true labels=[]
+@0e depth=1 root=false expanded=true labels=[]
+@a0 depth=2 root=false expanded=false labels=[]
+@a1 depth=1 root=false expanded=true labels=[]
+@a3 depth=1 root=false expanded=true labels=[]
+@a4 depth=2 root=false expanded=false labels=[]
+@a6 depth=2 root=false expanded=false labels=[]
+@a7 depth=2 root=false expanded=false labels=[]
+@e1 depth=1 root=false expanded=true labels=[]
+@e2 depth=1 root=false expanded=true labels=[]
+@e3 depth=1 root=false expanded=true labels=[]
+@e4 depth=1 root=false expanded=true labels=["Uniswap V2 pool"]
+@e5 depth=1 root=false expanded=true labels=[]
+@e6 depth=1 root=false expanded=true labels=[]
+## edges 439
+1000 1700012000 0x1/0 @05 -> @e6 native 65700 ok=true unknown=false
+1000 1700012000 0x2/0 @0c -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1000 1700012000 0x2/1 @0c -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1000 1700012000 0x2/2 @0c -> @e5 native 95390 ok=true unknown=false
+1000 1700012000 0x2/3 @e5 -> @0b native inner 47695 ok=true unknown=false
+1000 1700012000 0x2/4 @e5 -> @e6 native inner 47695 ok=true unknown=false
+1000 1700012000 0x3/0 @0b -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1001 1700012012 0x4/0 @0b -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1001 1700012012 0x4/1 @0b -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1001 1700012012 0x4/2 @0b -> @e5 native 20063 ok=true unknown=false
+1001 1700012012 0x4/3 @e5 -> @0a native inner 10031 ok=true unknown=false
+1001 1700012012 0x4/4 @e5 -> @e6 native inner 10032 ok=true unknown=false
+1001 1700012012 0x5/0 @05 -> @e6 native 72862 ok=true unknown=false
+1001 1700012012 0x6/0 @0d -> @04 native 13659 ok=true unknown=false
+1002 1700012024 0x7/0 @0e -> @0c native 75367 ok=true unknown=false
+1002 1700012024 0x8/0 @06 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1002 1700012024 0x8/1 @06 -> @e1 native 53194 ok=true unknown=true
+1002 1700012024 0x9/0 @07 -> @01 token @e2 27599 via @e2 ok=true unknown=false
+1003 1700012036 0xa/0 @05 -> @08 native 84009 ok=true unknown=false
+1003 1700012036 0xb/0 @0a -> @e4 token @e2 16907 via @e5 ok=true unknown=true settled @0a @e2 16907 to @e1 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 72505)]
+1003 1700012036 0xb/1 @e4 -> @0b token @e1 72505 via @e5 ok=true unknown=true settled @0a @e2 16907 to @e1 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 72505)]
+1003 1700012036 0xb/2 @0a -> @e4 swap @e2 16907 to @e1 72505 ok=true unknown=true settled @0a @e2 16907 to @e1 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 72505)]
+1003 1700012036 0xc/0 @0e -> @e6 native 89073 ok=true unknown=false
+1004 1700012048 0xe/0 @0c -> @e4 token @e2 66903 via @e5 ok=true unknown=false settled @0c @e2 66903 to @00 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 18945)]
+1004 1700012048 0xe/1 @e4 -> @e5 token @e1 18945 via @e5 ok=true unknown=false settled @0c @e2 66903 to @00 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 18945)]
+1004 1700012048 0xe/2 @0c -> @e4 swap @e2 66903 to @e1 18945 ok=true unknown=false settled @0c @e2 66903 to @00 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 18945)]
+1004 1700012048 0xe/3 @e1 -> @e5 native inner 18945 ok=true unknown=false settled @0c @e2 66903 to @00 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 18945)]
+1004 1700012048 0xe/4 @e5 -> @0c native inner 18945 ok=true unknown=false settled @0c @e2 66903 to @00 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 18945)]
+1004 1700012048 0xf/0 @06 -> @a7 deployment ok=true unknown=false
+1005 1700012060 0x10/0 @04 -> @e6 native 62015 ok=true unknown=false
+1005 1700012060 0x11/0 @01 -> @e3 call Some([169, 5, 156, 187]) ok=false unknown=false
+1005 1700012060 0x12/0 @0c -> @06 token @e2 84507 via @e2 ok=true unknown=false
+1006 1700012072 0x13/0 @0d -> @e6 native 64388 ok=false unknown=false
+1006 1700012072 0x14/0 @01 -> @e4 token @e2 89371 via @e5 ok=true unknown=true settled @01 @e2 89371 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 24945)]
+1006 1700012072 0x14/1 @e4 -> @03 token @e1 24945 via @e5 ok=true unknown=true settled @01 @e2 89371 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 24945)]
+1006 1700012072 0x14/2 @01 -> @e4 swap @e2 89371 to @e1 24945 ok=true unknown=true settled @01 @e2 89371 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 24945)]
+1006 1700012072 0x15/0 @01 -> @e4 token @e2 37400 via @e5 ok=true unknown=true settled @01 @e2 37400 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 93039)]
+1006 1700012072 0x15/1 @e4 -> @01 token @e1 93039 via @e5 ok=true unknown=true settled @01 @e2 37400 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 93039)]
+1006 1700012072 0x15/2 @01 -> @e4 swap @e2 37400 to @e1 93039 ok=true unknown=true settled @01 @e2 37400 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 93039)]
+1007 1700012084 0x16/0 @09 -> @e4 token @e2 53260 via @e5 ok=true unknown=false settled @09 @e2 53260 to @00 [(EthAddress("0909090909090909090909090909090909090909"), 32486)]
+1007 1700012084 0x16/1 @e4 -> @e5 token @e1 32486 via @e5 ok=true unknown=false settled @09 @e2 53260 to @00 [(EthAddress("0909090909090909090909090909090909090909"), 32486)]
+1007 1700012084 0x16/2 @09 -> @e4 swap @e2 53260 to @e1 32486 ok=true unknown=false settled @09 @e2 53260 to @00 [(EthAddress("0909090909090909090909090909090909090909"), 32486)]
+1007 1700012084 0x16/3 @e1 -> @e5 native inner 32486 ok=true unknown=false settled @09 @e2 53260 to @00 [(EthAddress("0909090909090909090909090909090909090909"), 32486)]
+1007 1700012084 0x16/4 @e5 -> @09 native inner 32486 ok=true unknown=false settled @09 @e2 53260 to @00 [(EthAddress("0909090909090909090909090909090909090909"), 32486)]
+1007 1700012084 0x17/0 @0e -> @a4 deployment ok=false unknown=false
+1007 1700012084 0x18/0 @08 -> @e5 call Some([222, 173, 190, 239]) ok=false unknown=false
+1008 1700012096 0x19/0 @0a -> @e4 token @e2 16450 via @e5 ok=true unknown=true settled @0a @e2 16450 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 15767)]
+1008 1700012096 0x19/1 @e4 -> @08 token @e1 15767 via @e5 ok=true unknown=true settled @0a @e2 16450 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 15767)]
+1008 1700012096 0x19/2 @0a -> @e4 swap @e2 16450 to @e1 15767 ok=true unknown=true settled @0a @e2 16450 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 15767)]
+1008 1700012096 0x1a/0 @03 -> @0b token @e2 98958 via @e2 ok=true unknown=false
+1008 1700012096 0x1b/0 @0e -> @0c token @e2 72025 via @e2 ok=true unknown=false
+1009 1700012108 0x1c/0 @05 -> @e4 token @e2 14100 via @e5 ok=true unknown=false settled @05 @e2 14100 to @00 [(EthAddress("0505050505050505050505050505050505050505"), 11080)]
+1009 1700012108 0x1c/1 @e4 -> @e5 token @e1 11080 via @e5 ok=true unknown=false settled @05 @e2 14100 to @00 [(EthAddress("0505050505050505050505050505050505050505"), 11080)]
+1009 1700012108 0x1c/2 @05 -> @e4 swap @e2 14100 to @e1 11080 ok=true unknown=false settled @05 @e2 14100 to @00 [(EthAddress("0505050505050505050505050505050505050505"), 11080)]
+1009 1700012108 0x1c/3 @e1 -> @e5 native inner 11080 ok=true unknown=false settled @05 @e2 14100 to @00 [(EthAddress("0505050505050505050505050505050505050505"), 11080)]
+1009 1700012108 0x1c/4 @e5 -> @05 native inner 11080 ok=true unknown=false settled @05 @e2 14100 to @00 [(EthAddress("0505050505050505050505050505050505050505"), 11080)]
+1009 1700012108 0x1d/0 @05 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1009 1700012108 0x1d/1 @05 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1009 1700012108 0x1d/2 @05 -> @e5 native 14260 ok=true unknown=false
+1009 1700012108 0x1d/3 @e5 -> @04 native inner 7130 ok=true unknown=false
+1009 1700012108 0x1d/4 @e5 -> @e6 native inner 7130 ok=true unknown=false
+1009 1700012108 0x1e/0 @06 -> @a7 deployment ok=true unknown=false
+1010 1700012120 0x1f/0 @0d -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1010 1700012120 0x1f/1 @0d -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1010 1700012120 0x1f/2 @0d -> @e5 native 15827 ok=true unknown=false
+1010 1700012120 0x1f/3 @e5 -> @06 native inner 7913 ok=true unknown=false
+1010 1700012120 0x1f/4 @e5 -> @e6 native inner 7914 ok=true unknown=false
+1010 1700012120 0x20/0 @0b -> @0a token @e3 92508 via @e3 ok=true unknown=false
+1010 1700012120 0x21/0 @0c -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1010 1700012120 0x21/1 @0c -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1010 1700012120 0x21/2 @0c -> @e5 native 98177 ok=true unknown=false
+1010 1700012120 0x21/3 @e5 -> @0c native inner 49088 ok=true unknown=false
+1010 1700012120 0x21/4 @e5 -> @e6 native inner 49089 ok=true unknown=false
+1011 1700012132 0x22/0 @03 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1011 1700012132 0x22/1 @03 -> @e1 native 66101 ok=true unknown=true
+1011 1700012132 0x23/0 @0b -> @07 token @e3 22268 via @e3 ok=true unknown=false
+1011 1700012132 0x24/0 @0a -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1011 1700012132 0x24/1 @0a -> @e1 native 20833 ok=true unknown=true
+1012 1700012144 0x25/0 @02 -> @e4 token @e2 22203 via @e5 ok=true unknown=true
+1012 1700012144 0x25/1 @e4 -> @e5 token @e1 72079 via @e5 ok=true unknown=true
+1012 1700012144 0x25/2 @02 -> @e4 swap @e2 22203 to @e1 72079 ok=true unknown=true
+1012 1700012144 0x26/0 @03 -> @e4 token @e2 25425 via @e5 ok=true unknown=true settled @03 @e2 25425 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 15432)]
+1012 1700012144 0x26/1 @e4 -> @01 token @e1 15432 via @e5 ok=true unknown=true settled @03 @e2 25425 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 15432)]
+1012 1700012144 0x26/2 @03 -> @e4 swap @e2 25425 to @e1 15432 ok=true unknown=true settled @03 @e2 25425 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 15432)]
+1012 1700012144 0x27/0 @0d -> @02 token @e3 73141 via @e3 ok=true unknown=false
+1013 1700012156 0x28/0 @0c -> @e4 token @e2 74839 via @e5 ok=true unknown=true
+1013 1700012156 0x28/1 @e4 -> @e5 token @e1 15649 via @e5 ok=true unknown=true
+1013 1700012156 0x28/2 @0c -> @e4 swap @e2 74839 to @e1 15649 ok=true unknown=true
+1013 1700012156 0x29/0 @06 -> @e6 native 80407 ok=true unknown=false
+1013 1700012156 0x2a/0 @04 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1013 1700012156 0x2a/1 @04 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1013 1700012156 0x2a/2 @04 -> @e5 native 52907 ok=true unknown=false
+1013 1700012156 0x2a/3 @e5 -> @07 native inner 26453 ok=true unknown=false
+1013 1700012156 0x2a/4 @e5 -> @e6 native inner 26454 ok=true unknown=false
+1014 1700012168 0x2b/0 @0a -> @01 native 32568 ok=true unknown=false
+1014 1700012168 0x2c/0 @04 -> @e6 native 75892 ok=true unknown=false
+1014 1700012168 0x2d/0 @07 -> @e4 token @e2 20573 via @e5 ok=true unknown=true settled @07 @e2 20573 to @e1 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 84185)]
+1014 1700012168 0x2d/1 @e4 -> @0c token @e1 84185 via @e5 ok=true unknown=true settled @07 @e2 20573 to @e1 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 84185)]
+1014 1700012168 0x2d/2 @07 -> @e4 swap @e2 20573 to @e1 84185 ok=true unknown=true settled @07 @e2 20573 to @e1 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 84185)]
+1015 1700012180 0x2e/0 @0c -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1015 1700012180 0x2f/0 @0a -> @07 token @e2 33517 via @e2 ok=true unknown=false
+1015 1700012180 0x30/0 @07 -> @0d native 80464 ok=true unknown=false
+1016 1700012192 0x31/0 @04 -> @0a native 13716 ok=true unknown=false
+1016 1700012192 0x32/0 @0b -> @06 native 10906 ok=true unknown=false
+1016 1700012192 0x33/0 @0a -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1016 1700012192 0x33/1 @0a -> @e1 native 73695 ok=true unknown=true
+1017 1700012204 0x34/0 @07 -> @e4 token @e2 94972 via @e5 ok=true unknown=true settled @07 @e2 94972 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 33845)]
+1017 1700012204 0x34/1 @e4 -> @02 token @e1 33845 via @e5 ok=true unknown=true settled @07 @e2 94972 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 33845)]
+1017 1700012204 0x34/2 @07 -> @e4 swap @e2 94972 to @e1 33845 ok=true unknown=true settled @07 @e2 94972 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 33845)]
+1017 1700012204 0x35/0 @09 -> @0d token @e3 80551 via @e3 ok=true unknown=false
+1017 1700012204 0x36/0 @04 -> @06 native 71477 ok=true unknown=false
+1018 1700012216 0x37/0 @0d -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1018 1700012216 0x37/1 @0d -> @e1 native 26194 ok=true unknown=true
+1018 1700012216 0x38/0 @02 -> @05 native 95739 ok=true unknown=false
+1018 1700012216 0x39/0 @01 -> @e3 call Some([169, 5, 156, 187]) ok=false unknown=false
+1019 1700012228 0x3a/0 @0c -> @07 token @e2 59142 via @e2 ok=true unknown=false
+1019 1700012228 0x3b/0 @09 -> @07 token @e3 76651 via @e3 ok=true unknown=false
+1019 1700012228 0x3c/0 @02 -> @06 native 31516 ok=true unknown=false
+1020 1700012240 0x3d/0 @0e -> @02 native 70231 ok=false unknown=false
+1020 1700012240 0x3e/0 @0a -> @03 token @e2 45008 via @e2 ok=true unknown=false
+1020 1700012240 0x3f/0 @08 -> @07 token @e3 87318 via @e3 ok=true unknown=false
+1021 1700012252 0x40/0 @02 -> @e6 native 64327 ok=true unknown=false
+1021 1700012252 0x41/0 @01 -> @a1 deployment ok=true unknown=false
+1021 1700012252 0x42/0 @0c -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1021 1700012252 0x42/1 @0c -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1021 1700012252 0x42/2 @0c -> @e5 native 92660 ok=true unknown=false
+1021 1700012252 0x42/3 @e5 -> @0c native inner 46330 ok=true unknown=false
+1021 1700012252 0x42/4 @e5 -> @e6 native inner 46330 ok=true unknown=false
+1022 1700012264 0x43/0 @06 -> @0d token @e3 64081 via @e3 ok=true unknown=false
+1022 1700012264 0x44/0 @0c -> @e4 token @e2 37789 via @e5 ok=true unknown=true
+1022 1700012264 0x44/1 @e4 -> @e5 token @e1 36537 via @e5 ok=true unknown=true
+1022 1700012264 0x44/2 @0c -> @e4 swap @e2 37789 to @e1 36537 ok=true unknown=true
+1022 1700012264 0x45/0 @09 -> @e4 token @e2 29092 via @e5 ok=true unknown=true
+1022 1700012264 0x45/1 @e4 -> @e5 token @e1 50454 via @e5 ok=true unknown=true
+1022 1700012264 0x45/2 @09 -> @e4 swap @e2 29092 to @e1 50454 ok=true unknown=true
+1023 1700012276 0x46/0 @04 -> @02 token @e3 57573 via @e3 ok=true unknown=false
+1023 1700012276 0x47/0 @05 -> @e4 token @e2 79708 via @e5 ok=true unknown=true settled @05 @e2 79708 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 98836)]
+1023 1700012276 0x47/1 @e4 -> @05 token @e1 98836 via @e5 ok=true unknown=true settled @05 @e2 79708 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 98836)]
+1023 1700012276 0x47/2 @05 -> @e4 swap @e2 79708 to @e1 98836 ok=true unknown=true settled @05 @e2 79708 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 98836)]
+1023 1700012276 0x48/0 @06 -> @04 native 96535 ok=true unknown=false
+1024 1700012288 0x49/0 @03 -> @e6 native 82111 ok=true unknown=false
+1024 1700012288 0x4a/0 @01 -> @05 token @e2 55074 via @e2 ok=true unknown=false
+1024 1700012288 0x4b/0 @0a -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1024 1700012288 0x4b/1 @0a -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1024 1700012288 0x4b/2 @0a -> @e5 native 56488 ok=true unknown=false
+1024 1700012288 0x4b/3 @e5 -> @03 native inner 28244 ok=true unknown=false
+1024 1700012288 0x4b/4 @e5 -> @e6 native inner 28244 ok=true unknown=false
+1025 1700012300 0x4c/0 @04 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1025 1700012300 0x4c/1 @04 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1025 1700012300 0x4c/2 @04 -> @e5 native 47391 ok=true unknown=false
+1025 1700012300 0x4c/3 @e5 -> @04 native inner 23695 ok=true unknown=false
+1025 1700012300 0x4c/4 @e5 -> @e6 native inner 23696 ok=true unknown=false
+1025 1700012300 0x4d/0 @06 -> @0d token @e2 89153 via @e2 ok=true unknown=false
+1025 1700012300 0x4e/0 @0d -> @0b token @e2 96671 via @e2 ok=true unknown=false
+1026 1700012312 0x4f/0 @0b -> @a0 deployment ok=true unknown=false
+1026 1700012312 0x50/0 @02 -> @01 native 30307 ok=true unknown=false
+1026 1700012312 0x51/0 @07 -> @e4 token @e2 17488 via @e5 ok=true unknown=true settled @07 @e2 17488 to @e1 [(EthAddress("0909090909090909090909090909090909090909"), 41090)]
+1026 1700012312 0x51/1 @e4 -> @09 token @e1 41090 via @e5 ok=true unknown=true settled @07 @e2 17488 to @e1 [(EthAddress("0909090909090909090909090909090909090909"), 41090)]
+1026 1700012312 0x51/2 @07 -> @e4 swap @e2 17488 to @e1 41090 ok=true unknown=true settled @07 @e2 17488 to @e1 [(EthAddress("0909090909090909090909090909090909090909"), 41090)]
+1027 1700012324 0x52/0 @0d -> @02 native 31731 ok=true unknown=false
+1027 1700012324 0x53/0 @08 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1027 1700012324 0x54/0 @0a -> @e4 token @e2 10512 via @e5 ok=true unknown=true settled @0a @e2 10512 to @e1 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 12397)]
+1027 1700012324 0x54/1 @e4 -> @0c token @e1 12397 via @e5 ok=true unknown=true settled @0a @e2 10512 to @e1 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 12397)]
+1027 1700012324 0x54/2 @0a -> @e4 swap @e2 10512 to @e1 12397 ok=true unknown=true settled @0a @e2 10512 to @e1 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 12397)]
+1028 1700012336 0x55/0 @08 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1028 1700012336 0x55/1 @08 -> @e1 native 79138 ok=true unknown=true
+1028 1700012336 0x56/0 @01 -> @e6 native 29589 ok=true unknown=false
+1028 1700012336 0x57/0 @0c -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1028 1700012336 0x57/1 @0c -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1028 1700012336 0x57/2 @0c -> @e5 native 87489 ok=true unknown=false
+1028 1700012336 0x57/3 @e5 -> @07 native inner 43744 ok=true unknown=false
+1028 1700012336 0x57/4 @e5 -> @e6 native inner 43745 ok=true unknown=false
+1029 1700012348 0x58/0 @02 -> @e4 token @e2 58444 via @e5 ok=true unknown=true
+1029 1700012348 0x58/1 @e4 -> @e5 token @e1 67658 via @e5 ok=true unknown=true
+1029 1700012348 0x58/2 @02 -> @e4 swap @e2 58444 to @e1 67658 ok=true unknown=true
+1029 1700012348 0x59/0 @0b -> @0c native 49889 ok=true unknown=false
+1029 1700012348 0x5a/0 @0b -> @e4 token @e2 72949 via @e5 ok=true unknown=false settled @0b @e2 72949 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 52051)]
+1029 1700012348 0x5a/1 @e4 -> @e5 token @e1 52051 via @e5 ok=true unknown=false settled @0b @e2 72949 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 52051)]
+1029 1700012348 0x5a/2 @0b -> @e4 swap @e2 72949 to @e1 52051 ok=true unknown=false settled @0b @e2 72949 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 52051)]
+1029 1700012348 0x5a/3 @e1 -> @e5 native inner 52051 ok=true unknown=false settled @0b @e2 72949 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 52051)]
+1029 1700012348 0x5a/4 @e5 -> @0b native inner 52051 ok=true unknown=false settled @0b @e2 72949 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 52051)]
+1030 1700012360 0x5b/0 @06 -> @09 token @e3 46295 via @e3 ok=true unknown=false
+1030 1700012360 0x5c/0 @07 -> @06 native 25930 ok=true unknown=false
+1030 1700012360 0x5d/0 @0d -> @e6 native 80938 ok=true unknown=false
+1031 1700012372 0x5e/0 @03 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1031 1700012372 0x5e/1 @03 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1031 1700012372 0x5e/2 @03 -> @e5 native 99444 ok=true unknown=false
+1031 1700012372 0x5e/3 @e5 -> @07 native inner 49722 ok=true unknown=false
+1031 1700012372 0x5e/4 @e5 -> @e6 native inner 49722 ok=true unknown=false
+1031 1700012372 0x5f/0 @02 -> @03 token @e2 24810 via @e2 ok=true unknown=false
+1031 1700012372 0x60/0 @0a -> @e4 token @e2 41125 via @e5 ok=true unknown=true settled @0a @e2 41125 to @e1 [(EthAddress("0707070707070707070707070707070707070707"), 64964)]
+1031 1700012372 0x60/1 @e4 -> @07 token @e1 64964 via @e5 ok=true unknown=true settled @0a @e2 41125 to @e1 [(EthAddress("0707070707070707070707070707070707070707"), 64964)]
+1031 1700012372 0x60/2 @0a -> @e4 swap @e2 41125 to @e1 64964 ok=true unknown=true settled @0a @e2 41125 to @e1 [(EthAddress("0707070707070707070707070707070707070707"), 64964)]
+1032 1700012384 0x61/0 @0b -> @05 native 50813 ok=true unknown=false
+1032 1700012384 0x62/0 @07 -> @0a token @e3 85678 via @e3 ok=true unknown=false
+1032 1700012384 0x63/0 @05 -> @e4 token @e2 70579 via @e5 ok=true unknown=true settled @05 @e2 70579 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 45317)]
+1032 1700012384 0x63/1 @e4 -> @01 token @e1 45317 via @e5 ok=true unknown=true settled @05 @e2 70579 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 45317)]
+1032 1700012384 0x63/2 @05 -> @e4 swap @e2 70579 to @e1 45317 ok=true unknown=true settled @05 @e2 70579 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 45317)]
+1033 1700012396 0x64/0 @04 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1033 1700012396 0x64/1 @04 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1033 1700012396 0x64/2 @04 -> @e5 native 98346 ok=true unknown=false
+1033 1700012396 0x64/3 @e5 -> @0c native inner 49173 ok=true unknown=false
+1033 1700012396 0x64/4 @e5 -> @e6 native inner 49173 ok=true unknown=false
+1033 1700012396 0x65/0 @07 -> @0b token @e3 72451 via @e3 ok=true unknown=false
+1033 1700012396 0x66/0 @08 -> @06 token @e3 77396 via @e3 ok=true unknown=false
+1034 1700012408 0x67/0 @01 -> @07 native 31010 ok=true unknown=false
+1034 1700012408 0x68/0 @09 -> @e5 call Some([222, 173, 190, 239]) ok=false unknown=false
+1034 1700012408 0x69/0 @0c -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1034 1700012408 0x69/1 @0c -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1034 1700012408 0x69/2 @0c -> @e5 native 19367 ok=true unknown=false
+1034 1700012408 0x69/3 @e5 -> @06 native inner 9683 ok=true unknown=false
+1034 1700012408 0x69/4 @e5 -> @e6 native inner 9684 ok=true unknown=false
+1035 1700012420 0x6a/0 @05 -> @04 native 37781 ok=true unknown=false
+1035 1700012420 0x6b/0 @08 -> @e4 token @e2 52756 via @e5 ok=true unknown=true settled @08 @e2 52756 to @e1 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 71287)]
+1035 1700012420 0x6b/1 @e4 -> @0d token @e1 71287 via @e5 ok=true unknown=true settled @08 @e2 52756 to @e1 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 71287)]
+1035 1700012420 0x6b/2 @08 -> @e4 swap @e2 52756 to @e1 71287 ok=true unknown=true settled @08 @e2 52756 to @e1 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 71287)]
+1035 1700012420 0x6c/0 @01 -> @a3 deployment ok=true unknown=false
+1036 1700012432 0x6d/0 @03 -> @e6 native 34997 ok=true unknown=false
+1036 1700012432 0x6e/0 @01 -> @0b token @e3 40905 via @e3 ok=true unknown=false
+1036 1700012432 0x6f/0 @01 -> @e2 call Some([169, 5, 156, 187]) ok=false unknown=false
+1037 1700012444 0x70/0 @02 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1037 1700012444 0x70/1 @02 -> @e1 native 18613 ok=true unknown=true
+1037 1700012444 0x71/0 @0a -> @03 native 90398 ok=true unknown=false
+1037 1700012444 0x72/0 @04 -> @e4 token @e2 69754 via @e5 ok=true unknown=true settled @04 @e2 69754 to @e1 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 32244)]
+1037 1700012444 0x72/1 @e4 -> @0b token @e1 32244 via @e5 ok=true unknown=true settled @04 @e2 69754 to @e1 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 32244)]
+1037 1700012444 0x72/2 @04 -> @e4 swap @e2 69754 to @e1 32244 ok=true unknown=true settled @04 @e2 69754 to @e1 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 32244)]
+1038 1700012456 0x73/0 @07 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1038 1700012456 0x73/1 @07 -> @e1 native 33118 ok=true unknown=true
+1038 1700012456 0x74/0 @02 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1038 1700012456 0x74/1 @02 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1038 1700012456 0x74/2 @02 -> @e5 native 70107 ok=true unknown=false
+1038 1700012456 0x74/3 @e5 -> @04 native inner 35053 ok=true unknown=false
+1038 1700012456 0x74/4 @e5 -> @e6 native inner 35054 ok=true unknown=false
+1038 1700012456 0x75/0 @0d -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1038 1700012456 0x75/1 @0d -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1038 1700012456 0x75/2 @0d -> @e5 native 92049 ok=true unknown=false
+1038 1700012456 0x75/3 @e5 -> @09 native inner 46024 ok=true unknown=false
+1038 1700012456 0x75/4 @e5 -> @e6 native inner 46025 ok=true unknown=false
+1039 1700012468 0x76/0 @0a -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1039 1700012468 0x76/1 @0a -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1039 1700012468 0x76/2 @0a -> @e5 native 12939 ok=true unknown=false
+1039 1700012468 0x76/3 @e5 -> @04 native inner 6469 ok=true unknown=false
+1039 1700012468 0x76/4 @e5 -> @e6 native inner 6470 ok=true unknown=false
+1039 1700012468 0x77/0 @0a -> @03 native 48057 ok=true unknown=false
+1039 1700012468 0x78/0 @02 -> @e4 token @e2 87592 via @e5 ok=true unknown=true settled @02 @e2 87592 to @e1 [(EthAddress("0909090909090909090909090909090909090909"), 43453)]
+1039 1700012468 0x78/1 @e4 -> @09 token @e1 43453 via @e5 ok=true unknown=true settled @02 @e2 87592 to @e1 [(EthAddress("0909090909090909090909090909090909090909"), 43453)]
+1039 1700012468 0x78/2 @02 -> @e4 swap @e2 87592 to @e1 43453 ok=true unknown=true settled @02 @e2 87592 to @e1 [(EthAddress("0909090909090909090909090909090909090909"), 43453)]
+1040 1700012480 0x79/0 @08 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1040 1700012480 0x79/1 @08 -> @e1 native 35778 ok=true unknown=true
+1040 1700012480 0x7a/0 @0a -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1040 1700012480 0x7a/1 @0a -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1040 1700012480 0x7a/2 @0a -> @e5 native 23934 ok=true unknown=false
+1040 1700012480 0x7a/3 @e5 -> @08 native inner 11967 ok=true unknown=false
+1040 1700012480 0x7a/4 @e5 -> @e6 native inner 11967 ok=true unknown=false
+1040 1700012480 0x7b/0 @04 -> @08 native 90623 ok=true unknown=false
+1041 1700012492 0x7c/0 @01 -> @0e token @e2 95693 via @e2 ok=true unknown=false
+1041 1700012492 0x7d/0 @06 -> @e4 token @e2 48499 via @e5 ok=true unknown=false settled @06 @e2 48499 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 58018)]
+1041 1700012492 0x7d/1 @e4 -> @e5 token @e1 58018 via @e5 ok=true unknown=false settled @06 @e2 48499 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 58018)]
+1041 1700012492 0x7d/2 @06 -> @e4 swap @e2 48499 to @e1 58018 ok=true unknown=false settled @06 @e2 48499 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 58018)]
+1041 1700012492 0x7d/3 @e1 -> @e5 native inner 58018 ok=true unknown=false settled @06 @e2 48499 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 58018)]
+1041 1700012492 0x7d/4 @e5 -> @06 native inner 58018 ok=true unknown=false settled @06 @e2 48499 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 58018)]
+1041 1700012492 0x7e/0 @08 -> @e2 call Some([169, 5, 156, 187]) ok=false unknown=false
+1042 1700012504 0x7f/0 @04 -> @e4 token @e2 21962 via @e5 ok=true unknown=true settled @04 @e2 21962 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 98271)]
+1042 1700012504 0x7f/1 @e4 -> @05 token @e1 98271 via @e5 ok=true unknown=true settled @04 @e2 21962 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 98271)]
+1042 1700012504 0x7f/2 @04 -> @e4 swap @e2 21962 to @e1 98271 ok=true unknown=true settled @04 @e2 21962 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 98271)]
+1042 1700012504 0x80/0 @08 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1042 1700012504 0x81/0 @02 -> @03 token @e3 63635 via @e3 ok=true unknown=false
+1043 1700012516 0x82/0 @07 -> @06 token @e3 63933 via @e3 ok=true unknown=false
+1043 1700012516 0x83/0 @04 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1043 1700012516 0x83/1 @04 -> @e1 native 87350 ok=true unknown=true
+1043 1700012516 0x84/0 @0b -> @0b native 41889 ok=true unknown=false
+1044 1700012528 0x85/0 @02 -> @0a token @e3 98269 via @e3 ok=true unknown=false
+1044 1700012528 0x86/0 @0e -> @04 native 67948 ok=true unknown=false
+1044 1700012528 0x87/0 @0c -> @0b token @e2 34803 via @e2 ok=true unknown=false
+1045 1700012540 0x88/0 @08 -> @02 token @e2 92733 via @e2 ok=true unknown=false
+1045 1700012540 0x89/0 @0e -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1045 1700012540 0x89/1 @0e -> @e1 native 99894 ok=true unknown=true
+1045 1700012540 0x8a/0 @09 -> @06 token @e3 26324 via @e3 ok=true unknown=false
+1046 1700012552 0x8b/0 @0c -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1046 1700012552 0x8b/1 @0c -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1046 1700012552 0x8b/2 @0c -> @e5 native 65669 ok=true unknown=false
+1046 1700012552 0x8b/3 @e5 -> @03 native inner 32834 ok=true unknown=false
+1046 1700012552 0x8b/4 @e5 -> @e6 native inner 32835 ok=true unknown=false
+1046 1700012552 0x8c/0 @01 -> @e4 token @e2 38795 via @e5 ok=true unknown=false settled @01 @e2 38795 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 39316)]
+1046 1700012552 0x8c/1 @e4 -> @e5 token @e1 39316 via @e5 ok=true unknown=false settled @01 @e2 38795 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 39316)]
+1046 1700012552 0x8c/2 @01 -> @e4 swap @e2 38795 to @e1 39316 ok=true unknown=false settled @01 @e2 38795 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 39316)]
+1046 1700012552 0x8c/3 @e1 -> @e5 native inner 39316 ok=true unknown=false settled @01 @e2 38795 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 39316)]
+1046 1700012552 0x8c/4 @e5 -> @01 native inner 39316 ok=true unknown=false settled @01 @e2 38795 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 39316)]
+1046 1700012552 0x8d/0 @0b -> @e4 token @e2 52770 via @e5 ok=true unknown=true
+1046 1700012552 0x8d/1 @e4 -> @e5 token @e1 54213 via @e5 ok=true unknown=true
+1046 1700012552 0x8d/2 @0b -> @e4 swap @e2 52770 to @e1 54213 ok=true unknown=true
+1047 1700012564 0x8e/0 @07 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1047 1700012564 0x8e/1 @07 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1047 1700012564 0x8e/2 @07 -> @e5 native 28182 ok=true unknown=false
+1047 1700012564 0x8e/3 @e5 -> @09 native inner 14091 ok=true unknown=false
+1047 1700012564 0x8e/4 @e5 -> @e6 native inner 14091 ok=true unknown=false
+1047 1700012564 0x8f/0 @0b -> @0a native 53413 ok=true unknown=false
+1047 1700012564 0x90/0 @06 -> @0b native 69047 ok=true unknown=false
+1048 1700012576 0x91/0 @01 -> @e4 token @e2 16378 via @e5 ok=true unknown=true settled @01 @e2 16378 to @e1 [(EthAddress("0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"), 86148)]
+1048 1700012576 0x91/1 @e4 -> @0e token @e1 86148 via @e5 ok=true unknown=true settled @01 @e2 16378 to @e1 [(EthAddress("0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"), 86148)]
+1048 1700012576 0x91/2 @01 -> @e4 swap @e2 16378 to @e1 86148 ok=true unknown=true settled @01 @e2 16378 to @e1 [(EthAddress("0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"), 86148)]
+1048 1700012576 0x92/0 @08 -> @e4 token @e2 90383 via @e5 ok=true unknown=false settled @08 @e2 90383 to @00 [(EthAddress("0808080808080808080808080808080808080808"), 69315)]
+1048 1700012576 0x92/1 @e4 -> @e5 token @e1 69315 via @e5 ok=true unknown=false settled @08 @e2 90383 to @00 [(EthAddress("0808080808080808080808080808080808080808"), 69315)]
+1048 1700012576 0x92/2 @08 -> @e4 swap @e2 90383 to @e1 69315 ok=true unknown=false settled @08 @e2 90383 to @00 [(EthAddress("0808080808080808080808080808080808080808"), 69315)]
+1048 1700012576 0x92/3 @e1 -> @e5 native inner 69315 ok=true unknown=false settled @08 @e2 90383 to @00 [(EthAddress("0808080808080808080808080808080808080808"), 69315)]
+1048 1700012576 0x92/4 @e5 -> @08 native inner 69315 ok=true unknown=false settled @08 @e2 90383 to @00 [(EthAddress("0808080808080808080808080808080808080808"), 69315)]
+1048 1700012576 0x93/0 @01 -> @04 native 39548 ok=true unknown=false
+1049 1700012588 0x94/0 @0e -> @e4 token @e2 33410 via @e5 ok=true unknown=true settled @0e @e2 33410 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 81995)]
+1049 1700012588 0x94/1 @e4 -> @03 token @e1 81995 via @e5 ok=true unknown=true settled @0e @e2 33410 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 81995)]
+1049 1700012588 0x94/2 @0e -> @e4 swap @e2 33410 to @e1 81995 ok=true unknown=true settled @0e @e2 33410 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 81995)]
+1049 1700012588 0x95/0 @09 -> @e4 token @e2 34437 via @e5 ok=true unknown=true settled @09 @e2 34437 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 94281)]
+1049 1700012588 0x95/1 @e4 -> @08 token @e1 94281 via @e5 ok=true unknown=true settled @09 @e2 34437 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 94281)]
+1049 1700012588 0x95/2 @09 -> @e4 swap @e2 34437 to @e1 94281 ok=true unknown=true settled @09 @e2 34437 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 94281)]
+1049 1700012588 0x96/0 @07 -> @04 token @e3 50325 via @e3 ok=true unknown=false
+1050 1700012600 0x97/0 @09 -> @08 token @e3 25393 via @e3 ok=true unknown=false
+1050 1700012600 0x98/0 @04 -> @e4 token @e2 67488 via @e5 ok=true unknown=true settled @04 @e2 67488 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 99260)]
+1050 1700012600 0x98/1 @e4 -> @08 token @e1 99260 via @e5 ok=true unknown=true settled @04 @e2 67488 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 99260)]
+1050 1700012600 0x98/2 @04 -> @e4 swap @e2 67488 to @e1 99260 ok=true unknown=true settled @04 @e2 67488 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 99260)]
+1050 1700012600 0x99/0 @0a -> @09 native 63404 ok=false unknown=false
+1051 1700012612 0x9a/0 @04 -> @04 token @e2 59808 via @e2 ok=true unknown=false
+1051 1700012612 0x9b/0 @0c -> @0b native 70774 ok=true unknown=false
+1051 1700012612 0x9c/0 @07 -> @e6 native 46705 ok=true unknown=false
+1052 1700012624 0x9d/0 @0d -> @e4 token @e2 51153 via @e5 ok=true unknown=true
+1052 1700012624 0x9d/1 @e4 -> @e5 token @e1 28898 via @e5 ok=true unknown=true
+1052 1700012624 0x9d/2 @0d -> @e4 swap @e2 51153 to @e1 28898 ok=true unknown=true
+1052 1700012624 0x9e/0 @03 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1052 1700012624 0x9f/0 @0a -> @05 native 30194 ok=true unknown=false
+1053 1700012636 0xa0/0 @0b -> @a3 deployment ok=true unknown=false
+1053 1700012636 0xa1/0 @03 -> @e4 token @e2 90890 via @e5 ok=true unknown=true
+1053 1700012636 0xa1/1 @e4 -> @e5 token @e1 35900 via @e5 ok=true unknown=true
+1053 1700012636 0xa1/2 @03 -> @e4 swap @e2 90890 to @e1 35900 ok=true unknown=true
+1053 1700012636 0xa2/0 @04 -> @e6 native 38215 ok=true unknown=false
+1054 1700012648 0xa3/0 @0b -> @06 native 87339 ok=false unknown=false
+1054 1700012648 0xa4/0 @0b -> @01 native 23419 ok=true unknown=false
+1054 1700012648 0xa5/0 @0c -> @0a token @e2 38015 via @e2 ok=true unknown=false
+1055 1700012660 0xa6/0 @04 -> @e6 native 55101 ok=true unknown=false
+1055 1700012660 0xa7/0 @0d -> @e4 token @e2 62354 via @e5 ok=true unknown=true settled @0d @e2 62354 to @e1 [(EthAddress("0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"), 49278)]
+1055 1700012660 0xa7/1 @e4 -> @0e token @e1 49278 via @e5 ok=true unknown=true settled @0d @e2 62354 to @e1 [(EthAddress("0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"), 49278)]
+1055 1700012660 0xa7/2 @0d -> @e4 swap @e2 62354 to @e1 49278 ok=true unknown=true settled @0d @e2 62354 to @e1 [(EthAddress("0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"), 49278)]
+1055 1700012660 0xa8/0 @07 -> @e1 call Some([222, 173, 190, 239]) ok=false unknown=false
+1056 1700012672 0xa9/0 @03 -> @05 native 37609 ok=true unknown=false
+1056 1700012672 0xaa/0 @07 -> @0e token @e3 30046 via @e3 ok=true unknown=false
+1056 1700012672 0xab/0 @08 -> @07 token @e2 62935 via @e2 ok=true unknown=false
+1057 1700012684 0xac/0 @03 -> @e6 native 99227 ok=true unknown=false
+1057 1700012684 0xad/0 @06 -> @0b native 74962 ok=true unknown=false
+1057 1700012684 0xae/0 @0d -> @e6 native 57387 ok=true unknown=false
+1058 1700012696 0xaf/0 @05 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1058 1700012696 0xb0/0 @02 -> @0e token @e2 78596 via @e2 ok=true unknown=false
+1058 1700012696 0xb1/0 @09 -> @e4 token @e2 97103 via @e5 ok=true unknown=true settled @09 @e2 97103 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 78512)]
+1058 1700012696 0xb1/1 @e4 -> @05 token @e1 78512 via @e5 ok=true unknown=true settled @09 @e2 97103 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 78512)]
+1058 1700012696 0xb1/2 @09 -> @e4 swap @e2 97103 to @e1 78512 ok=true unknown=true settled @09 @e2 97103 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 78512)]
+1059 1700012708 0xb2/0 @07 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1059 1700012708 0xb2/1 @07 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1059 1700012708 0xb2/2 @07 -> @e5 native 15572 ok=true unknown=false
+1059 1700012708 0xb2/3 @e5 -> @03 native inner 7786 ok=true unknown=false
+1059 1700012708 0xb2/4 @e5 -> @e6 native inner 7786 ok=true unknown=false
+1059 1700012708 0xb3/0 @06 -> @e6 native 22388 ok=true unknown=false
+1059 1700012708 0xb4/0 @0d -> @0a token @e3 80911 via @e3 ok=true unknown=false
+1060 1700012720 0xb5/0 @0b -> @e6 native 53013 ok=true unknown=false
+1060 1700012720 0xb6/0 @08 -> @02 native 95822 ok=true unknown=false
+1060 1700012720 0xb7/0 @0e -> @03 native 21992 ok=false unknown=false
+1061 1700012732 0xb8/0 @06 -> @e4 token @e2 69685 via @e5 ok=true unknown=true settled @06 @e2 69685 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 53349)]
+1061 1700012732 0xb8/1 @e4 -> @03 token @e1 53349 via @e5 ok=true unknown=true settled @06 @e2 69685 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 53349)]
+1061 1700012732 0xb8/2 @06 -> @e4 swap @e2 69685 to @e1 53349 ok=true unknown=true settled @06 @e2 69685 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 53349)]
+1061 1700012732 0xb9/0 @09 -> @0b native 53557 ok=true unknown=false
+1061 1700012732 0xba/0 @05 -> @05 native 48637 ok=true unknown=false
+1062 1700012744 0xbb/0 @0d -> @e4 token @e2 72748 via @e5 ok=true unknown=true settled @0d @e2 72748 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 80045)]
+1062 1700012744 0xbb/1 @e4 -> @01 token @e1 80045 via @e5 ok=true unknown=true settled @0d @e2 72748 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 80045)]
+1062 1700012744 0xbb/2 @0d -> @e4 swap @e2 72748 to @e1 80045 ok=true unknown=true settled @0d @e2 72748 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 80045)]
+1062 1700012744 0xbc/0 @08 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1062 1700012744 0xbc/1 @08 -> @e1 native 19484 ok=true unknown=true
+1062 1700012744 0xbd/0 @08 -> @0d native 92183 ok=true unknown=false
+1063 1700012756 0xbe/0 @04 -> @e5 call Some([222, 173, 190, 239]) ok=false unknown=false
+1063 1700012756 0xbf/0 @06 -> @0a native 67840 ok=true unknown=false
+1063 1700012756 0xc0/0 @0a -> @05 native 49015 ok=true unknown=false
+1064 1700012768 0xc1/0 @07 -> @e4 token @e2 94101 via @e5 ok=true unknown=true settled @07 @e2 94101 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 22226)]
+1064 1700012768 0xc1/1 @e4 -> @02 token @e1 22226 via @e5 ok=true unknown=true settled @07 @e2 94101 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 22226)]
+1064 1700012768 0xc1/2 @07 -> @e4 swap @e2 94101 to @e1 22226 ok=true unknown=true settled @07 @e2 94101 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 22226)]
+1064 1700012768 0xc2/0 @0e -> @e6 native 99595 ok=true unknown=false
+1064 1700012768 0xc3/0 @01 -> @06 native 55218 ok=true unknown=false
+1065 1700012780 0xc4/0 @0b -> @e4 token @e2 52365 via @e5 ok=true unknown=true settled @0b @e2 52365 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 23897)]
+1065 1700012780 0xc4/1 @e4 -> @02 token @e1 23897 via @e5 ok=true unknown=true settled @0b @e2 52365 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 23897)]
+1065 1700012780 0xc4/2 @0b -> @e4 swap @e2 52365 to @e1 23897 ok=true unknown=true settled @0b @e2 52365 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 23897)]
+1065 1700012780 0xc5/0 @04 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1065 1700012780 0xc5/1 @04 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1065 1700012780 0xc5/2 @04 -> @e5 native 36367 ok=true unknown=false
+1065 1700012780 0xc5/3 @e5 -> @05 native inner 18183 ok=true unknown=false
+1065 1700012780 0xc5/4 @e5 -> @e6 native inner 18184 ok=true unknown=false
+1065 1700012780 0xc6/0 @02 -> @04 native 57782 ok=true unknown=false
+1066 1700012792 0xc7/0 @0a -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1066 1700012792 0xc7/1 @0a -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1066 1700012792 0xc7/2 @0a -> @e5 native 76018 ok=true unknown=false
+1066 1700012792 0xc7/3 @e5 -> @0c native inner 38009 ok=true unknown=false
+1066 1700012792 0xc7/4 @e5 -> @e6 native inner 38009 ok=true unknown=false
+1066 1700012792 0xc8/0 @0e -> @04 token @e2 44940 via @e2 ok=true unknown=false
+1066 1700012792 0xc9/0 @03 -> @e4 token @e2 98746 via @e5 ok=true unknown=false settled @03 @e2 98746 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 63142)]
+1066 1700012792 0xc9/1 @e4 -> @e5 token @e1 63142 via @e5 ok=true unknown=false settled @03 @e2 98746 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 63142)]
+1066 1700012792 0xc9/2 @03 -> @e4 swap @e2 98746 to @e1 63142 ok=true unknown=false settled @03 @e2 98746 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 63142)]
+1066 1700012792 0xc9/3 @e1 -> @e5 native inner 63142 ok=true unknown=false settled @03 @e2 98746 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 63142)]
+1066 1700012792 0xc9/4 @e5 -> @03 native inner 63142 ok=true unknown=false settled @03 @e2 98746 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 63142)]
+1067 1700012804 0xca/0 @07 -> @e4 token @e2 24028 via @e5 ok=true unknown=false settled @07 @e2 24028 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 77199)]
+1067 1700012804 0xca/1 @e4 -> @e5 token @e1 77199 via @e5 ok=true unknown=false settled @07 @e2 24028 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 77199)]
+1067 1700012804 0xca/2 @07 -> @e4 swap @e2 24028 to @e1 77199 ok=true unknown=false settled @07 @e2 24028 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 77199)]
+1067 1700012804 0xca/3 @e1 -> @e5 native inner 77199 ok=true unknown=false settled @07 @e2 24028 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 77199)]
+1067 1700012804 0xca/4 @e5 -> @07 native inner 77199 ok=true unknown=false settled @07 @e2 24028 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 77199)]
+1067 1700012804 0xcb/0 @07 -> @a6 deployment ok=true unknown=false
+1067 1700012804 0xcc/0 @0a -> @07 native 50100 ok=true unknown=false
+1068 1700012816 0xcd/0 @0d -> @07 native 61404 ok=true unknown=false
+1068 1700012816 0xce/0 @09 -> @03 token @e2 12229 via @e2 ok=true unknown=false
+1068 1700012816 0xcf/0 @06 -> @e6 native 72137 ok=true unknown=false
+1069 1700012828 0xd0/0 @0d -> @a3 deployment ok=true unknown=false
+1069 1700012828 0xd1/0 @07 -> @0b token @e2 50426 via @e2 ok=true unknown=false
+1069 1700012828 0xd2/0 @0a -> @05 native 36147 ok=true unknown=false
+1070 1700012840 0xd3/0 @01 -> @e4 token @e2 62991 via @e5 ok=true unknown=false settled @01 @e2 62991 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 66385)]
+1070 1700012840 0xd3/1 @e4 -> @e5 token @e1 66385 via @e5 ok=true unknown=false settled @01 @e2 62991 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 66385)]
+1070 1700012840 0xd3/2 @01 -> @e4 swap @e2 62991 to @e1 66385 ok=true unknown=false settled @01 @e2 62991 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 66385)]
+1070 1700012840 0xd3/3 @e1 -> @e5 native inner 66385 ok=true unknown=false settled @01 @e2 62991 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 66385)]
+1070 1700012840 0xd3/4 @e5 -> @01 native inner 66385 ok=true unknown=false settled @01 @e2 62991 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 66385)]
+1070 1700012840 0xd4/0 @06 -> @e4 token @e2 13481 via @e5 ok=true unknown=true settled @06 @e2 13481 to @e1 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 71798)]
+1070 1700012840 0xd4/1 @e4 -> @0a token @e1 71798 via @e5 ok=true unknown=true settled @06 @e2 13481 to @e1 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 71798)]
+1070 1700012840 0xd4/2 @06 -> @e4 swap @e2 13481 to @e1 71798 ok=true unknown=true settled @06 @e2 13481 to @e1 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 71798)]
+1070 1700012840 0xd5/0 @07 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1070 1700012840 0xd5/1 @07 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1070 1700012840 0xd5/2 @07 -> @e5 native 79605 ok=true unknown=false
+1070 1700012840 0xd5/3 @e5 -> @05 native inner 39802 ok=true unknown=false
+1070 1700012840 0xd5/4 @e5 -> @e6 native inner 39803 ok=true unknown=false
+1071 1700012852 0xd6/0 @0b -> @07 token @e2 17754 via @e2 ok=true unknown=false
+1071 1700012852 0xd7/0 @03 -> @a0 deployment ok=true unknown=false
+1071 1700012852 0xd8/0 @05 -> @e4 token @e2 47013 via @e5 ok=true unknown=true settled @05 @e2 47013 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 53923)]
+1071 1700012852 0xd8/1 @e4 -> @02 token @e1 53923 via @e5 ok=true unknown=true settled @05 @e2 47013 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 53923)]
+1071 1700012852 0xd8/2 @05 -> @e4 swap @e2 47013 to @e1 53923 ok=true unknown=true settled @05 @e2 47013 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 53923)]
+1072 1700012864 0xd9/0 @04 -> @09 token @e2 17700 via @e2 ok=true unknown=false
+1072 1700012864 0xda/0 @0e -> @e6 native 29568 ok=true unknown=false
+1072 1700012864 0xdb/0 @05 -> @06 native 27188 ok=true unknown=false
+1073 1700012876 0xdc/0 @04 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1073 1700012876 0xdc/1 @04 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1073 1700012876 0xdc/2 @04 -> @e5 native 85250 ok=true unknown=false
+1073 1700012876 0xdc/3 @e5 -> @05 native inner 42625 ok=true unknown=false
+1073 1700012876 0xdc/4 @e5 -> @e6 native inner 42625 ok=true unknown=false
+## tags 93
+@00000000000000000000000002 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@00000000000000000000000002", "@00000000000000000000000003"]
+@00000000000000000000000004 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@00000000000000000000000004", "@0000000000000000000000000b"]
+@00000000000000000000000006 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 12 blocks ["@00000000000000000000000006", "@0000000000000000000000002a"]
+@00000000000000000000000007 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@00000000000000000000000007", "@0000000000000000000000000e"]
+@0000000000000000000000000a gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 4 blocks ["@0000000000000000000000000a", "@00000000000000000000000018"]
+@0000000000000000000000000e gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 1 blocks ["@0000000000000000000000000e", "@00000000000000000000000012"]
+@00000000000000000000000016 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 10 blocks ["@00000000000000000000000016", "@00000000000000000000000035"]
+@0000000000000000000000001c gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@0000000000000000000000001c", "@0000000000000000000000001d"]
+@0000000000000000000000001d gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 4 blocks ["@0000000000000000000000001d", "@0000000000000000000000002a"]
+@0000000000000000000000001f gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 12 blocks ["@0000000000000000000000001f", "@00000000000000000000000043"]
+@00000000000000000000000021 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 3 blocks ["@00000000000000000000000021", "@00000000000000000000000028"]
+@0000000000000000000000002a gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 1 blocks ["@0000000000000000000000002a", "@0000000000000000000000002d"]
+@0000000000000000000000002b gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 4 blocks ["@0000000000000000000000002b", "@00000000000000000000000039"]
+@00000000000000000000000030 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 3 blocks ["@00000000000000000000000030", "@00000000000000000000000037"]
+@00000000000000000000000031 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@00000000000000000000000031", "@00000000000000000000000033"]
+@00000000000000000000000032 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 6 blocks ["@00000000000000000000000032", "@00000000000000000000000043"]
+@00000000000000000000000036 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 5 blocks ["@00000000000000000000000036", "@00000000000000000000000043"]
+@00000000000000000000000038 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 5 blocks ["@00000000000000000000000038", "@00000000000000000000000047"]
+@0000000000000000000000003c gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 3 blocks ["@0000000000000000000000003c", "@00000000000000000000000043"]
+@00000000000000000000000042 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 1 blocks ["@00000000000000000000000042", "@00000000000000000000000044"]
+@00000000000000000000000048 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@00000000000000000000000046", "@00000000000000000000000048"]
+@0000000000000000000000004b gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 7 blocks ["@0000000000000000000000004b", "@0000000000000000000000005e"]
+@0000000000000000000000004c gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 8 blocks ["@0000000000000000000000004c", "@00000000000000000000000064"]
+@00000000000000000000000050 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 9 blocks ["@00000000000000000000000050", "@0000000000000000000000006c"]
+@00000000000000000000000052 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@00000000000000000000000052", "@00000000000000000000000058"]
+@00000000000000000000000057 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 4 blocks ["@00000000000000000000000057", "@00000000000000000000000062"]
+@00000000000000000000000059 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 5 blocks ["@00000000000000000000000059", "@00000000000000000000000069"]
+@0000000000000000000000005a gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 17 blocks ["@0000000000000000000000005a", "@0000000000000000000000008d"]
+@0000000000000000000000005c gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@0000000000000000000000005b", "@0000000000000000000000005c"]
+@0000000000000000000000005e gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 1 blocks ["@0000000000000000000000005e", "@00000000000000000000000062"]
+@00000000000000000000000061 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@00000000000000000000000061", "@00000000000000000000000063"]
+@00000000000000000000000064 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 1 blocks ["@00000000000000000000000064", "@00000000000000000000000069"]
+@00000000000000000000000067 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 4 blocks ["@00000000000000000000000067", "@00000000000000000000000073"]
+@00000000000000000000000069 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 7 blocks ["@00000000000000000000000069", "@0000000000000000000000007d"]
+@0000000000000000000000006a gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@0000000000000000000000006a", "@00000000000000000000000072"]
+@00000000000000000000000071 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 15 blocks ["@00000000000000000000000071", "@0000000000000000000000009e"]
+@00000000000000000000000074 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 4 blocks ["@00000000000000000000000074", "@0000000000000000000000007f"]
+@00000000000000000000000075 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 7 blocks ["@00000000000000000000000075", "@0000000000000000000000008a"]
+@00000000000000000000000076 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 3 blocks ["@00000000000000000000000076", "@0000000000000000000000007f"]
+@00000000000000000000000077 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 13 blocks ["@00000000000000000000000077", "@0000000000000000000000009e"]
+@0000000000000000000000007a gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@00000000000000000000000079", "@0000000000000000000000007a"]
+@0000000000000000000000007b gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@00000000000000000000000079", "@0000000000000000000000007b"]
+@0000000000000000000000007d gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 20 blocks ["@0000000000000000000000007d", "@000000000000000000000000b8"]
+@00000000000000000000000084 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 3 blocks ["@00000000000000000000000084", "@0000000000000000000000008d"]
+@00000000000000000000000086 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 6 blocks ["@00000000000000000000000086", "@00000000000000000000000098"]
+@0000000000000000000000008b gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 6 blocks ["@0000000000000000000000008b", "@0000000000000000000000009e"]
+@0000000000000000000000008c gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@0000000000000000000000008c", "@00000000000000000000000091"]
+@0000000000000000000000008e gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@0000000000000000000000008e", "@00000000000000000000000095"]
+@0000000000000000000000008f gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 19 blocks ["@0000000000000000000000008f", "@000000000000000000000000c7"]
+@00000000000000000000000090 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 6 blocks ["@00000000000000000000000090", "@000000000000000000000000a0"]
+@00000000000000000000000092 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 8 blocks ["@00000000000000000000000092", "@000000000000000000000000ab"]
+@00000000000000000000000093 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@00000000000000000000000093", "@00000000000000000000000098"]
+@0000000000000000000000009b gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@0000000000000000000000009b", "@000000000000000000000000a0"]
+@0000000000000000000000009f gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 6 blocks ["@0000000000000000000000009f", "@000000000000000000000000af"]
+@000000000000000000000000a4 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 16 blocks ["@000000000000000000000000a4", "@000000000000000000000000d3"]
+@000000000000000000000000a9 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@000000000000000000000000a9", "@000000000000000000000000af"]
+@000000000000000000000000ad gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 8 blocks ["@000000000000000000000000ad", "@000000000000000000000000c4"]
+@000000000000000000000000b2 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 7 blocks ["@000000000000000000000000b2", "@000000000000000000000000c9"]
+@000000000000000000000000b9 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 4 blocks ["@000000000000000000000000b9", "@000000000000000000000000c4"]
+@000000000000000000000000ba gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 10 blocks ["@000000000000000000000000ba", "@000000000000000000000000d8"]
+@000000000000000000000000bd gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@000000000000000000000000bb", "@000000000000000000000000bd"]
+@000000000000000000000000bf gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 3 blocks ["@000000000000000000000000bf", "@000000000000000000000000c7"]
+@000000000000000000000000c0 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 8 blocks ["@000000000000000000000000c0", "@000000000000000000000000d8"]
+@000000000000000000000000c3 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 6 blocks ["@000000000000000000000000c3", "@000000000000000000000000d4"]
+@000000000000000000000000c5 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 6 blocks ["@000000000000000000000000c5", "@000000000000000000000000d8"]
+@000000000000000000000000c6 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@000000000000000000000000c5", "@000000000000000000000000c6"]
+@000000000000000000000000c9 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 5 blocks ["@000000000000000000000000c9", "@000000000000000000000000d7"]
+@000000000000000000000000ca gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@000000000000000000000000ca", "@000000000000000000000000cb"]
+@000000000000000000000000cc gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@000000000000000000000000ca", "@000000000000000000000000cc"]
+@000000000000000000000000cd gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 1 blocks ["@000000000000000000000000cd", "@000000000000000000000000d1"]
+@000000000000000000000000d2 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@000000000000000000000000d2", "@000000000000000000000000d8"]
+@000000000000000000000000d5 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 1 blocks ["@000000000000000000000000d5", "@000000000000000000000000d8"]
+@01 gas.funder 0.5500 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 3 addresses with gas ["@00000000000000000000000067", "@00000000000000000000000093", "@000000000000000000000000c3"]
+@02 behavior.fan_out 0.5500 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } sent to 11 distinct addresses ["@00000000000000000000000025", "@00000000000000000000000038", "@0000000000000000000000003c", "@00000000000000000000000040", "@00000000000000000000000050", "@00000000000000000000000058", "@0000000000000000000000005f", "@00000000000000000000000070", "@00000000000000000000000074", "@00000000000000000000000078", "@00000000000000000000000081", "@00000000000000000000000085", "@000000000000000000000000b0", "@000000000000000000000000c6"]
+@02 gas.funder 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 4 addresses with gas ["@00000000000000000000000038", "@0000000000000000000000003c", "@00000000000000000000000050", "@000000000000000000000000c6"]
+@04 behavior.fan_out 0.5000 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } sent to 10 distinct addresses ["@00000000000000000000000010", "@0000000000000000000000002a", "@0000000000000000000000002c", "@00000000000000000000000031", "@00000000000000000000000036", "@00000000000000000000000046", "@0000000000000000000000004c", "@00000000000000000000000064", "@00000000000000000000000072", "@0000000000000000000000007b", "@0000000000000000000000007f", "@00000000000000000000000083", "@00000000000000000000000098", "@0000000000000000000000009a", "@000000000000000000000000a2", "@000000000000000000000000a6", "@000000000000000000000000c5", "@000000000000000000000000d9", "@000000000000000000000000dc"]
+@04 gas.funder 0.5500 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 3 addresses with gas ["@00000000000000000000000031", "@00000000000000000000000036", "@0000000000000000000000007b"]
+@05 gas.funder 0.5500 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 3 addresses with gas ["@0000000000000000000000000a", "@0000000000000000000000006a", "@000000000000000000000000ba"]
+@06 behavior.fan_in 0.5000 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } received from 10 distinct addresses ["@00000000000000000000000012", "@0000000000000000000000001f", "@00000000000000000000000032", "@00000000000000000000000036", "@0000000000000000000000003c", "@0000000000000000000000005c", "@00000000000000000000000066", "@00000000000000000000000069", "@0000000000000000000000007d", "@00000000000000000000000082", "@0000000000000000000000008a", "@000000000000000000000000c3", "@000000000000000000000000db"]
+@06 gas.funder 0.5500 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 3 addresses with gas ["@00000000000000000000000048", "@00000000000000000000000090", "@000000000000000000000000ad", "@000000000000000000000000bf"]
+@07 behavior.fan_out 0.5500 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } sent to 11 distinct addresses ["@00000000000000000000000009", "@0000000000000000000000002d", "@00000000000000000000000030", "@00000000000000000000000034", "@00000000000000000000000051", "@0000000000000000000000005c", "@00000000000000000000000062", "@00000000000000000000000065", "@00000000000000000000000073", "@00000000000000000000000082", "@0000000000000000000000008e", "@00000000000000000000000096", "@0000000000000000000000009c", "@000000000000000000000000aa", "@000000000000000000000000b2", "@000000000000000000000000c1", "@000000000000000000000000ca", "@000000000000000000000000d1", "@000000000000000000000000d5"]
+@0a gas.funder 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 4 addresses with gas ["@0000000000000000000000002b", "@00000000000000000000000071", "@00000000000000000000000077", "@0000000000000000000000009f", "@000000000000000000000000c0", "@000000000000000000000000cc", "@000000000000000000000000d2"]
+@0b behavior.fan_in 0.5000 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } received from 10 distinct addresses ["@00000000000000000000000002", "@0000000000000000000000000b", "@0000000000000000000000001a", "@0000000000000000000000004e", "@0000000000000000000000005a", "@00000000000000000000000065", "@0000000000000000000000006e", "@00000000000000000000000072", "@00000000000000000000000084", "@00000000000000000000000087", "@00000000000000000000000090", "@0000000000000000000000009b", "@000000000000000000000000ad", "@000000000000000000000000b9", "@000000000000000000000000d1"]
+@0b behavior.fan_out 0.5000 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } sent to 10 distinct addresses ["@00000000000000000000000004", "@00000000000000000000000020", "@00000000000000000000000023", "@00000000000000000000000032", "@00000000000000000000000059", "@0000000000000000000000005a", "@00000000000000000000000061", "@00000000000000000000000084", "@0000000000000000000000008d", "@0000000000000000000000008f", "@000000000000000000000000a4", "@000000000000000000000000b5", "@000000000000000000000000c4", "@000000000000000000000000d6"]
+@0b gas.funder 0.7000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 6 addresses with gas ["@00000000000000000000000032", "@00000000000000000000000059", "@00000000000000000000000061", "@00000000000000000000000084", "@0000000000000000000000008f", "@000000000000000000000000a4"]
+@0d gas.funder 0.5500 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 3 addresses with gas ["@00000000000000000000000006", "@00000000000000000000000052", "@000000000000000000000000cd"]
+@e4 behavior.fan_in 0.7000 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } received from 14 distinct addresses ["@0000000000000000000000000b", "@0000000000000000000000000e", "@00000000000000000000000014", "@00000000000000000000000015", "@00000000000000000000000016", "@00000000000000000000000019", "@0000000000000000000000001c", "@00000000000000000000000025", "@00000000000000000000000026", "@00000000000000000000000028", "@0000000000000000000000002d", "@00000000000000000000000034", "@00000000000000000000000044", "@00000000000000000000000045", "@00000000000000000000000047", "@00000000000000000000000051", "@00000000000000000000000054", "@00000000000000000000000058", "@0000000000000000000000005a", "@00000000000000000000000060", "@00000000000000000000000063", "@0000000000000000000000006b", "@00000000000000000000000072", "@00000000000000000000000078", "@0000000000000000000000007d", "@0000000000000000000000007f", "@0000000000000000000000008c", "@0000000000000000000000008d", "@00000000000000000000000091", "@00000000000000000000000092", "@00000000000000000000000094", "@00000000000000000000000095"]
+@e4 behavior.fan_out 0.6500 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } sent to 13 distinct addresses ["@0000000000000000000000000b", "@0000000000000000000000000e", "@00000000000000000000000014", "@00000000000000000000000015", "@00000000000000000000000016", "@00000000000000000000000019", "@0000000000000000000000001c", "@00000000000000000000000025", "@00000000000000000000000026", "@00000000000000000000000028", "@0000000000000000000000002d", "@00000000000000000000000034", "@00000000000000000000000044", "@00000000000000000000000045", "@00000000000000000000000047", "@00000000000000000000000051", "@00000000000000000000000054", "@00000000000000000000000058", "@0000000000000000000000005a", "@00000000000000000000000060", "@00000000000000000000000063", "@0000000000000000000000006b", "@00000000000000000000000072", "@00000000000000000000000078", "@0000000000000000000000007d", "@0000000000000000000000007f", "@0000000000000000000000008c", "@0000000000000000000000008d", "@00000000000000000000000091", "@00000000000000000000000092", "@00000000000000000000000094", "@00000000000000000000000095"]
+@e4 entity.dex 0.7000 TagSource { kind: Heuristic, name: "label_keywords", version: 2 } label "Uniswap V2 pool" from pool_registry.uniswap_v2 mentions "uniswap" []
+@e5 behavior.fan_in 0.5500 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } received from 11 distinct addresses ["@00000000000000000000000002", "@00000000000000000000000004", "@0000000000000000000000000e", "@0000000000000000000000000e", "@00000000000000000000000016", "@00000000000000000000000016", "@0000000000000000000000001c", "@0000000000000000000000001c", "@0000000000000000000000001d", "@0000000000000000000000001f", "@00000000000000000000000021", "@00000000000000000000000025", "@00000000000000000000000028", "@0000000000000000000000002a", "@00000000000000000000000042", "@00000000000000000000000044", "@00000000000000000000000045", "@0000000000000000000000004b", "@0000000000000000000000004c", "@00000000000000000000000057", "@00000000000000000000000058", "@0000000000000000000000005a", "@0000000000000000000000005a", "@0000000000000000000000005e", "@00000000000000000000000064", "@00000000000000000000000069", "@00000000000000000000000074", "@00000000000000000000000075", "@00000000000000000000000076", "@0000000000000000000000007a", "@0000000000000000000000007d", "@0000000000000000000000007d"]
+@e5 behavior.fan_out 0.6000 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } sent to 12 distinct addresses ["@00000000000000000000000002", "@00000000000000000000000002", "@00000000000000000000000004", "@00000000000000000000000004", "@0000000000000000000000000e", "@00000000000000000000000016", "@0000000000000000000000001c", "@0000000000000000000000001d", "@0000000000000000000000001d", "@0000000000000000000000001f", "@0000000000000000000000001f", "@00000000000000000000000021", "@00000000000000000000000021", "@0000000000000000000000002a", "@0000000000000000000000002a", "@00000000000000000000000042", "@00000000000000000000000042", "@0000000000000000000000004b", "@0000000000000000000000004b", "@0000000000000000000000004c", "@0000000000000000000000004c", "@00000000000000000000000057", "@00000000000000000000000057", "@0000000000000000000000005a", "@0000000000000000000000005e", "@0000000000000000000000005e", "@00000000000000000000000064", "@00000000000000000000000064", "@00000000000000000000000069", "@00000000000000000000000069", "@00000000000000000000000074", "@00000000000000000000000074"]
+@e5 gas.funder 0.9500 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 11 addresses with gas ["@00000000000000000000000002", "@00000000000000000000000004", "@0000000000000000000000000e", "@00000000000000000000000016", "@0000000000000000000000001c", "@0000000000000000000000001d", "@0000000000000000000000001f", "@00000000000000000000000021", "@0000000000000000000000002a", "@00000000000000000000000042", "@0000000000000000000000004b", "@0000000000000000000000004c", "@00000000000000000000000057", "@0000000000000000000000005a", "@0000000000000000000000005e", "@00000000000000000000000064", "@00000000000000000000000069", "@00000000000000000000000074", "@00000000000000000000000075", "@00000000000000000000000076", "@0000000000000000000000007a", "@0000000000000000000000007d", "@0000000000000000000000008b", "@0000000000000000000000008c", "@0000000000000000000000008e", "@00000000000000000000000092", "@000000000000000000000000b2", "@000000000000000000000000c5", "@000000000000000000000000c9", "@000000000000000000000000ca", "@000000000000000000000000d5"]
+@e6 behavior.fan_in 0.5500 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } received from 11 distinct addresses ["@00000000000000000000000001", "@00000000000000000000000002", "@00000000000000000000000004", "@00000000000000000000000005", "@0000000000000000000000000c", "@00000000000000000000000010", "@0000000000000000000000001d", "@0000000000000000000000001f", "@00000000000000000000000021", "@00000000000000000000000029", "@0000000000000000000000002a", "@0000000000000000000000002c", "@00000000000000000000000040", "@00000000000000000000000042", "@00000000000000000000000049", "@0000000000000000000000004b", "@0000000000000000000000004c", "@00000000000000000000000056", "@00000000000000000000000057", "@0000000000000000000000005d", "@0000000000000000000000005e", "@00000000000000000000000064", "@00000000000000000000000069", "@0000000000000000000000006d", "@00000000000000000000000074", "@00000000000000000000000075", "@00000000000000000000000076", "@0000000000000000000000007a", "@0000000000000000000000008b", "@0000000000000000000000008e", "@0000000000000000000000009c", "@000000000000000000000000a2"]
+# blocks
+truncated false
+## nodes 26
+@01 depth=0 root=false expanded=false labels=[]
+@02 depth=0 root=false expanded=false labels=[]
+@03 depth=0 root=false expanded=false labels=[]
+@04 depth=0 root=false expanded=false labels=[]
+@05 depth=0 root=false expanded=false labels=[]
+@06 depth=0 root=false expanded=false labels=[]
+@07 depth=0 root=false expanded=false labels=[]
+@08 depth=0 root=false expanded=false labels=[]
+@09 depth=0 root=false expanded=false labels=[]
+@0a depth=0 root=false expanded=false labels=[]
+@0b depth=0 root=false expanded=false labels=[]
+@0c depth=0 root=false expanded=false labels=[]
+@0d depth=0 root=false expanded=false labels=[]
+@0e depth=0 root=false expanded=false labels=[]
+@a0 depth=0 root=false expanded=false labels=[]
+@a1 depth=0 root=false expanded=false labels=[]
+@a3 depth=0 root=false expanded=false labels=[]
+@a4 depth=0 root=false expanded=false labels=[]
+@a6 depth=0 root=false expanded=false labels=[]
+@a7 depth=0 root=false expanded=false labels=[]
+@e1 depth=0 root=false expanded=false labels=[]
+@e2 depth=0 root=false expanded=false labels=[]
+@e3 depth=0 root=false expanded=false labels=[]
+@e4 depth=0 root=false expanded=false labels=["Uniswap V2 pool"]
+@e5 depth=0 root=false expanded=false labels=[]
+@e6 depth=0 root=false expanded=false labels=[]
+## edges 440
+1000 1700012000 0x1/0 @05 -> @e6 native 65700 ok=true unknown=false
+1000 1700012000 0x2/0 @0c -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1000 1700012000 0x2/1 @0c -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1000 1700012000 0x2/2 @0c -> @e5 native 95390 ok=true unknown=false
+1000 1700012000 0x2/3 @e5 -> @0b native inner 47695 ok=true unknown=false
+1000 1700012000 0x2/4 @e5 -> @e6 native inner 47695 ok=true unknown=false
+1000 1700012000 0x3/0 @0b -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1001 1700012012 0x4/0 @0b -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1001 1700012012 0x4/1 @0b -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1001 1700012012 0x4/2 @0b -> @e5 native 20063 ok=true unknown=false
+1001 1700012012 0x4/3 @e5 -> @0a native inner 10031 ok=true unknown=false
+1001 1700012012 0x4/4 @e5 -> @e6 native inner 10032 ok=true unknown=false
+1001 1700012012 0x5/0 @05 -> @e6 native 72862 ok=true unknown=false
+1001 1700012012 0x6/0 @0d -> @04 native 13659 ok=true unknown=false
+1002 1700012024 0x7/0 @0e -> @0c native 75367 ok=true unknown=false
+1002 1700012024 0x8/0 @06 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1002 1700012024 0x8/1 @06 -> @e1 native 53194 ok=true unknown=true
+1002 1700012024 0x9/0 @07 -> @01 token @e2 27599 via @e2 ok=true unknown=false
+1003 1700012036 0xa/0 @05 -> @08 native 84009 ok=true unknown=false
+1003 1700012036 0xb/0 @0a -> @e4 token @e2 16907 via @e5 ok=true unknown=true settled @0a @e2 16907 to @e1 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 72505)]
+1003 1700012036 0xb/1 @e4 -> @0b token @e1 72505 via @e5 ok=true unknown=true settled @0a @e2 16907 to @e1 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 72505)]
+1003 1700012036 0xb/2 @0a -> @e4 swap @e2 16907 to @e1 72505 ok=true unknown=true settled @0a @e2 16907 to @e1 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 72505)]
+1003 1700012036 0xc/0 @0e -> @e6 native 89073 ok=true unknown=false
+1004 1700012048 0xd/0 @09 -> @a7 deployment ok=true unknown=false
+1004 1700012048 0xe/0 @0c -> @e4 token @e2 66903 via @e5 ok=true unknown=false settled @0c @e2 66903 to @00 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 18945)]
+1004 1700012048 0xe/1 @e4 -> @e5 token @e1 18945 via @e5 ok=true unknown=false settled @0c @e2 66903 to @00 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 18945)]
+1004 1700012048 0xe/2 @0c -> @e4 swap @e2 66903 to @e1 18945 ok=true unknown=false settled @0c @e2 66903 to @00 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 18945)]
+1004 1700012048 0xe/3 @e1 -> @e5 native inner 18945 ok=true unknown=false settled @0c @e2 66903 to @00 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 18945)]
+1004 1700012048 0xe/4 @e5 -> @0c native inner 18945 ok=true unknown=false settled @0c @e2 66903 to @00 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 18945)]
+1004 1700012048 0xf/0 @06 -> @a7 deployment ok=true unknown=false
+1005 1700012060 0x10/0 @04 -> @e6 native 62015 ok=true unknown=false
+1005 1700012060 0x11/0 @01 -> @e3 call Some([169, 5, 156, 187]) ok=false unknown=false
+1005 1700012060 0x12/0 @0c -> @06 token @e2 84507 via @e2 ok=true unknown=false
+1006 1700012072 0x13/0 @0d -> @e6 native 64388 ok=false unknown=false
+1006 1700012072 0x14/0 @01 -> @e4 token @e2 89371 via @e5 ok=true unknown=true settled @01 @e2 89371 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 24945)]
+1006 1700012072 0x14/1 @e4 -> @03 token @e1 24945 via @e5 ok=true unknown=true settled @01 @e2 89371 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 24945)]
+1006 1700012072 0x14/2 @01 -> @e4 swap @e2 89371 to @e1 24945 ok=true unknown=true settled @01 @e2 89371 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 24945)]
+1006 1700012072 0x15/0 @01 -> @e4 token @e2 37400 via @e5 ok=true unknown=true settled @01 @e2 37400 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 93039)]
+1006 1700012072 0x15/1 @e4 -> @01 token @e1 93039 via @e5 ok=true unknown=true settled @01 @e2 37400 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 93039)]
+1006 1700012072 0x15/2 @01 -> @e4 swap @e2 37400 to @e1 93039 ok=true unknown=true settled @01 @e2 37400 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 93039)]
+1007 1700012084 0x16/0 @09 -> @e4 token @e2 53260 via @e5 ok=true unknown=false settled @09 @e2 53260 to @00 [(EthAddress("0909090909090909090909090909090909090909"), 32486)]
+1007 1700012084 0x16/1 @e4 -> @e5 token @e1 32486 via @e5 ok=true unknown=false settled @09 @e2 53260 to @00 [(EthAddress("0909090909090909090909090909090909090909"), 32486)]
+1007 1700012084 0x16/2 @09 -> @e4 swap @e2 53260 to @e1 32486 ok=true unknown=false settled @09 @e2 53260 to @00 [(EthAddress("0909090909090909090909090909090909090909"), 32486)]
+1007 1700012084 0x16/3 @e1 -> @e5 native inner 32486 ok=true unknown=false settled @09 @e2 53260 to @00 [(EthAddress("0909090909090909090909090909090909090909"), 32486)]
+1007 1700012084 0x16/4 @e5 -> @09 native inner 32486 ok=true unknown=false settled @09 @e2 53260 to @00 [(EthAddress("0909090909090909090909090909090909090909"), 32486)]
+1007 1700012084 0x17/0 @0e -> @a4 deployment ok=false unknown=false
+1007 1700012084 0x18/0 @08 -> @e5 call Some([222, 173, 190, 239]) ok=false unknown=false
+1008 1700012096 0x19/0 @0a -> @e4 token @e2 16450 via @e5 ok=true unknown=true settled @0a @e2 16450 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 15767)]
+1008 1700012096 0x19/1 @e4 -> @08 token @e1 15767 via @e5 ok=true unknown=true settled @0a @e2 16450 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 15767)]
+1008 1700012096 0x19/2 @0a -> @e4 swap @e2 16450 to @e1 15767 ok=true unknown=true settled @0a @e2 16450 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 15767)]
+1008 1700012096 0x1a/0 @03 -> @0b token @e2 98958 via @e2 ok=true unknown=false
+1008 1700012096 0x1b/0 @0e -> @0c token @e2 72025 via @e2 ok=true unknown=false
+1009 1700012108 0x1c/0 @05 -> @e4 token @e2 14100 via @e5 ok=true unknown=false settled @05 @e2 14100 to @00 [(EthAddress("0505050505050505050505050505050505050505"), 11080)]
+1009 1700012108 0x1c/1 @e4 -> @e5 token @e1 11080 via @e5 ok=true unknown=false settled @05 @e2 14100 to @00 [(EthAddress("0505050505050505050505050505050505050505"), 11080)]
+1009 1700012108 0x1c/2 @05 -> @e4 swap @e2 14100 to @e1 11080 ok=true unknown=false settled @05 @e2 14100 to @00 [(EthAddress("0505050505050505050505050505050505050505"), 11080)]
+1009 1700012108 0x1c/3 @e1 -> @e5 native inner 11080 ok=true unknown=false settled @05 @e2 14100 to @00 [(EthAddress("0505050505050505050505050505050505050505"), 11080)]
+1009 1700012108 0x1c/4 @e5 -> @05 native inner 11080 ok=true unknown=false settled @05 @e2 14100 to @00 [(EthAddress("0505050505050505050505050505050505050505"), 11080)]
+1009 1700012108 0x1d/0 @05 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1009 1700012108 0x1d/1 @05 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1009 1700012108 0x1d/2 @05 -> @e5 native 14260 ok=true unknown=false
+1009 1700012108 0x1d/3 @e5 -> @04 native inner 7130 ok=true unknown=false
+1009 1700012108 0x1d/4 @e5 -> @e6 native inner 7130 ok=true unknown=false
+1009 1700012108 0x1e/0 @06 -> @a7 deployment ok=true unknown=false
+1010 1700012120 0x1f/0 @0d -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1010 1700012120 0x1f/1 @0d -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1010 1700012120 0x1f/2 @0d -> @e5 native 15827 ok=true unknown=false
+1010 1700012120 0x1f/3 @e5 -> @06 native inner 7913 ok=true unknown=false
+1010 1700012120 0x1f/4 @e5 -> @e6 native inner 7914 ok=true unknown=false
+1010 1700012120 0x20/0 @0b -> @0a token @e3 92508 via @e3 ok=true unknown=false
+1010 1700012120 0x21/0 @0c -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1010 1700012120 0x21/1 @0c -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1010 1700012120 0x21/2 @0c -> @e5 native 98177 ok=true unknown=false
+1010 1700012120 0x21/3 @e5 -> @0c native inner 49088 ok=true unknown=false
+1010 1700012120 0x21/4 @e5 -> @e6 native inner 49089 ok=true unknown=false
+1011 1700012132 0x22/0 @03 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1011 1700012132 0x22/1 @03 -> @e1 native 66101 ok=true unknown=true
+1011 1700012132 0x23/0 @0b -> @07 token @e3 22268 via @e3 ok=true unknown=false
+1011 1700012132 0x24/0 @0a -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1011 1700012132 0x24/1 @0a -> @e1 native 20833 ok=true unknown=true
+1012 1700012144 0x25/0 @02 -> @e4 token @e2 22203 via @e5 ok=true unknown=true
+1012 1700012144 0x25/1 @e4 -> @e5 token @e1 72079 via @e5 ok=true unknown=true
+1012 1700012144 0x25/2 @02 -> @e4 swap @e2 22203 to @e1 72079 ok=true unknown=true
+1012 1700012144 0x26/0 @03 -> @e4 token @e2 25425 via @e5 ok=true unknown=true settled @03 @e2 25425 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 15432)]
+1012 1700012144 0x26/1 @e4 -> @01 token @e1 15432 via @e5 ok=true unknown=true settled @03 @e2 25425 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 15432)]
+1012 1700012144 0x26/2 @03 -> @e4 swap @e2 25425 to @e1 15432 ok=true unknown=true settled @03 @e2 25425 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 15432)]
+1012 1700012144 0x27/0 @0d -> @02 token @e3 73141 via @e3 ok=true unknown=false
+1013 1700012156 0x28/0 @0c -> @e4 token @e2 74839 via @e5 ok=true unknown=true
+1013 1700012156 0x28/1 @e4 -> @e5 token @e1 15649 via @e5 ok=true unknown=true
+1013 1700012156 0x28/2 @0c -> @e4 swap @e2 74839 to @e1 15649 ok=true unknown=true
+1013 1700012156 0x29/0 @06 -> @e6 native 80407 ok=true unknown=false
+1013 1700012156 0x2a/0 @04 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1013 1700012156 0x2a/1 @04 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1013 1700012156 0x2a/2 @04 -> @e5 native 52907 ok=true unknown=false
+1013 1700012156 0x2a/3 @e5 -> @07 native inner 26453 ok=true unknown=false
+1013 1700012156 0x2a/4 @e5 -> @e6 native inner 26454 ok=true unknown=false
+1014 1700012168 0x2b/0 @0a -> @01 native 32568 ok=true unknown=false
+1014 1700012168 0x2c/0 @04 -> @e6 native 75892 ok=true unknown=false
+1014 1700012168 0x2d/0 @07 -> @e4 token @e2 20573 via @e5 ok=true unknown=true settled @07 @e2 20573 to @e1 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 84185)]
+1014 1700012168 0x2d/1 @e4 -> @0c token @e1 84185 via @e5 ok=true unknown=true settled @07 @e2 20573 to @e1 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 84185)]
+1014 1700012168 0x2d/2 @07 -> @e4 swap @e2 20573 to @e1 84185 ok=true unknown=true settled @07 @e2 20573 to @e1 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 84185)]
+1015 1700012180 0x2e/0 @0c -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1015 1700012180 0x2f/0 @0a -> @07 token @e2 33517 via @e2 ok=true unknown=false
+1015 1700012180 0x30/0 @07 -> @0d native 80464 ok=true unknown=false
+1016 1700012192 0x31/0 @04 -> @0a native 13716 ok=true unknown=false
+1016 1700012192 0x32/0 @0b -> @06 native 10906 ok=true unknown=false
+1016 1700012192 0x33/0 @0a -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1016 1700012192 0x33/1 @0a -> @e1 native 73695 ok=true unknown=true
+1017 1700012204 0x34/0 @07 -> @e4 token @e2 94972 via @e5 ok=true unknown=true settled @07 @e2 94972 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 33845)]
+1017 1700012204 0x34/1 @e4 -> @02 token @e1 33845 via @e5 ok=true unknown=true settled @07 @e2 94972 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 33845)]
+1017 1700012204 0x34/2 @07 -> @e4 swap @e2 94972 to @e1 33845 ok=true unknown=true settled @07 @e2 94972 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 33845)]
+1017 1700012204 0x35/0 @09 -> @0d token @e3 80551 via @e3 ok=true unknown=false
+1017 1700012204 0x36/0 @04 -> @06 native 71477 ok=true unknown=false
+1018 1700012216 0x37/0 @0d -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1018 1700012216 0x37/1 @0d -> @e1 native 26194 ok=true unknown=true
+1018 1700012216 0x38/0 @02 -> @05 native 95739 ok=true unknown=false
+1018 1700012216 0x39/0 @01 -> @e3 call Some([169, 5, 156, 187]) ok=false unknown=false
+1019 1700012228 0x3a/0 @0c -> @07 token @e2 59142 via @e2 ok=true unknown=false
+1019 1700012228 0x3b/0 @09 -> @07 token @e3 76651 via @e3 ok=true unknown=false
+1019 1700012228 0x3c/0 @02 -> @06 native 31516 ok=true unknown=false
+1020 1700012240 0x3d/0 @0e -> @02 native 70231 ok=false unknown=false
+1020 1700012240 0x3e/0 @0a -> @03 token @e2 45008 via @e2 ok=true unknown=false
+1020 1700012240 0x3f/0 @08 -> @07 token @e3 87318 via @e3 ok=true unknown=false
+1021 1700012252 0x40/0 @02 -> @e6 native 64327 ok=true unknown=false
+1021 1700012252 0x41/0 @01 -> @a1 deployment ok=true unknown=false
+1021 1700012252 0x42/0 @0c -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1021 1700012252 0x42/1 @0c -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1021 1700012252 0x42/2 @0c -> @e5 native 92660 ok=true unknown=false
+1021 1700012252 0x42/3 @e5 -> @0c native inner 46330 ok=true unknown=false
+1021 1700012252 0x42/4 @e5 -> @e6 native inner 46330 ok=true unknown=false
+1022 1700012264 0x43/0 @06 -> @0d token @e3 64081 via @e3 ok=true unknown=false
+1022 1700012264 0x44/0 @0c -> @e4 token @e2 37789 via @e5 ok=true unknown=true
+1022 1700012264 0x44/1 @e4 -> @e5 token @e1 36537 via @e5 ok=true unknown=true
+1022 1700012264 0x44/2 @0c -> @e4 swap @e2 37789 to @e1 36537 ok=true unknown=true
+1022 1700012264 0x45/0 @09 -> @e4 token @e2 29092 via @e5 ok=true unknown=true
+1022 1700012264 0x45/1 @e4 -> @e5 token @e1 50454 via @e5 ok=true unknown=true
+1022 1700012264 0x45/2 @09 -> @e4 swap @e2 29092 to @e1 50454 ok=true unknown=true
+1023 1700012276 0x46/0 @04 -> @02 token @e3 57573 via @e3 ok=true unknown=false
+1023 1700012276 0x47/0 @05 -> @e4 token @e2 79708 via @e5 ok=true unknown=true settled @05 @e2 79708 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 98836)]
+1023 1700012276 0x47/1 @e4 -> @05 token @e1 98836 via @e5 ok=true unknown=true settled @05 @e2 79708 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 98836)]
+1023 1700012276 0x47/2 @05 -> @e4 swap @e2 79708 to @e1 98836 ok=true unknown=true settled @05 @e2 79708 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 98836)]
+1023 1700012276 0x48/0 @06 -> @04 native 96535 ok=true unknown=false
+1024 1700012288 0x49/0 @03 -> @e6 native 82111 ok=true unknown=false
+1024 1700012288 0x4a/0 @01 -> @05 token @e2 55074 via @e2 ok=true unknown=false
+1024 1700012288 0x4b/0 @0a -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1024 1700012288 0x4b/1 @0a -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1024 1700012288 0x4b/2 @0a -> @e5 native 56488 ok=true unknown=false
+1024 1700012288 0x4b/3 @e5 -> @03 native inner 28244 ok=true unknown=false
+1024 1700012288 0x4b/4 @e5 -> @e6 native inner 28244 ok=true unknown=false
+1025 1700012300 0x4c/0 @04 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1025 1700012300 0x4c/1 @04 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1025 1700012300 0x4c/2 @04 -> @e5 native 47391 ok=true unknown=false
+1025 1700012300 0x4c/3 @e5 -> @04 native inner 23695 ok=true unknown=false
+1025 1700012300 0x4c/4 @e5 -> @e6 native inner 23696 ok=true unknown=false
+1025 1700012300 0x4d/0 @06 -> @0d token @e2 89153 via @e2 ok=true unknown=false
+1025 1700012300 0x4e/0 @0d -> @0b token @e2 96671 via @e2 ok=true unknown=false
+1026 1700012312 0x4f/0 @0b -> @a0 deployment ok=true unknown=false
+1026 1700012312 0x50/0 @02 -> @01 native 30307 ok=true unknown=false
+1026 1700012312 0x51/0 @07 -> @e4 token @e2 17488 via @e5 ok=true unknown=true settled @07 @e2 17488 to @e1 [(EthAddress("0909090909090909090909090909090909090909"), 41090)]
+1026 1700012312 0x51/1 @e4 -> @09 token @e1 41090 via @e5 ok=true unknown=true settled @07 @e2 17488 to @e1 [(EthAddress("0909090909090909090909090909090909090909"), 41090)]
+1026 1700012312 0x51/2 @07 -> @e4 swap @e2 17488 to @e1 41090 ok=true unknown=true settled @07 @e2 17488 to @e1 [(EthAddress("0909090909090909090909090909090909090909"), 41090)]
+1027 1700012324 0x52/0 @0d -> @02 native 31731 ok=true unknown=false
+1027 1700012324 0x53/0 @08 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1027 1700012324 0x54/0 @0a -> @e4 token @e2 10512 via @e5 ok=true unknown=true settled @0a @e2 10512 to @e1 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 12397)]
+1027 1700012324 0x54/1 @e4 -> @0c token @e1 12397 via @e5 ok=true unknown=true settled @0a @e2 10512 to @e1 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 12397)]
+1027 1700012324 0x54/2 @0a -> @e4 swap @e2 10512 to @e1 12397 ok=true unknown=true settled @0a @e2 10512 to @e1 [(EthAddress("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"), 12397)]
+1028 1700012336 0x55/0 @08 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1028 1700012336 0x55/1 @08 -> @e1 native 79138 ok=true unknown=true
+1028 1700012336 0x56/0 @01 -> @e6 native 29589 ok=true unknown=false
+1028 1700012336 0x57/0 @0c -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1028 1700012336 0x57/1 @0c -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1028 1700012336 0x57/2 @0c -> @e5 native 87489 ok=true unknown=false
+1028 1700012336 0x57/3 @e5 -> @07 native inner 43744 ok=true unknown=false
+1028 1700012336 0x57/4 @e5 -> @e6 native inner 43745 ok=true unknown=false
+1029 1700012348 0x58/0 @02 -> @e4 token @e2 58444 via @e5 ok=true unknown=true
+1029 1700012348 0x58/1 @e4 -> @e5 token @e1 67658 via @e5 ok=true unknown=true
+1029 1700012348 0x58/2 @02 -> @e4 swap @e2 58444 to @e1 67658 ok=true unknown=true
+1029 1700012348 0x59/0 @0b -> @0c native 49889 ok=true unknown=false
+1029 1700012348 0x5a/0 @0b -> @e4 token @e2 72949 via @e5 ok=true unknown=false settled @0b @e2 72949 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 52051)]
+1029 1700012348 0x5a/1 @e4 -> @e5 token @e1 52051 via @e5 ok=true unknown=false settled @0b @e2 72949 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 52051)]
+1029 1700012348 0x5a/2 @0b -> @e4 swap @e2 72949 to @e1 52051 ok=true unknown=false settled @0b @e2 72949 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 52051)]
+1029 1700012348 0x5a/3 @e1 -> @e5 native inner 52051 ok=true unknown=false settled @0b @e2 72949 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 52051)]
+1029 1700012348 0x5a/4 @e5 -> @0b native inner 52051 ok=true unknown=false settled @0b @e2 72949 to @00 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 52051)]
+1030 1700012360 0x5b/0 @06 -> @09 token @e3 46295 via @e3 ok=true unknown=false
+1030 1700012360 0x5c/0 @07 -> @06 native 25930 ok=true unknown=false
+1030 1700012360 0x5d/0 @0d -> @e6 native 80938 ok=true unknown=false
+1031 1700012372 0x5e/0 @03 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1031 1700012372 0x5e/1 @03 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1031 1700012372 0x5e/2 @03 -> @e5 native 99444 ok=true unknown=false
+1031 1700012372 0x5e/3 @e5 -> @07 native inner 49722 ok=true unknown=false
+1031 1700012372 0x5e/4 @e5 -> @e6 native inner 49722 ok=true unknown=false
+1031 1700012372 0x5f/0 @02 -> @03 token @e2 24810 via @e2 ok=true unknown=false
+1031 1700012372 0x60/0 @0a -> @e4 token @e2 41125 via @e5 ok=true unknown=true settled @0a @e2 41125 to @e1 [(EthAddress("0707070707070707070707070707070707070707"), 64964)]
+1031 1700012372 0x60/1 @e4 -> @07 token @e1 64964 via @e5 ok=true unknown=true settled @0a @e2 41125 to @e1 [(EthAddress("0707070707070707070707070707070707070707"), 64964)]
+1031 1700012372 0x60/2 @0a -> @e4 swap @e2 41125 to @e1 64964 ok=true unknown=true settled @0a @e2 41125 to @e1 [(EthAddress("0707070707070707070707070707070707070707"), 64964)]
+1032 1700012384 0x61/0 @0b -> @05 native 50813 ok=true unknown=false
+1032 1700012384 0x62/0 @07 -> @0a token @e3 85678 via @e3 ok=true unknown=false
+1032 1700012384 0x63/0 @05 -> @e4 token @e2 70579 via @e5 ok=true unknown=true settled @05 @e2 70579 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 45317)]
+1032 1700012384 0x63/1 @e4 -> @01 token @e1 45317 via @e5 ok=true unknown=true settled @05 @e2 70579 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 45317)]
+1032 1700012384 0x63/2 @05 -> @e4 swap @e2 70579 to @e1 45317 ok=true unknown=true settled @05 @e2 70579 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 45317)]
+1033 1700012396 0x64/0 @04 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1033 1700012396 0x64/1 @04 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1033 1700012396 0x64/2 @04 -> @e5 native 98346 ok=true unknown=false
+1033 1700012396 0x64/3 @e5 -> @0c native inner 49173 ok=true unknown=false
+1033 1700012396 0x64/4 @e5 -> @e6 native inner 49173 ok=true unknown=false
+1033 1700012396 0x65/0 @07 -> @0b token @e3 72451 via @e3 ok=true unknown=false
+1033 1700012396 0x66/0 @08 -> @06 token @e3 77396 via @e3 ok=true unknown=false
+1034 1700012408 0x67/0 @01 -> @07 native 31010 ok=true unknown=false
+1034 1700012408 0x68/0 @09 -> @e5 call Some([222, 173, 190, 239]) ok=false unknown=false
+1034 1700012408 0x69/0 @0c -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1034 1700012408 0x69/1 @0c -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1034 1700012408 0x69/2 @0c -> @e5 native 19367 ok=true unknown=false
+1034 1700012408 0x69/3 @e5 -> @06 native inner 9683 ok=true unknown=false
+1034 1700012408 0x69/4 @e5 -> @e6 native inner 9684 ok=true unknown=false
+1035 1700012420 0x6a/0 @05 -> @04 native 37781 ok=true unknown=false
+1035 1700012420 0x6b/0 @08 -> @e4 token @e2 52756 via @e5 ok=true unknown=true settled @08 @e2 52756 to @e1 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 71287)]
+1035 1700012420 0x6b/1 @e4 -> @0d token @e1 71287 via @e5 ok=true unknown=true settled @08 @e2 52756 to @e1 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 71287)]
+1035 1700012420 0x6b/2 @08 -> @e4 swap @e2 52756 to @e1 71287 ok=true unknown=true settled @08 @e2 52756 to @e1 [(EthAddress("0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"), 71287)]
+1035 1700012420 0x6c/0 @01 -> @a3 deployment ok=true unknown=false
+1036 1700012432 0x6d/0 @03 -> @e6 native 34997 ok=true unknown=false
+1036 1700012432 0x6e/0 @01 -> @0b token @e3 40905 via @e3 ok=true unknown=false
+1036 1700012432 0x6f/0 @01 -> @e2 call Some([169, 5, 156, 187]) ok=false unknown=false
+1037 1700012444 0x70/0 @02 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1037 1700012444 0x70/1 @02 -> @e1 native 18613 ok=true unknown=true
+1037 1700012444 0x71/0 @0a -> @03 native 90398 ok=true unknown=false
+1037 1700012444 0x72/0 @04 -> @e4 token @e2 69754 via @e5 ok=true unknown=true settled @04 @e2 69754 to @e1 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 32244)]
+1037 1700012444 0x72/1 @e4 -> @0b token @e1 32244 via @e5 ok=true unknown=true settled @04 @e2 69754 to @e1 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 32244)]
+1037 1700012444 0x72/2 @04 -> @e4 swap @e2 69754 to @e1 32244 ok=true unknown=true settled @04 @e2 69754 to @e1 [(EthAddress("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), 32244)]
+1038 1700012456 0x73/0 @07 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1038 1700012456 0x73/1 @07 -> @e1 native 33118 ok=true unknown=true
+1038 1700012456 0x74/0 @02 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1038 1700012456 0x74/1 @02 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1038 1700012456 0x74/2 @02 -> @e5 native 70107 ok=true unknown=false
+1038 1700012456 0x74/3 @e5 -> @04 native inner 35053 ok=true unknown=false
+1038 1700012456 0x74/4 @e5 -> @e6 native inner 35054 ok=true unknown=false
+1038 1700012456 0x75/0 @0d -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1038 1700012456 0x75/1 @0d -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1038 1700012456 0x75/2 @0d -> @e5 native 92049 ok=true unknown=false
+1038 1700012456 0x75/3 @e5 -> @09 native inner 46024 ok=true unknown=false
+1038 1700012456 0x75/4 @e5 -> @e6 native inner 46025 ok=true unknown=false
+1039 1700012468 0x76/0 @0a -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1039 1700012468 0x76/1 @0a -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1039 1700012468 0x76/2 @0a -> @e5 native 12939 ok=true unknown=false
+1039 1700012468 0x76/3 @e5 -> @04 native inner 6469 ok=true unknown=false
+1039 1700012468 0x76/4 @e5 -> @e6 native inner 6470 ok=true unknown=false
+1039 1700012468 0x77/0 @0a -> @03 native 48057 ok=true unknown=false
+1039 1700012468 0x78/0 @02 -> @e4 token @e2 87592 via @e5 ok=true unknown=true settled @02 @e2 87592 to @e1 [(EthAddress("0909090909090909090909090909090909090909"), 43453)]
+1039 1700012468 0x78/1 @e4 -> @09 token @e1 43453 via @e5 ok=true unknown=true settled @02 @e2 87592 to @e1 [(EthAddress("0909090909090909090909090909090909090909"), 43453)]
+1039 1700012468 0x78/2 @02 -> @e4 swap @e2 87592 to @e1 43453 ok=true unknown=true settled @02 @e2 87592 to @e1 [(EthAddress("0909090909090909090909090909090909090909"), 43453)]
+1040 1700012480 0x79/0 @08 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1040 1700012480 0x79/1 @08 -> @e1 native 35778 ok=true unknown=true
+1040 1700012480 0x7a/0 @0a -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1040 1700012480 0x7a/1 @0a -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1040 1700012480 0x7a/2 @0a -> @e5 native 23934 ok=true unknown=false
+1040 1700012480 0x7a/3 @e5 -> @08 native inner 11967 ok=true unknown=false
+1040 1700012480 0x7a/4 @e5 -> @e6 native inner 11967 ok=true unknown=false
+1040 1700012480 0x7b/0 @04 -> @08 native 90623 ok=true unknown=false
+1041 1700012492 0x7c/0 @01 -> @0e token @e2 95693 via @e2 ok=true unknown=false
+1041 1700012492 0x7d/0 @06 -> @e4 token @e2 48499 via @e5 ok=true unknown=false settled @06 @e2 48499 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 58018)]
+1041 1700012492 0x7d/1 @e4 -> @e5 token @e1 58018 via @e5 ok=true unknown=false settled @06 @e2 48499 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 58018)]
+1041 1700012492 0x7d/2 @06 -> @e4 swap @e2 48499 to @e1 58018 ok=true unknown=false settled @06 @e2 48499 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 58018)]
+1041 1700012492 0x7d/3 @e1 -> @e5 native inner 58018 ok=true unknown=false settled @06 @e2 48499 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 58018)]
+1041 1700012492 0x7d/4 @e5 -> @06 native inner 58018 ok=true unknown=false settled @06 @e2 48499 to @00 [(EthAddress("0606060606060606060606060606060606060606"), 58018)]
+1041 1700012492 0x7e/0 @08 -> @e2 call Some([169, 5, 156, 187]) ok=false unknown=false
+1042 1700012504 0x7f/0 @04 -> @e4 token @e2 21962 via @e5 ok=true unknown=true settled @04 @e2 21962 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 98271)]
+1042 1700012504 0x7f/1 @e4 -> @05 token @e1 98271 via @e5 ok=true unknown=true settled @04 @e2 21962 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 98271)]
+1042 1700012504 0x7f/2 @04 -> @e4 swap @e2 21962 to @e1 98271 ok=true unknown=true settled @04 @e2 21962 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 98271)]
+1042 1700012504 0x80/0 @08 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1042 1700012504 0x81/0 @02 -> @03 token @e3 63635 via @e3 ok=true unknown=false
+1043 1700012516 0x82/0 @07 -> @06 token @e3 63933 via @e3 ok=true unknown=false
+1043 1700012516 0x83/0 @04 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1043 1700012516 0x83/1 @04 -> @e1 native 87350 ok=true unknown=true
+1043 1700012516 0x84/0 @0b -> @0b native 41889 ok=true unknown=false
+1044 1700012528 0x85/0 @02 -> @0a token @e3 98269 via @e3 ok=true unknown=false
+1044 1700012528 0x86/0 @0e -> @04 native 67948 ok=true unknown=false
+1044 1700012528 0x87/0 @0c -> @0b token @e2 34803 via @e2 ok=true unknown=false
+1045 1700012540 0x88/0 @08 -> @02 token @e2 92733 via @e2 ok=true unknown=false
+1045 1700012540 0x89/0 @0e -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1045 1700012540 0x89/1 @0e -> @e1 native 99894 ok=true unknown=true
+1045 1700012540 0x8a/0 @09 -> @06 token @e3 26324 via @e3 ok=true unknown=false
+1046 1700012552 0x8b/0 @0c -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1046 1700012552 0x8b/1 @0c -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1046 1700012552 0x8b/2 @0c -> @e5 native 65669 ok=true unknown=false
+1046 1700012552 0x8b/3 @e5 -> @03 native inner 32834 ok=true unknown=false
+1046 1700012552 0x8b/4 @e5 -> @e6 native inner 32835 ok=true unknown=false
+1046 1700012552 0x8c/0 @01 -> @e4 token @e2 38795 via @e5 ok=true unknown=false settled @01 @e2 38795 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 39316)]
+1046 1700012552 0x8c/1 @e4 -> @e5 token @e1 39316 via @e5 ok=true unknown=false settled @01 @e2 38795 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 39316)]
+1046 1700012552 0x8c/2 @01 -> @e4 swap @e2 38795 to @e1 39316 ok=true unknown=false settled @01 @e2 38795 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 39316)]
+1046 1700012552 0x8c/3 @e1 -> @e5 native inner 39316 ok=true unknown=false settled @01 @e2 38795 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 39316)]
+1046 1700012552 0x8c/4 @e5 -> @01 native inner 39316 ok=true unknown=false settled @01 @e2 38795 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 39316)]
+1046 1700012552 0x8d/0 @0b -> @e4 token @e2 52770 via @e5 ok=true unknown=true
+1046 1700012552 0x8d/1 @e4 -> @e5 token @e1 54213 via @e5 ok=true unknown=true
+1046 1700012552 0x8d/2 @0b -> @e4 swap @e2 52770 to @e1 54213 ok=true unknown=true
+1047 1700012564 0x8e/0 @07 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1047 1700012564 0x8e/1 @07 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1047 1700012564 0x8e/2 @07 -> @e5 native 28182 ok=true unknown=false
+1047 1700012564 0x8e/3 @e5 -> @09 native inner 14091 ok=true unknown=false
+1047 1700012564 0x8e/4 @e5 -> @e6 native inner 14091 ok=true unknown=false
+1047 1700012564 0x8f/0 @0b -> @0a native 53413 ok=true unknown=false
+1047 1700012564 0x90/0 @06 -> @0b native 69047 ok=true unknown=false
+1048 1700012576 0x91/0 @01 -> @e4 token @e2 16378 via @e5 ok=true unknown=true settled @01 @e2 16378 to @e1 [(EthAddress("0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"), 86148)]
+1048 1700012576 0x91/1 @e4 -> @0e token @e1 86148 via @e5 ok=true unknown=true settled @01 @e2 16378 to @e1 [(EthAddress("0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"), 86148)]
+1048 1700012576 0x91/2 @01 -> @e4 swap @e2 16378 to @e1 86148 ok=true unknown=true settled @01 @e2 16378 to @e1 [(EthAddress("0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"), 86148)]
+1048 1700012576 0x92/0 @08 -> @e4 token @e2 90383 via @e5 ok=true unknown=false settled @08 @e2 90383 to @00 [(EthAddress("0808080808080808080808080808080808080808"), 69315)]
+1048 1700012576 0x92/1 @e4 -> @e5 token @e1 69315 via @e5 ok=true unknown=false settled @08 @e2 90383 to @00 [(EthAddress("0808080808080808080808080808080808080808"), 69315)]
+1048 1700012576 0x92/2 @08 -> @e4 swap @e2 90383 to @e1 69315 ok=true unknown=false settled @08 @e2 90383 to @00 [(EthAddress("0808080808080808080808080808080808080808"), 69315)]
+1048 1700012576 0x92/3 @e1 -> @e5 native inner 69315 ok=true unknown=false settled @08 @e2 90383 to @00 [(EthAddress("0808080808080808080808080808080808080808"), 69315)]
+1048 1700012576 0x92/4 @e5 -> @08 native inner 69315 ok=true unknown=false settled @08 @e2 90383 to @00 [(EthAddress("0808080808080808080808080808080808080808"), 69315)]
+1048 1700012576 0x93/0 @01 -> @04 native 39548 ok=true unknown=false
+1049 1700012588 0x94/0 @0e -> @e4 token @e2 33410 via @e5 ok=true unknown=true settled @0e @e2 33410 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 81995)]
+1049 1700012588 0x94/1 @e4 -> @03 token @e1 81995 via @e5 ok=true unknown=true settled @0e @e2 33410 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 81995)]
+1049 1700012588 0x94/2 @0e -> @e4 swap @e2 33410 to @e1 81995 ok=true unknown=true settled @0e @e2 33410 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 81995)]
+1049 1700012588 0x95/0 @09 -> @e4 token @e2 34437 via @e5 ok=true unknown=true settled @09 @e2 34437 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 94281)]
+1049 1700012588 0x95/1 @e4 -> @08 token @e1 94281 via @e5 ok=true unknown=true settled @09 @e2 34437 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 94281)]
+1049 1700012588 0x95/2 @09 -> @e4 swap @e2 34437 to @e1 94281 ok=true unknown=true settled @09 @e2 34437 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 94281)]
+1049 1700012588 0x96/0 @07 -> @04 token @e3 50325 via @e3 ok=true unknown=false
+1050 1700012600 0x97/0 @09 -> @08 token @e3 25393 via @e3 ok=true unknown=false
+1050 1700012600 0x98/0 @04 -> @e4 token @e2 67488 via @e5 ok=true unknown=true settled @04 @e2 67488 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 99260)]
+1050 1700012600 0x98/1 @e4 -> @08 token @e1 99260 via @e5 ok=true unknown=true settled @04 @e2 67488 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 99260)]
+1050 1700012600 0x98/2 @04 -> @e4 swap @e2 67488 to @e1 99260 ok=true unknown=true settled @04 @e2 67488 to @e1 [(EthAddress("0808080808080808080808080808080808080808"), 99260)]
+1050 1700012600 0x99/0 @0a -> @09 native 63404 ok=false unknown=false
+1051 1700012612 0x9a/0 @04 -> @04 token @e2 59808 via @e2 ok=true unknown=false
+1051 1700012612 0x9b/0 @0c -> @0b native 70774 ok=true unknown=false
+1051 1700012612 0x9c/0 @07 -> @e6 native 46705 ok=true unknown=false
+1052 1700012624 0x9d/0 @0d -> @e4 token @e2 51153 via @e5 ok=true unknown=true
+1052 1700012624 0x9d/1 @e4 -> @e5 token @e1 28898 via @e5 ok=true unknown=true
+1052 1700012624 0x9d/2 @0d -> @e4 swap @e2 51153 to @e1 28898 ok=true unknown=true
+1052 1700012624 0x9e/0 @03 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1052 1700012624 0x9f/0 @0a -> @05 native 30194 ok=true unknown=false
+1053 1700012636 0xa0/0 @0b -> @a3 deployment ok=true unknown=false
+1053 1700012636 0xa1/0 @03 -> @e4 token @e2 90890 via @e5 ok=true unknown=true
+1053 1700012636 0xa1/1 @e4 -> @e5 token @e1 35900 via @e5 ok=true unknown=true
+1053 1700012636 0xa1/2 @03 -> @e4 swap @e2 90890 to @e1 35900 ok=true unknown=true
+1053 1700012636 0xa2/0 @04 -> @e6 native 38215 ok=true unknown=false
+1054 1700012648 0xa3/0 @0b -> @06 native 87339 ok=false unknown=false
+1054 1700012648 0xa4/0 @0b -> @01 native 23419 ok=true unknown=false
+1054 1700012648 0xa5/0 @0c -> @0a token @e2 38015 via @e2 ok=true unknown=false
+1055 1700012660 0xa6/0 @04 -> @e6 native 55101 ok=true unknown=false
+1055 1700012660 0xa7/0 @0d -> @e4 token @e2 62354 via @e5 ok=true unknown=true settled @0d @e2 62354 to @e1 [(EthAddress("0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"), 49278)]
+1055 1700012660 0xa7/1 @e4 -> @0e token @e1 49278 via @e5 ok=true unknown=true settled @0d @e2 62354 to @e1 [(EthAddress("0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"), 49278)]
+1055 1700012660 0xa7/2 @0d -> @e4 swap @e2 62354 to @e1 49278 ok=true unknown=true settled @0d @e2 62354 to @e1 [(EthAddress("0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"), 49278)]
+1055 1700012660 0xa8/0 @07 -> @e1 call Some([222, 173, 190, 239]) ok=false unknown=false
+1056 1700012672 0xa9/0 @03 -> @05 native 37609 ok=true unknown=false
+1056 1700012672 0xaa/0 @07 -> @0e token @e3 30046 via @e3 ok=true unknown=false
+1056 1700012672 0xab/0 @08 -> @07 token @e2 62935 via @e2 ok=true unknown=false
+1057 1700012684 0xac/0 @03 -> @e6 native 99227 ok=true unknown=false
+1057 1700012684 0xad/0 @06 -> @0b native 74962 ok=true unknown=false
+1057 1700012684 0xae/0 @0d -> @e6 native 57387 ok=true unknown=false
+1058 1700012696 0xaf/0 @05 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1058 1700012696 0xb0/0 @02 -> @0e token @e2 78596 via @e2 ok=true unknown=false
+1058 1700012696 0xb1/0 @09 -> @e4 token @e2 97103 via @e5 ok=true unknown=true settled @09 @e2 97103 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 78512)]
+1058 1700012696 0xb1/1 @e4 -> @05 token @e1 78512 via @e5 ok=true unknown=true settled @09 @e2 97103 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 78512)]
+1058 1700012696 0xb1/2 @09 -> @e4 swap @e2 97103 to @e1 78512 ok=true unknown=true settled @09 @e2 97103 to @e1 [(EthAddress("0505050505050505050505050505050505050505"), 78512)]
+1059 1700012708 0xb2/0 @07 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1059 1700012708 0xb2/1 @07 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1059 1700012708 0xb2/2 @07 -> @e5 native 15572 ok=true unknown=false
+1059 1700012708 0xb2/3 @e5 -> @03 native inner 7786 ok=true unknown=false
+1059 1700012708 0xb2/4 @e5 -> @e6 native inner 7786 ok=true unknown=false
+1059 1700012708 0xb3/0 @06 -> @e6 native 22388 ok=true unknown=false
+1059 1700012708 0xb4/0 @0d -> @0a token @e3 80911 via @e3 ok=true unknown=false
+1060 1700012720 0xb5/0 @0b -> @e6 native 53013 ok=true unknown=false
+1060 1700012720 0xb6/0 @08 -> @02 native 95822 ok=true unknown=false
+1060 1700012720 0xb7/0 @0e -> @03 native 21992 ok=false unknown=false
+1061 1700012732 0xb8/0 @06 -> @e4 token @e2 69685 via @e5 ok=true unknown=true settled @06 @e2 69685 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 53349)]
+1061 1700012732 0xb8/1 @e4 -> @03 token @e1 53349 via @e5 ok=true unknown=true settled @06 @e2 69685 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 53349)]
+1061 1700012732 0xb8/2 @06 -> @e4 swap @e2 69685 to @e1 53349 ok=true unknown=true settled @06 @e2 69685 to @e1 [(EthAddress("0303030303030303030303030303030303030303"), 53349)]
+1061 1700012732 0xb9/0 @09 -> @0b native 53557 ok=true unknown=false
+1061 1700012732 0xba/0 @05 -> @05 native 48637 ok=true unknown=false
+1062 1700012744 0xbb/0 @0d -> @e4 token @e2 72748 via @e5 ok=true unknown=true settled @0d @e2 72748 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 80045)]
+1062 1700012744 0xbb/1 @e4 -> @01 token @e1 80045 via @e5 ok=true unknown=true settled @0d @e2 72748 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 80045)]
+1062 1700012744 0xbb/2 @0d -> @e4 swap @e2 72748 to @e1 80045 ok=true unknown=true settled @0d @e2 72748 to @e1 [(EthAddress("0101010101010101010101010101010101010101"), 80045)]
+1062 1700012744 0xbc/0 @08 -> @e1 call Some([222, 173, 190, 239]) ok=true unknown=true
+1062 1700012744 0xbc/1 @08 -> @e1 native 19484 ok=true unknown=true
+1062 1700012744 0xbd/0 @08 -> @0d native 92183 ok=true unknown=false
+1063 1700012756 0xbe/0 @04 -> @e5 call Some([222, 173, 190, 239]) ok=false unknown=false
+1063 1700012756 0xbf/0 @06 -> @0a native 67840 ok=true unknown=false
+1063 1700012756 0xc0/0 @0a -> @05 native 49015 ok=true unknown=false
+1064 1700012768 0xc1/0 @07 -> @e4 token @e2 94101 via @e5 ok=true unknown=true settled @07 @e2 94101 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 22226)]
+1064 1700012768 0xc1/1 @e4 -> @02 token @e1 22226 via @e5 ok=true unknown=true settled @07 @e2 94101 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 22226)]
+1064 1700012768 0xc1/2 @07 -> @e4 swap @e2 94101 to @e1 22226 ok=true unknown=true settled @07 @e2 94101 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 22226)]
+1064 1700012768 0xc2/0 @0e -> @e6 native 99595 ok=true unknown=false
+1064 1700012768 0xc3/0 @01 -> @06 native 55218 ok=true unknown=false
+1065 1700012780 0xc4/0 @0b -> @e4 token @e2 52365 via @e5 ok=true unknown=true settled @0b @e2 52365 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 23897)]
+1065 1700012780 0xc4/1 @e4 -> @02 token @e1 23897 via @e5 ok=true unknown=true settled @0b @e2 52365 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 23897)]
+1065 1700012780 0xc4/2 @0b -> @e4 swap @e2 52365 to @e1 23897 ok=true unknown=true settled @0b @e2 52365 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 23897)]
+1065 1700012780 0xc5/0 @04 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1065 1700012780 0xc5/1 @04 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1065 1700012780 0xc5/2 @04 -> @e5 native 36367 ok=true unknown=false
+1065 1700012780 0xc5/3 @e5 -> @05 native inner 18183 ok=true unknown=false
+1065 1700012780 0xc5/4 @e5 -> @e6 native inner 18184 ok=true unknown=false
+1065 1700012780 0xc6/0 @02 -> @04 native 57782 ok=true unknown=false
+1066 1700012792 0xc7/0 @0a -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1066 1700012792 0xc7/1 @0a -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1066 1700012792 0xc7/2 @0a -> @e5 native 76018 ok=true unknown=false
+1066 1700012792 0xc7/3 @e5 -> @0c native inner 38009 ok=true unknown=false
+1066 1700012792 0xc7/4 @e5 -> @e6 native inner 38009 ok=true unknown=false
+1066 1700012792 0xc8/0 @0e -> @04 token @e2 44940 via @e2 ok=true unknown=false
+1066 1700012792 0xc9/0 @03 -> @e4 token @e2 98746 via @e5 ok=true unknown=false settled @03 @e2 98746 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 63142)]
+1066 1700012792 0xc9/1 @e4 -> @e5 token @e1 63142 via @e5 ok=true unknown=false settled @03 @e2 98746 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 63142)]
+1066 1700012792 0xc9/2 @03 -> @e4 swap @e2 98746 to @e1 63142 ok=true unknown=false settled @03 @e2 98746 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 63142)]
+1066 1700012792 0xc9/3 @e1 -> @e5 native inner 63142 ok=true unknown=false settled @03 @e2 98746 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 63142)]
+1066 1700012792 0xc9/4 @e5 -> @03 native inner 63142 ok=true unknown=false settled @03 @e2 98746 to @00 [(EthAddress("0303030303030303030303030303030303030303"), 63142)]
+1067 1700012804 0xca/0 @07 -> @e4 token @e2 24028 via @e5 ok=true unknown=false settled @07 @e2 24028 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 77199)]
+1067 1700012804 0xca/1 @e4 -> @e5 token @e1 77199 via @e5 ok=true unknown=false settled @07 @e2 24028 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 77199)]
+1067 1700012804 0xca/2 @07 -> @e4 swap @e2 24028 to @e1 77199 ok=true unknown=false settled @07 @e2 24028 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 77199)]
+1067 1700012804 0xca/3 @e1 -> @e5 native inner 77199 ok=true unknown=false settled @07 @e2 24028 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 77199)]
+1067 1700012804 0xca/4 @e5 -> @07 native inner 77199 ok=true unknown=false settled @07 @e2 24028 to @00 [(EthAddress("0707070707070707070707070707070707070707"), 77199)]
+1067 1700012804 0xcb/0 @07 -> @a6 deployment ok=true unknown=false
+1067 1700012804 0xcc/0 @0a -> @07 native 50100 ok=true unknown=false
+1068 1700012816 0xcd/0 @0d -> @07 native 61404 ok=true unknown=false
+1068 1700012816 0xce/0 @09 -> @03 token @e2 12229 via @e2 ok=true unknown=false
+1068 1700012816 0xcf/0 @06 -> @e6 native 72137 ok=true unknown=false
+1069 1700012828 0xd0/0 @0d -> @a3 deployment ok=true unknown=false
+1069 1700012828 0xd1/0 @07 -> @0b token @e2 50426 via @e2 ok=true unknown=false
+1069 1700012828 0xd2/0 @0a -> @05 native 36147 ok=true unknown=false
+1070 1700012840 0xd3/0 @01 -> @e4 token @e2 62991 via @e5 ok=true unknown=false settled @01 @e2 62991 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 66385)]
+1070 1700012840 0xd3/1 @e4 -> @e5 token @e1 66385 via @e5 ok=true unknown=false settled @01 @e2 62991 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 66385)]
+1070 1700012840 0xd3/2 @01 -> @e4 swap @e2 62991 to @e1 66385 ok=true unknown=false settled @01 @e2 62991 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 66385)]
+1070 1700012840 0xd3/3 @e1 -> @e5 native inner 66385 ok=true unknown=false settled @01 @e2 62991 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 66385)]
+1070 1700012840 0xd3/4 @e5 -> @01 native inner 66385 ok=true unknown=false settled @01 @e2 62991 to @00 [(EthAddress("0101010101010101010101010101010101010101"), 66385)]
+1070 1700012840 0xd4/0 @06 -> @e4 token @e2 13481 via @e5 ok=true unknown=true settled @06 @e2 13481 to @e1 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 71798)]
+1070 1700012840 0xd4/1 @e4 -> @0a token @e1 71798 via @e5 ok=true unknown=true settled @06 @e2 13481 to @e1 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 71798)]
+1070 1700012840 0xd4/2 @06 -> @e4 swap @e2 13481 to @e1 71798 ok=true unknown=true settled @06 @e2 13481 to @e1 [(EthAddress("0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"), 71798)]
+1070 1700012840 0xd5/0 @07 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1070 1700012840 0xd5/1 @07 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1070 1700012840 0xd5/2 @07 -> @e5 native 79605 ok=true unknown=false
+1070 1700012840 0xd5/3 @e5 -> @05 native inner 39802 ok=true unknown=false
+1070 1700012840 0xd5/4 @e5 -> @e6 native inner 39803 ok=true unknown=false
+1071 1700012852 0xd6/0 @0b -> @07 token @e2 17754 via @e2 ok=true unknown=false
+1071 1700012852 0xd7/0 @03 -> @a0 deployment ok=true unknown=false
+1071 1700012852 0xd8/0 @05 -> @e4 token @e2 47013 via @e5 ok=true unknown=true settled @05 @e2 47013 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 53923)]
+1071 1700012852 0xd8/1 @e4 -> @02 token @e1 53923 via @e5 ok=true unknown=true settled @05 @e2 47013 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 53923)]
+1071 1700012852 0xd8/2 @05 -> @e4 swap @e2 47013 to @e1 53923 ok=true unknown=true settled @05 @e2 47013 to @e1 [(EthAddress("0202020202020202020202020202020202020202"), 53923)]
+1072 1700012864 0xd9/0 @04 -> @09 token @e2 17700 via @e2 ok=true unknown=false
+1072 1700012864 0xda/0 @0e -> @e6 native 29568 ok=true unknown=false
+1072 1700012864 0xdb/0 @05 -> @06 native 27188 ok=true unknown=false
+1073 1700012876 0xdc/0 @04 -> @e5 call Some([222, 173, 190, 239]) ok=true unknown=false
+1073 1700012876 0xdc/1 @04 -> @e5 approval @e3 115792089237316195423570985008687907853269984665640564039457584007913129639935 ok=true unknown=false
+1073 1700012876 0xdc/2 @04 -> @e5 native 85250 ok=true unknown=false
+1073 1700012876 0xdc/3 @e5 -> @05 native inner 42625 ok=true unknown=false
+1073 1700012876 0xdc/4 @e5 -> @e6 native inner 42625 ok=true unknown=false
+## tags 93
+@00000000000000000000000002 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@00000000000000000000000002", "@00000000000000000000000003"]
+@00000000000000000000000004 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@00000000000000000000000004", "@0000000000000000000000000b"]
+@00000000000000000000000006 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 12 blocks ["@00000000000000000000000006", "@0000000000000000000000002a"]
+@00000000000000000000000007 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@00000000000000000000000007", "@0000000000000000000000000e"]
+@0000000000000000000000000a gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 4 blocks ["@0000000000000000000000000a", "@00000000000000000000000018"]
+@0000000000000000000000000e gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 1 blocks ["@0000000000000000000000000e", "@00000000000000000000000012"]
+@00000000000000000000000016 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 10 blocks ["@00000000000000000000000016", "@00000000000000000000000035"]
+@0000000000000000000000001c gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@0000000000000000000000001c", "@0000000000000000000000001d"]
+@0000000000000000000000001d gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 4 blocks ["@0000000000000000000000001d", "@0000000000000000000000002a"]
+@0000000000000000000000001f gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 12 blocks ["@0000000000000000000000001f", "@00000000000000000000000043"]
+@00000000000000000000000021 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 3 blocks ["@00000000000000000000000021", "@00000000000000000000000028"]
+@0000000000000000000000002a gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 1 blocks ["@0000000000000000000000002a", "@0000000000000000000000002d"]
+@0000000000000000000000002b gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 4 blocks ["@0000000000000000000000002b", "@00000000000000000000000039"]
+@00000000000000000000000030 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 3 blocks ["@00000000000000000000000030", "@00000000000000000000000037"]
+@00000000000000000000000031 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@00000000000000000000000031", "@00000000000000000000000033"]
+@00000000000000000000000032 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 6 blocks ["@00000000000000000000000032", "@00000000000000000000000043"]
+@00000000000000000000000036 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 5 blocks ["@00000000000000000000000036", "@00000000000000000000000043"]
+@00000000000000000000000038 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 5 blocks ["@00000000000000000000000038", "@00000000000000000000000047"]
+@0000000000000000000000003c gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 3 blocks ["@0000000000000000000000003c", "@00000000000000000000000043"]
+@00000000000000000000000042 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 1 blocks ["@00000000000000000000000042", "@00000000000000000000000044"]
+@00000000000000000000000048 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@00000000000000000000000046", "@00000000000000000000000048"]
+@0000000000000000000000004b gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 7 blocks ["@0000000000000000000000004b", "@0000000000000000000000005e"]
+@0000000000000000000000004c gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 8 blocks ["@0000000000000000000000004c", "@00000000000000000000000064"]
+@00000000000000000000000050 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 9 blocks ["@00000000000000000000000050", "@0000000000000000000000006c"]
+@00000000000000000000000052 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@00000000000000000000000052", "@00000000000000000000000058"]
+@00000000000000000000000057 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 4 blocks ["@00000000000000000000000057", "@00000000000000000000000062"]
+@00000000000000000000000059 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 5 blocks ["@00000000000000000000000059", "@00000000000000000000000069"]
+@0000000000000000000000005a gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 17 blocks ["@0000000000000000000000005a", "@0000000000000000000000008d"]
+@0000000000000000000000005c gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@0000000000000000000000005b", "@0000000000000000000000005c"]
+@0000000000000000000000005e gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 1 blocks ["@0000000000000000000000005e", "@00000000000000000000000062"]
+@00000000000000000000000061 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@00000000000000000000000061", "@00000000000000000000000063"]
+@00000000000000000000000064 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 1 blocks ["@00000000000000000000000064", "@00000000000000000000000069"]
+@00000000000000000000000067 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 4 blocks ["@00000000000000000000000067", "@00000000000000000000000073"]
+@00000000000000000000000069 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 7 blocks ["@00000000000000000000000069", "@0000000000000000000000007d"]
+@0000000000000000000000006a gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@0000000000000000000000006a", "@00000000000000000000000072"]
+@00000000000000000000000071 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 15 blocks ["@00000000000000000000000071", "@0000000000000000000000009e"]
+@00000000000000000000000074 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 4 blocks ["@00000000000000000000000074", "@0000000000000000000000007f"]
+@00000000000000000000000075 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 7 blocks ["@00000000000000000000000075", "@0000000000000000000000008a"]
+@00000000000000000000000076 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 3 blocks ["@00000000000000000000000076", "@0000000000000000000000007f"]
+@00000000000000000000000077 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 13 blocks ["@00000000000000000000000077", "@0000000000000000000000009e"]
+@0000000000000000000000007a gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@00000000000000000000000079", "@0000000000000000000000007a"]
+@0000000000000000000000007b gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@00000000000000000000000079", "@0000000000000000000000007b"]
+@0000000000000000000000007d gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 20 blocks ["@0000000000000000000000007d", "@000000000000000000000000b8"]
+@00000000000000000000000084 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 3 blocks ["@00000000000000000000000084", "@0000000000000000000000008d"]
+@00000000000000000000000086 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 6 blocks ["@00000000000000000000000086", "@00000000000000000000000098"]
+@0000000000000000000000008b gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 6 blocks ["@0000000000000000000000008b", "@0000000000000000000000009e"]
+@0000000000000000000000008c gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@0000000000000000000000008c", "@00000000000000000000000091"]
+@0000000000000000000000008e gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@0000000000000000000000008e", "@00000000000000000000000095"]
+@0000000000000000000000008f gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 19 blocks ["@0000000000000000000000008f", "@000000000000000000000000c7"]
+@00000000000000000000000090 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 6 blocks ["@00000000000000000000000090", "@000000000000000000000000a0"]
+@00000000000000000000000092 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 8 blocks ["@00000000000000000000000092", "@000000000000000000000000ab"]
+@00000000000000000000000093 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@00000000000000000000000093", "@00000000000000000000000098"]
+@0000000000000000000000009b gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@0000000000000000000000009b", "@000000000000000000000000a0"]
+@0000000000000000000000009f gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 6 blocks ["@0000000000000000000000009f", "@000000000000000000000000af"]
+@000000000000000000000000a4 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 16 blocks ["@000000000000000000000000a4", "@000000000000000000000000d3"]
+@000000000000000000000000a9 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@000000000000000000000000a9", "@000000000000000000000000af"]
+@000000000000000000000000ad gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 8 blocks ["@000000000000000000000000ad", "@000000000000000000000000c4"]
+@000000000000000000000000b2 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 7 blocks ["@000000000000000000000000b2", "@000000000000000000000000c9"]
+@000000000000000000000000b9 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 4 blocks ["@000000000000000000000000b9", "@000000000000000000000000c4"]
+@000000000000000000000000ba gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 10 blocks ["@000000000000000000000000ba", "@000000000000000000000000d8"]
+@000000000000000000000000bd gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@000000000000000000000000bb", "@000000000000000000000000bd"]
+@000000000000000000000000bf gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 3 blocks ["@000000000000000000000000bf", "@000000000000000000000000c7"]
+@000000000000000000000000c0 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 8 blocks ["@000000000000000000000000c0", "@000000000000000000000000d8"]
+@000000000000000000000000c3 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 6 blocks ["@000000000000000000000000c3", "@000000000000000000000000d4"]
+@000000000000000000000000c5 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 6 blocks ["@000000000000000000000000c5", "@000000000000000000000000d8"]
+@000000000000000000000000c6 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@000000000000000000000000c5", "@000000000000000000000000c6"]
+@000000000000000000000000c9 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 5 blocks ["@000000000000000000000000c9", "@000000000000000000000000d7"]
+@000000000000000000000000ca gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@000000000000000000000000ca", "@000000000000000000000000cb"]
+@000000000000000000000000cc gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 0 blocks ["@000000000000000000000000ca", "@000000000000000000000000cc"]
+@000000000000000000000000cd gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 1 blocks ["@000000000000000000000000cd", "@000000000000000000000000d1"]
+@000000000000000000000000d2 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 2 blocks ["@000000000000000000000000d2", "@000000000000000000000000d8"]
+@000000000000000000000000d5 gas.top_up 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } small native transfer, the receiver acts within 1 blocks ["@000000000000000000000000d5", "@000000000000000000000000d8"]
+@01 gas.funder 0.5500 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 3 addresses with gas ["@00000000000000000000000067", "@00000000000000000000000093", "@000000000000000000000000c3"]
+@02 behavior.fan_out 0.5500 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } sent to 11 distinct addresses ["@00000000000000000000000025", "@00000000000000000000000038", "@0000000000000000000000003c", "@00000000000000000000000040", "@00000000000000000000000050", "@00000000000000000000000058", "@0000000000000000000000005f", "@00000000000000000000000070", "@00000000000000000000000074", "@00000000000000000000000078", "@00000000000000000000000081", "@00000000000000000000000085", "@000000000000000000000000b0", "@000000000000000000000000c6"]
+@02 gas.funder 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 4 addresses with gas ["@00000000000000000000000038", "@0000000000000000000000003c", "@00000000000000000000000050", "@000000000000000000000000c6"]
+@04 behavior.fan_out 0.5000 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } sent to 10 distinct addresses ["@00000000000000000000000010", "@0000000000000000000000002a", "@0000000000000000000000002c", "@00000000000000000000000031", "@00000000000000000000000036", "@00000000000000000000000046", "@0000000000000000000000004c", "@00000000000000000000000064", "@00000000000000000000000072", "@0000000000000000000000007b", "@0000000000000000000000007f", "@00000000000000000000000083", "@00000000000000000000000098", "@0000000000000000000000009a", "@000000000000000000000000a2", "@000000000000000000000000a6", "@000000000000000000000000c5", "@000000000000000000000000d9", "@000000000000000000000000dc"]
+@04 gas.funder 0.5500 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 3 addresses with gas ["@00000000000000000000000031", "@00000000000000000000000036", "@0000000000000000000000007b"]
+@05 gas.funder 0.5500 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 3 addresses with gas ["@0000000000000000000000000a", "@0000000000000000000000006a", "@000000000000000000000000ba"]
+@06 behavior.fan_in 0.5000 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } received from 10 distinct addresses ["@00000000000000000000000012", "@0000000000000000000000001f", "@00000000000000000000000032", "@00000000000000000000000036", "@0000000000000000000000003c", "@0000000000000000000000005c", "@00000000000000000000000066", "@00000000000000000000000069", "@0000000000000000000000007d", "@00000000000000000000000082", "@0000000000000000000000008a", "@000000000000000000000000c3", "@000000000000000000000000db"]
+@06 gas.funder 0.5500 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 3 addresses with gas ["@00000000000000000000000048", "@00000000000000000000000090", "@000000000000000000000000ad", "@000000000000000000000000bf"]
+@07 behavior.fan_out 0.5500 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } sent to 11 distinct addresses ["@00000000000000000000000009", "@0000000000000000000000002d", "@00000000000000000000000030", "@00000000000000000000000034", "@00000000000000000000000051", "@0000000000000000000000005c", "@00000000000000000000000062", "@00000000000000000000000065", "@00000000000000000000000073", "@00000000000000000000000082", "@0000000000000000000000008e", "@00000000000000000000000096", "@0000000000000000000000009c", "@000000000000000000000000aa", "@000000000000000000000000b2", "@000000000000000000000000c1", "@000000000000000000000000ca", "@000000000000000000000000d1", "@000000000000000000000000d5"]
+@0a gas.funder 0.6000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 4 addresses with gas ["@0000000000000000000000002b", "@00000000000000000000000071", "@00000000000000000000000077", "@0000000000000000000000009f", "@000000000000000000000000c0", "@000000000000000000000000cc", "@000000000000000000000000d2"]
+@0b behavior.fan_in 0.5000 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } received from 10 distinct addresses ["@00000000000000000000000002", "@0000000000000000000000000b", "@0000000000000000000000001a", "@0000000000000000000000004e", "@0000000000000000000000005a", "@00000000000000000000000065", "@0000000000000000000000006e", "@00000000000000000000000072", "@00000000000000000000000084", "@00000000000000000000000087", "@00000000000000000000000090", "@0000000000000000000000009b", "@000000000000000000000000ad", "@000000000000000000000000b9", "@000000000000000000000000d1"]
+@0b behavior.fan_out 0.5000 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } sent to 10 distinct addresses ["@00000000000000000000000004", "@00000000000000000000000020", "@00000000000000000000000023", "@00000000000000000000000032", "@00000000000000000000000059", "@0000000000000000000000005a", "@00000000000000000000000061", "@00000000000000000000000084", "@0000000000000000000000008d", "@0000000000000000000000008f", "@000000000000000000000000a4", "@000000000000000000000000b5", "@000000000000000000000000c4", "@000000000000000000000000d6"]
+@0b gas.funder 0.7000 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 6 addresses with gas ["@00000000000000000000000032", "@00000000000000000000000059", "@00000000000000000000000061", "@00000000000000000000000084", "@0000000000000000000000008f", "@000000000000000000000000a4"]
+@0d gas.funder 0.5500 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 3 addresses with gas ["@00000000000000000000000006", "@00000000000000000000000052", "@000000000000000000000000cd"]
+@e4 behavior.fan_in 0.7000 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } received from 14 distinct addresses ["@0000000000000000000000000b", "@0000000000000000000000000e", "@00000000000000000000000014", "@00000000000000000000000015", "@00000000000000000000000016", "@00000000000000000000000019", "@0000000000000000000000001c", "@00000000000000000000000025", "@00000000000000000000000026", "@00000000000000000000000028", "@0000000000000000000000002d", "@00000000000000000000000034", "@00000000000000000000000044", "@00000000000000000000000045", "@00000000000000000000000047", "@00000000000000000000000051", "@00000000000000000000000054", "@00000000000000000000000058", "@0000000000000000000000005a", "@00000000000000000000000060", "@00000000000000000000000063", "@0000000000000000000000006b", "@00000000000000000000000072", "@00000000000000000000000078", "@0000000000000000000000007d", "@0000000000000000000000007f", "@0000000000000000000000008c", "@0000000000000000000000008d", "@00000000000000000000000091", "@00000000000000000000000092", "@00000000000000000000000094", "@00000000000000000000000095"]
+@e4 behavior.fan_out 0.6500 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } sent to 13 distinct addresses ["@0000000000000000000000000b", "@0000000000000000000000000e", "@00000000000000000000000014", "@00000000000000000000000015", "@00000000000000000000000016", "@00000000000000000000000019", "@0000000000000000000000001c", "@00000000000000000000000025", "@00000000000000000000000026", "@00000000000000000000000028", "@0000000000000000000000002d", "@00000000000000000000000034", "@00000000000000000000000044", "@00000000000000000000000045", "@00000000000000000000000047", "@00000000000000000000000051", "@00000000000000000000000054", "@00000000000000000000000058", "@0000000000000000000000005a", "@00000000000000000000000060", "@00000000000000000000000063", "@0000000000000000000000006b", "@00000000000000000000000072", "@00000000000000000000000078", "@0000000000000000000000007d", "@0000000000000000000000007f", "@0000000000000000000000008c", "@0000000000000000000000008d", "@00000000000000000000000091", "@00000000000000000000000092", "@00000000000000000000000094", "@00000000000000000000000095"]
+@e4 entity.dex 0.7000 TagSource { kind: Heuristic, name: "label_keywords", version: 2 } label "Uniswap V2 pool" from pool_registry.uniswap_v2 mentions "uniswap" []
+@e5 behavior.fan_in 0.5500 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } received from 11 distinct addresses ["@00000000000000000000000002", "@00000000000000000000000004", "@0000000000000000000000000e", "@0000000000000000000000000e", "@00000000000000000000000016", "@00000000000000000000000016", "@0000000000000000000000001c", "@0000000000000000000000001c", "@0000000000000000000000001d", "@0000000000000000000000001f", "@00000000000000000000000021", "@00000000000000000000000025", "@00000000000000000000000028", "@0000000000000000000000002a", "@00000000000000000000000042", "@00000000000000000000000044", "@00000000000000000000000045", "@0000000000000000000000004b", "@0000000000000000000000004c", "@00000000000000000000000057", "@00000000000000000000000058", "@0000000000000000000000005a", "@0000000000000000000000005a", "@0000000000000000000000005e", "@00000000000000000000000064", "@00000000000000000000000069", "@00000000000000000000000074", "@00000000000000000000000075", "@00000000000000000000000076", "@0000000000000000000000007a", "@0000000000000000000000007d", "@0000000000000000000000007d"]
+@e5 behavior.fan_out 0.6000 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } sent to 12 distinct addresses ["@00000000000000000000000002", "@00000000000000000000000002", "@00000000000000000000000004", "@00000000000000000000000004", "@0000000000000000000000000e", "@00000000000000000000000016", "@0000000000000000000000001c", "@0000000000000000000000001d", "@0000000000000000000000001d", "@0000000000000000000000001f", "@0000000000000000000000001f", "@00000000000000000000000021", "@00000000000000000000000021", "@0000000000000000000000002a", "@0000000000000000000000002a", "@00000000000000000000000042", "@00000000000000000000000042", "@0000000000000000000000004b", "@0000000000000000000000004b", "@0000000000000000000000004c", "@0000000000000000000000004c", "@00000000000000000000000057", "@00000000000000000000000057", "@0000000000000000000000005a", "@0000000000000000000000005e", "@0000000000000000000000005e", "@00000000000000000000000064", "@00000000000000000000000064", "@00000000000000000000000069", "@00000000000000000000000069", "@00000000000000000000000074", "@00000000000000000000000074"]
+@e5 gas.funder 0.9500 TagSource { kind: Heuristic, name: "gas_top_up", version: 1 } topped up 11 addresses with gas ["@00000000000000000000000002", "@00000000000000000000000004", "@0000000000000000000000000e", "@00000000000000000000000016", "@0000000000000000000000001c", "@0000000000000000000000001d", "@0000000000000000000000001f", "@00000000000000000000000021", "@0000000000000000000000002a", "@00000000000000000000000042", "@0000000000000000000000004b", "@0000000000000000000000004c", "@00000000000000000000000057", "@0000000000000000000000005a", "@0000000000000000000000005e", "@00000000000000000000000064", "@00000000000000000000000069", "@00000000000000000000000074", "@00000000000000000000000075", "@00000000000000000000000076", "@0000000000000000000000007a", "@0000000000000000000000007d", "@0000000000000000000000008b", "@0000000000000000000000008c", "@0000000000000000000000008e", "@00000000000000000000000092", "@000000000000000000000000b2", "@000000000000000000000000c5", "@000000000000000000000000c9", "@000000000000000000000000ca", "@000000000000000000000000d5"]
+@e6 behavior.fan_in 0.5500 TagSource { kind: Heuristic, name: "fan_pattern", version: 1 } received from 11 distinct addresses ["@00000000000000000000000001", "@00000000000000000000000002", "@00000000000000000000000004", "@00000000000000000000000005", "@0000000000000000000000000c", "@00000000000000000000000010", "@0000000000000000000000001d", "@0000000000000000000000001f", "@00000000000000000000000021", "@00000000000000000000000029", "@0000000000000000000000002a", "@0000000000000000000000002c", "@00000000000000000000000040", "@00000000000000000000000042", "@00000000000000000000000049", "@0000000000000000000000004b", "@0000000000000000000000004c", "@00000000000000000000000056", "@00000000000000000000000057", "@0000000000000000000000005d", "@0000000000000000000000005e", "@00000000000000000000000064", "@00000000000000000000000069", "@0000000000000000000000006d", "@00000000000000000000000074", "@00000000000000000000000075", "@00000000000000000000000076", "@0000000000000000000000007a", "@0000000000000000000000008b", "@0000000000000000000000008e", "@0000000000000000000000009c", "@000000000000000000000000a2"]
