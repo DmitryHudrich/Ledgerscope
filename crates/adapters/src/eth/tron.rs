@@ -39,6 +39,7 @@ pub const TRON_TESTNETS: [u64; 2] = [TRON_NILE, TRON_SHASTA];
 const BLOCKS_IN_FLIGHT: usize = 4;
 const BLOCK_WITH_INNER_CALLS: u64 = 87_792_269;
 const INNER_SOURCE: &str = "tron_node.internal_transactions";
+const PROVEN_QUEUE: Duration = Duration::from_secs(2);
 const PROVEN_WAIT: Duration = Duration::from_secs(8);
 const MOST_TOLD: usize = 20_000;
 const INNER_CALLS: &str = "internal_transactions";
@@ -134,11 +135,7 @@ impl TronTxSource {
         Self { archive, ..self }
     }
 
-    async fn infos(&self, body: &Value, useful: impl Fn(&Value) -> bool) -> io::Result<Value> {
-        let path = "wallet/gettransactioninfobyblocknum";
-        if self.archive.is_none() {
-            return self.pool.post_json(path, body, useful).await;
-        }
+    async fn learn_inner_calls(&self) {
         self.pool
             .learn_who_serves(
                 INNER_CALLS,
@@ -148,6 +145,14 @@ impl TronTxSource {
                 |answer| answer[INNER_CALLS].is_array(),
             )
             .await;
+    }
+
+    async fn infos(&self, body: &Value, useful: impl Fn(&Value) -> bool) -> io::Result<Value> {
+        let path = "wallet/gettransactioninfobyblocknum";
+        if self.archive.is_none() {
+            return self.pool.post_json(path, body, useful).await;
+        }
+        self.learn_inner_calls().await;
         self.pool
             .post_json_preferring(INNER_CALLS, path, body, useful, shows_inner_calls)
             .await
@@ -244,7 +249,13 @@ impl TronTxSource {
     }
 
     async fn info_of(&self, hash: &TxHash, body: &Value) -> io::Result<Value> {
-        let Some(info) = self.proven_info(body).await else {
+        self.learn_inner_calls().await;
+        let told = if self.pool.proven_within(INNER_CALLS, PROVEN_QUEUE).await {
+            self.proven_info(body).await
+        } else {
+            None
+        };
+        let Some(info) = told else {
             return self
                 .pool
                 .post_json("wallet/gettransactioninfobyid", body, Value::is_object)

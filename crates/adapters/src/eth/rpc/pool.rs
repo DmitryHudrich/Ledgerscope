@@ -1097,6 +1097,16 @@ impl RpcPool {
         .await
     }
 
+    pub async fn proven_within(&self, purpose: &str, wait: Duration) -> bool {
+        let soon = Instant::now() + wait;
+        for node in self.personal_nodes().iter().chain(self.snapshot().iter()) {
+            if self.proven(purpose, node) && node.state.limiter.ready_at().await <= soon {
+                return true;
+            }
+        }
+        false
+    }
+
     pub async fn post_json_proven(
         &self,
         purpose: &str,
@@ -1270,7 +1280,15 @@ impl RpcPool {
                 }));
             };
 
-            let permit = node.state.limiter.acquire(requests).await;
+            let Some(permit) = node.state.limiter.acquire_awake(requests).await else {
+                if began.elapsed() >= LIMITED_BUDGET {
+                    return Err(give_up(format!(
+                        "every rpc node of chain {} rests from {method}",
+                        self.config.chain_id
+                    )));
+                }
+                continue;
+            };
             let started = Instant::now();
             let patience = patience_for(method, requests);
             let answer = match tokio::time::timeout(patience, call(node.clone())).await {

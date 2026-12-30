@@ -2,6 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     sync::Arc,
+    time::Instant,
 };
 
 use alloy_primitives::{TxHash, U256};
@@ -458,10 +459,13 @@ impl<'a> Leg<'a> {
                 .limits
                 .max_edges
                 .saturating_sub(self.known.len());
+            let began = Instant::now();
             let (touched, cut) = self
                 .touching(walk.request, chunk)
                 .await
                 .map_err(ExploreError::Io)?;
+            let listed = began.elapsed();
+            let found = touched.len();
             self.truncated |= cut;
 
             let mut fresh: HashMap<TxHash, MinedTx> = HashMap::new();
@@ -482,6 +486,13 @@ impl<'a> Leg<'a> {
             }
             walk.run.advance(chunk.len() as u64, fresh.len() as u64);
             self.read(fresh, walk.across.is_some()).await;
+            tracing::debug!(
+                "chain {}: {} addresses gave {found} transactions in {} ms, read in {} ms",
+                self.chain,
+                chunk.len(),
+                listed.as_millis(),
+                began.elapsed().saturating_sub(listed).as_millis()
+            );
         }
         Ok(())
     }
@@ -924,6 +935,7 @@ impl<'a> Journey<'a> {
         }
         open.truncate(room);
 
+        let looking = Instant::now();
         let mut answers = futures::stream::iter(open)
             .map(|(at, chain, hash, crossing)| async move {
                 let found = across.resolver.other_side(chain, &crossing, at).await;
@@ -935,6 +947,11 @@ impl<'a> Journey<'a> {
             linked.push(answer);
         }
         drop(answers);
+        tracing::debug!(
+            "{} bridge crossings were looked up in {} ms",
+            linked.len(),
+            looking.elapsed().as_millis()
+        );
         for (at, chain, hash, crossing, found) in linked {
             self.gathered.crossed.insert(crossing.bucket());
             let near = LinkSide::new(chain, hash, at, &crossing);

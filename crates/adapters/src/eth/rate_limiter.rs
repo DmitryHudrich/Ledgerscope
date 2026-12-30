@@ -14,6 +14,7 @@ struct Pace {
     next_slot: Instant,
     interval: Duration,
     slowed_at: Option<Instant>,
+    rests_until: Option<Instant>,
 }
 
 pub struct RateLimiter {
@@ -31,6 +32,7 @@ impl RateLimiter {
                 next_slot: Instant::now(),
                 interval: base,
                 slowed_at: None,
+                rests_until: None,
             }),
             in_flight: Semaphore::new(MAX_IN_FLIGHT),
         }
@@ -56,6 +58,14 @@ impl RateLimiter {
         permit
     }
 
+    pub async fn acquire_awake(&self, requests: usize) -> Option<SemaphorePermit<'_>> {
+        let permit = self.acquire(requests).await;
+        let rests = self.pace.lock().await.rests_until;
+        rests
+            .is_none_or(|until| until <= Instant::now())
+            .then_some(permit)
+    }
+
     pub async fn ready_at(&self) -> Instant {
         self.pace.lock().await.next_slot.max(Instant::now())
     }
@@ -68,6 +78,7 @@ impl RateLimiter {
         let resume = Instant::now() + cooldown;
         let mut pace = self.pace.lock().await;
         pace.next_slot = pace.next_slot.max(resume);
+        pace.rests_until = pace.rests_until.max(Some(resume));
     }
 
     pub async fn slow_down(&self) {
@@ -116,6 +127,18 @@ mod tests {
             limiter.speed_up().await;
         }
         assert_eq!(limiter.interval().await, base);
+    }
+
+    #[tokio::test]
+    async fn a_request_in_the_queue_leaves_a_node_that_went_to_rest() {
+        let limiter = RateLimiter::new(20);
+        drop(limiter.acquire(1).await);
+        let (queued, ()) = tokio::join!(
+            limiter.acquire_awake(1),
+            limiter.throttle(Duration::from_millis(200))
+        );
+        assert!(queued.is_none());
+        assert!(limiter.acquire_awake(1).await.is_some());
     }
 
     #[tokio::test]
