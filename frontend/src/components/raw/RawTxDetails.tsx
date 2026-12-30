@@ -8,7 +8,11 @@ import { ExternalLinks } from '../ExternalLinks';
 import { FormError, errorText } from '../Modal';
 import { PanelTitle } from '../ui';
 import { headerHash } from './BlockHash';
+import { NativeEntries } from './NativeEntries';
 import { flatten, native, shown, summarize } from './fields';
+import type { Tokens } from './native';
+
+const NO_TOKENS: Tokens = new Map();
 
 interface Props {
   chainId: number;
@@ -83,6 +87,15 @@ export function RawTxDetails({ chainId, txHash, block, chain }: Props) {
           {fee !== null && (
             <p className="m-0 text-xs"><span className="text-text-muted">Fee paid</span> <b data-no-i18n>{native(fee)}</b></p>
           )}
+          <section className="grid gap-1.5 text-xs">
+            <PanelTitle className="mb-0">What it did</PanelTitle>
+            <NativeEntries
+              key={found.native.tx_hash}
+              tx={found.native}
+              tokens={NO_TOKENS}
+              address={(value) => <span className="break-all font-mono-ui text-[11.5px]" data-no-i18n>{displayAddress(value)} <CopyAddress address={value} /></span>}
+            />
+          </section>
           <Section title="Transaction" value={found.tx} />
           <Section title="Receipt" value={found.receipt} />
           <Section title="Block header" value={found.header} />

@@ -1,4 +1,5 @@
 import { call, failure } from './client';
+import type { NativeTransaction } from './native';
 
 export interface Backfill {
   chain_id: number;
@@ -21,6 +22,7 @@ export interface RawTransaction {
   receipt: unknown;
   header: unknown;
   trace: unknown;
+  native: NativeTransaction;
 }
 
 function chainQuery(chainId: number): string {
@@ -90,6 +92,7 @@ export interface RawRow {
   timestamp: number;
   tx: unknown;
   receipt: unknown;
+  native: NativeTransaction | null;
 }
 
 export interface RawPage {
@@ -105,6 +108,7 @@ export interface RawPageQuery {
   hashes: string[] | null;
   limit: number;
   offset: number;
+  native?: boolean;
 }
 
 export async function fetchRawPage(chainId: number, query: RawPageQuery, signal?: AbortSignal): Promise<RawPage> {
@@ -119,6 +123,7 @@ export async function fetchRawPage(chainId: number, query: RawPageQuery, signal?
       hashes: query.hashes ?? undefined,
       limit: query.limit,
       offset: query.offset,
+      native: query.native,
     }),
   }, signal);
   if (!response.ok) throw await failure(response);

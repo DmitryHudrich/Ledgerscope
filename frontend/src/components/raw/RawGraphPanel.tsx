@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 
-import { edgeLabel } from '../../api/edges';
+import { edgeEndpoints, edgeLabel } from '../../api/edges';
+import type { NativeTransaction } from '../../api/native';
 import { fetchRawPage, type RawRow } from '../../api/raw';
 import type { ChainInfo, GraphEdge, GraphResponse } from '../../api/types';
 import { GraphCanvas, type GraphHandle } from '../../graph/GraphCanvas';
@@ -21,7 +22,9 @@ import { FormError, errorText } from '../Modal';
 import { BlockHash } from './BlockHash';
 import { Badge, Button, cx, focusRing } from '../ui';
 import { WARNING_TONE } from '../WarningTags';
-import { native, summarize, type Summary } from './fields';
+import { native } from './fields';
+import { linkEdge, tokensOf, type Tokens } from './native';
+import { NativeEntries } from './NativeEntries';
 import { readLayout, restoredPositions, useLayoutWriter } from '../../lib/layoutStore';
 
 interface Props {
@@ -70,12 +73,6 @@ export interface Mirror {
   onSelectMany: (ids: Set<string>, mode?: SelectMode) => void;
 }
 
-interface Parsed {
-  row: RawRow;
-  summary: Summary;
-  created: string | null;
-}
-
 const CHUNK = 500;
 const MAX_TXS = 2000;
 const SHOWN = 100;
@@ -99,34 +96,12 @@ function remember(chainId: number, model: GraphModel): Map<string, NodePosition>
   return stored;
 }
 
-function createdBy(receipt: unknown): string | null {
-  if (receipt === null || typeof receipt !== 'object') return null;
-  const address = (receipt as Record<string, unknown>).contractAddress;
-  return typeof address === 'string' && /^0x[0-9a-f]{40}$/i.test(address) ? address.toLowerCase() : null;
-}
-
-function edgeOf({ row, summary, created }: Parsed): GraphEdge | null {
-  const { from, to } = summary;
-  if (!from) return null;
-  const meta = { tx_hash: `0x${row.tx_hash}`, block_number: row.block_number, timestamp: row.timestamp, succeeded: summary.ok ?? true };
-  const amount = (summary.value ?? 0n).toString();
-  if (summary.asset && to) {
-    return { ...meta, kind: 'asset_transfer', asset_id: summary.asset.id, symbol: `TRC10 ${summary.asset.id}`, decimals: 0, from, to, amount: summary.asset.amount.toString() };
-  }
-  if (!to) return created ? { ...meta, kind: 'contract_deployment', deployer: from, contract_address: created } : null;
-  if (amount === '0' && summary.input !== '—') {
-    return { ...meta, kind: 'contract_interaction', interactor: from, contract_address: to, action: { kind: 'other' } };
-  }
-  return { ...meta, kind: 'native_transfer', from, to, amount };
-}
-
-function rawModel(parsed: Parsed[], roots: ReadonlySet<string>, previous?: Map<string, NodePosition>): GraphModel {
-  const edges = parsed.flatMap((item) => edgeOf(item) ?? []);
+function rawModel(transactions: NativeTransaction[], tokens: Tokens, roots: ReadonlySet<string>, previous?: Map<string, NodePosition>): GraphModel {
+  const edges = transactions.flatMap((tx) => tx.links.flatMap((link) => linkEdge(tx, link, tokens) ?? []));
   const addresses = new Set<string>();
   for (const edge of edges) {
-    if (edge.kind === 'native_transfer' || edge.kind === 'asset_transfer') addresses.add(edge.from).add(edge.to);
-    if (edge.kind === 'contract_interaction') addresses.add(edge.interactor).add(edge.contract_address);
-    if (edge.kind === 'contract_deployment') addresses.add(edge.deployer).add(edge.contract_address);
+    const ends = edgeEndpoints(edge);
+    if (ends) addresses.add(ends.from).add(ends.to);
   }
   const blocks = edges.map((edge) => edge.block_number);
   const from = blocks.reduce((low, block) => Math.min(low, block), blocks[0] ?? 0);
@@ -246,7 +221,7 @@ export function RawGraphPanel({ chainId, palette, labelMode, showFlow, showTrans
       try {
         const found: RawRow[] = [];
         for (let start = 0; start < asked.length; start += CHUNK) {
-          const page = await fetchRawPage(chainId, { address: '', fromBlock: '', toBlock: '', hashes: asked.slice(start, start + CHUNK), limit: CHUNK, offset: 0 }, controller.signal);
+          const page = await fetchRawPage(chainId, { address: '', fromBlock: '', toBlock: '', hashes: asked.slice(start, start + CHUNK), limit: CHUNK, offset: 0, native: true }, controller.signal);
           found.push(...page.rows);
         }
         if (!controller.signal.aborted) setRows(found);
@@ -259,15 +234,16 @@ export function RawGraphPanel({ chainId, palette, labelMode, showFlow, showTrans
     return () => controller.abort();
   }, [chainId, askedKey, revision]);
 
-  const parsed = useMemo(() => rows.map((row) => ({ row, summary: summarize(row.tx, row.receipt), created: createdBy(row.receipt) })), [rows]);
+  const transactions = useMemo(() => rows.flatMap((row) => row.native ?? []), [rows]);
+  const tokens = useMemo(() => tokensOf(decoded.links.flatMap((link) => link.txs)), [decoded]);
   const rootKey = decoded.nodes.filter((node) => node.root).map((node) => node.id).sort().join();
   const roots = useMemo(() => new Set(rootKey.split(',')), [rootKey]);
   const last = useRef<{ chainId: number; model: GraphModel } | null>(null);
   const model = useMemo(() => {
     const id = chainId ?? 0;
     const previous = last.current?.chainId === id ? remember(id, last.current.model) : recall(id);
-    return rawModel(parsed, roots, previous);
-  }, [parsed, roots]);
+    return rawModel(transactions, tokens, roots, previous);
+  }, [transactions, tokens, roots]);
   useLayoutEffect(() => {
     last.current = { chainId: chainId ?? 0, model };
   }, [model]);
@@ -275,7 +251,7 @@ export function RawGraphPanel({ chainId, palette, labelMode, showFlow, showTrans
   useEffect(() => () => {
     if (last.current) remember(last.current.chainId, last.current.model);
   }, []);
-  const byHash = useMemo(() => new Map(parsed.map((item) => [item.row.tx_hash, item])), [parsed]);
+  const byHash = useMemo(() => new Map(rows.map((row) => [row.tx_hash, row])), [rows]);
   const readings = useMemo(() => {
     const found = new Map<string, { edges: GraphEdge[]; link: GraphLink }>();
     for (const link of decoded.links) {
@@ -411,7 +387,7 @@ export function RawGraphPanel({ chainId, palette, labelMode, showFlow, showTrans
                 </div>
               )}
             </header>
-            {picked.slice(0, SHOWN).map(({ row, summary }) => {
+            {picked.slice(0, SHOWN).map((row) => {
               const entry = readings.get(row.tx_hash);
               const tags = entry?.link.tags.filter((tag) => txKey(tag.subject) === row.tx_hash) ?? [];
               const hash = chain?.family === 'tron' ? row.tx_hash : `0x${row.tx_hash}`;
@@ -424,18 +400,15 @@ export function RawGraphPanel({ chainId, palette, labelMode, showFlow, showTrans
                     <CopyAddress address={hash} className="-ml-1.5" />
                     <span className="-ml-1.5 inline-flex"><ExternalLinks chain={chain} value={hash} kind="tx" /></span>
                     <span className="tabular-nums text-text-muted" data-no-i18n>{formatCount(row.block_number)}</span>
-                    {summary.ok === false && <span className="text-critical">reverted</span>}
+                    {row.native?.outcome === 'undone' && <span className="text-critical">reverted</span>}
                   </div>
                   <div className="grid grid-cols-[64px_1fr] gap-x-2">
                     <span className="text-text-muted">Block hash</span>
                     <BlockHash chainId={chainId ?? 0} row={row} />
                     <span className="text-text-muted">Raw</span>
-                    <span className="min-w-0 break-words" data-no-i18n>
-                      <Address value={summary.from} onPick={pickAddress} /> → <Address value={summary.to} onPick={pickAddress} />
-                      {summary.value !== null && <span className="tabular-nums"> · {native(summary.value)}</span>}
-                      {summary.asset && <span className="tabular-nums"> · {summary.asset.amount.toString()} TRC10 {summary.asset.id}</span>}
-                      {summary.input !== '—' && <span className="font-mono-ui text-[11px] text-text-muted"> · {summary.input}</span>}
-                    </span>
+                    {row.native ? (
+                      <NativeEntries tx={row.native} tokens={tokens} address={(value) => <Address value={value} onPick={pickAddress} />} />
+                    ) : <span className="text-text-muted">—</span>}
                     <span className="text-text-muted">Decoded</span>
                     <span className="grid min-w-0 gap-1">
                       {entry ? entry.edges.map((edge, index) => {
