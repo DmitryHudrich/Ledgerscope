@@ -13,10 +13,10 @@ use anyhow::Context;
 use adapters::account::{Argon2Hasher, PgAccounts, RandomTokens, SecretBox};
 use adapters::eth::crossings::{DatasetCrossings, LogCrossings};
 use adapters::eth::{
-    Chainlist, ClickhouseTxRepository, Dialect, EtherscanScreener, FleetChain, FleetControl,
-    NodeHeader, NodeSurvey, PersonalNodes, PersonalProbe, RawArchive, RawSource, RedisTxCache,
-    RpcFleet, RpcMonitor, RpcPool, RpcPoolConfig, RpcTxSource, TronGridScreener, TronTxSource,
-    managed, networks::known_name, tron, trongrid,
+    Chainlist, ClickhouseTxRepository, Dialect, EtherscanKey, EtherscanScreener, FleetChain,
+    FleetControl, NodeHeader, NodeSurvey, PersonalNodes, PersonalProbe, RawArchive, RawSource,
+    RedisTxCache, RpcFleet, RpcMonitor, RpcPool, RpcPoolConfig, RpcTxSource, StoredTraces,
+    TronGridScreener, TronTxSource, managed, networks::known_name, trace_source, tron, trongrid,
 };
 use adapters::eth::{OnlineLabels, cryptolabel::CryptoLabelFetcher, tronscan::TronscanFetcher};
 use adapters::observe::PgObservations;
@@ -34,10 +34,10 @@ use application::eth::{
     FetchingTxIndex, FillPlan, FxStore, JsonLabelProvider, MemoryQuotes, PriceSource, PriceStore,
     ScanBoard, StoringEthTxSource, ValuationService,
     classificator::FulliestEthTxClassificator,
-    native_moves::NativeMoves,
+    native_moves::{NativeMoves, NodeMoves},
     ports::{
         ActorRepository, AddressScreener, EthRpcSource, EthTxCache, EthTxIndex, EthTxRepository,
-        EthTxSource, LabelProvider, NativeMoveRepository, PoolRepository,
+        EthTxSource, LabelProvider, NativeMoveRepository, NativeMoveSource, PoolRepository,
     },
     tags::TagEngine,
 };
@@ -417,12 +417,18 @@ impl AppState {
         let scans = Arc::new(ScanBoard::default());
         let builds = Arc::new(BuildBoard::default());
 
+        let etherscan = EtherscanKey::new(
+            &config.screener.etherscan_api_key,
+            config.screener.etherscan_rps,
+        )
+        .filter(|_| config.screener.enabled);
         let builder = ChainBuilder {
             config,
             http_client: &http_client,
             shared: &shared,
             scans: &scans,
             builds: &builds,
+            etherscan: etherscan.as_ref(),
         };
         let mut chains = BTreeMap::new();
         for meta in metas {
@@ -623,20 +629,50 @@ fn screener(
     config: &Config,
     meta: &ChainMeta,
     http_client: &reqwest::Client,
+    etherscan: Option<Arc<EtherscanScreener>>,
 ) -> Option<Arc<dyn AddressScreener>> {
     if !config.screener.enabled || meta.network == Network::Devnet {
         return None;
     }
     if meta.family == Family::Evm {
-        return EtherscanScreener::new(
-            http_client.clone(),
-            meta.chain_id,
-            config.screener.etherscan_api_key.clone(),
-        )
-        .map(|screener| Arc::new(screener) as Arc<dyn AddressScreener>);
+        return etherscan.map(|screener| screener as Arc<dyn AddressScreener>);
     }
     tron_grid(config, meta.chain_id, http_client)
         .map(|screener| Arc::new(screener) as Arc<dyn AddressScreener>)
+}
+
+fn etherscan(
+    key: Option<&EtherscanKey>,
+    meta: &ChainMeta,
+    http_client: &reqwest::Client,
+) -> Option<Arc<EtherscanScreener>> {
+    if meta.family != Family::Evm || meta.network == Network::Devnet {
+        return None;
+    }
+    EtherscanScreener::new(http_client.clone(), meta.chain_id, key?.clone()).map(Arc::new)
+}
+
+fn move_sources(
+    family: Family,
+    pool: &RpcPool,
+    rpc: Arc<dyn EthRpcSource>,
+    archive: Option<ClickhouseTxRepository>,
+    etherscan: Option<Arc<EtherscanScreener>>,
+) -> Vec<Arc<dyn NativeMoveSource>> {
+    if family == Family::Tron {
+        return vec![Arc::new(NodeMoves::new(rpc, tron::inner_source()))];
+    }
+    let mut sources: Vec<Arc<dyn NativeMoveSource>> = Vec::new();
+    if let Some(archive) = archive {
+        sources.push(Arc::new(StoredTraces::new(archive)));
+    }
+    if pool.debug_calls() {
+        sources.push(Arc::new(NodeMoves::new(rpc, trace_source())));
+    }
+    if let Some(etherscan) = etherscan {
+        sources.push(etherscan);
+    }
+    sources
 }
 
 fn tron_grid(

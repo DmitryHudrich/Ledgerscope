@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use alloy_primitives::{TxHash, U256};
 
-use crate::eth::{ActorHint, EthAddress, EthReceipt, EthTx, IssuedAsset, Swap, SwapSettlement};
+use crate::eth::{
+    ActorHint, EthAddress, EthReceipt, EthTx, IssuedAsset, Swap, SwapSettlement, TagSource,
+};
 
 #[derive(Clone, Debug)]
 pub enum ContractAction {
@@ -33,6 +35,7 @@ pub struct NativeTransfer {
 
     amount: U256,
     inner: bool,
+    source: Option<TagSource>,
 }
 
 impl NativeTransfer {
@@ -42,6 +45,7 @@ impl NativeTransfer {
             to,
             amount,
             inner: false,
+            source: None,
         }
     }
 
@@ -50,6 +54,17 @@ impl NativeTransfer {
             inner: true,
             ..Self::new(from, to, amount)
         }
+    }
+
+    pub fn told_by(self, source: TagSource) -> Self {
+        Self {
+            source: Some(source),
+            ..self
+        }
+    }
+
+    pub fn source(&self) -> Option<&TagSource> {
+        self.source.as_ref()
     }
 
     pub fn is_inner(&self) -> bool {
@@ -81,6 +96,7 @@ impl TryFrom<EthTx> for NativeTransfer {
             to: tx.to.unwrap(),
             amount: tx.amount,
             inner: false,
+            source: None,
         })
     }
 }

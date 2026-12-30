@@ -10,6 +10,7 @@ pub(super) struct ChainBuilder<'a> {
     pub(super) shared: &'a SharedStorage,
     pub(super) scans: &'a Arc<ScanBoard>,
     pub(super) builds: &'a Arc<BuildBoard>,
+    pub(super) etherscan: Option<&'a EtherscanKey>,
 }
 
 impl ChainBuilder<'_> {
@@ -25,6 +26,7 @@ impl ChainBuilder<'_> {
             shared,
             scans,
             builds,
+            etherscan: etherscan_key,
         } = *self;
         let chain_id = meta.chain_id;
         let archive_store = shared
@@ -49,12 +51,21 @@ impl ChainBuilder<'_> {
         let label_provider = Arc::new(labels) as Arc<dyn LabelProvider>;
         let label_provider = online_labels(config, chain_id, http_client, label_provider);
 
+        let etherscan = etherscan(etherscan_key, &meta, http_client);
+        let move_sources = move_sources(
+            meta.family,
+            &pool,
+            rpc_source.clone(),
+            archive_store.clone(),
+            etherscan.clone(),
+        );
+
         let classificator = Arc::new(
             FulliestEthTxClassificator::with_pools(
                 Arc::new(ChainPoolRegistry::new(rpc_source.clone(), storage.pools)),
                 wrapped_native(chain_id),
             )
-            .with_native_moves(NativeMoves::new(rpc_source.clone(), storage.native_moves))
+            .with_native_moves(NativeMoves::of_sources(move_sources, storage.native_moves))
             .only_swap_moves(!config.graph.inner_transfers),
         );
 
@@ -106,7 +117,7 @@ impl ChainBuilder<'_> {
             None => explorer,
         });
 
-        let screener = screener(config, &meta, http_client);
+        let screener = screener(config, &meta, http_client, etherscan);
         let history = Arc::new(PeerHistory::new(
             kept_index,
             screener.clone(),

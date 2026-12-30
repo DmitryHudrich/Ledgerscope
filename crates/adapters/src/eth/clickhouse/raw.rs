@@ -333,6 +333,10 @@ impl ClickhouseTxRepository {
             .map_or(Value::Null, |row| lenient(row.text)))
     }
 
+    pub async fn raw_trace(&self, block: u64) -> io::Result<Value> {
+        self.text_of(RAW_TRACES_TABLE, "trace", block).await
+    }
+
     pub async fn save_node_data(&self, data: &NodeData) -> io::Result<()> {
         let row = NodeDataRow {
             node: data.node.clone(),
@@ -596,8 +600,7 @@ impl ClickhouseTxRepository {
             tx: lenient(row.tx),
             receipt: lenient(row.receipt),
             trace: own_trace(
-                self.text_of(RAW_TRACES_TABLE, "trace", row.block_number)
-                    .await?,
+                self.raw_trace(row.block_number).await?,
                 key,
                 row.tx_index,
             ),

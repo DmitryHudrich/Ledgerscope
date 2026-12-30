@@ -22,13 +22,14 @@ use application::{
     BoxStream,
     eth::ports::{EthRpcSource, EthTxSource, FoundLog, LogQuery, Reverted},
 };
-use domain::eth::{BlockRef, EthAddress, EthReceipt, MinedTx, NativeMove};
+use domain::eth::{BlockRef, EthAddress, EthReceipt, MinedTx, NativeMove, SourceKind, TagSource};
 use futures::{StreamExt, TryStreamExt};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 pub const DEFAULT_RATE_LIMIT_RPS: u32 = 15;
 
+const TRACE_SOURCE: &str = "evm_node.debug_trace";
 const REVERTED_CODE: i64 = 3;
 const BALANCE_OF: [u8; 4] = [0x70, 0xa0, 0x82, 0x31];
 pub const DEFAULT_BATCH_BLOCKS: usize = 10;
@@ -41,6 +42,10 @@ pub struct RpcTxSource {
     pool: Arc<RpcPool>,
     batch_blocks: usize,
     archive: Option<ClickhouseTxRepository>,
+}
+
+pub fn trace_source() -> TagSource {
+    TagSource::new(SourceKind::Provider, TRACE_SOURCE, 1)
 }
 
 impl RpcTxSource {

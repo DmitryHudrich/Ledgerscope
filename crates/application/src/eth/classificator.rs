@@ -3,7 +3,7 @@ use std::{fmt, io, sync::Arc};
 use alloy_primitives::U256;
 
 use domain::eth::{
-    EthAddress, EthLog, EthReceipt, EthTx, MinedTx, NativeMove, Swap, SwapSettlement,
+    EthAddress, EthLog, EthReceipt, EthTx, MinedTx, Swap, SwapSettlement,
     graph::{AssetTransfer, ContractAction, Interaction, InteractionKind, NativeTransfer},
 };
 
@@ -11,7 +11,7 @@ use crate::eth::{
     logs::{self, APPROVAL_TOPIC, TRANSFER_TOPIC, approval_of, transfer_of},
     methods::{is_token_method, selector_of},
     native_moves::NativeMoves,
-    ports::PoolRegistry,
+    ports::{PoolRegistry, SourcedMoves},
     settlement::{hides_native_moves, settle},
     swaps::decode_swap,
 };
@@ -52,7 +52,7 @@ pub struct FulliestEthTxClassificator {
 
 enum InnerMoves {
     NotAsked,
-    Known(Arc<Vec<NativeMove>>),
+    Known(Arc<SourcedMoves>),
     Unknown,
 }
 
@@ -85,16 +85,17 @@ impl FulliestEthTxClassificator {
     }
 
     async fn inner_moves(&self, tx: &EthTx, receipt: &EthReceipt, swaps: &[Swap]) -> InnerMoves {
-        if receipt.succeeded()
-            && let Some(moves) = logs::inner_moves(tx, receipt)
-        {
+        if !receipt.succeeded() {
+            return InnerMoves::NotAsked;
+        }
+        if let Some(moves) = logs::sourced_moves(tx, receipt) {
             return InnerMoves::Known(Arc::new(moves));
         }
         let Some(source) = self.native_moves.as_ref() else {
             return InnerMoves::NotAsked;
         };
         let needed = hides_native_moves(tx, receipt, swaps, self.wrapped_native.as_ref())
-            || (!self.only_swap_moves && receipt.succeeded() && !is_plain_token_call(tx, receipt));
+            || (!self.only_swap_moves && !is_plain_token_call(tx, receipt));
         if !needed {
             return InnerMoves::NotAsked;
         }
@@ -121,7 +122,7 @@ impl FulliestEthTxClassificator {
         if !hides_native_moves(tx, receipt, swaps, wrapped) {
             return None;
         }
-        settle(tx, receipt, swaps, wrapped, Some(moves))
+        settle(tx, receipt, swaps, wrapped, Some(&moves.moves))
     }
 
     async fn swaps_of(&self, receipt: &EthReceipt) -> Vec<Swap> {
@@ -184,11 +185,14 @@ fn is_plain_token_call(tx: &EthTx, receipt: &EthReceipt) -> bool {
         })
 }
 
-fn inner_transfers(moves: &[NativeMove]) -> impl Iterator<Item = NativeTransfer> + '_ {
-    moves
+fn inner_transfers(found: &SourcedMoves) -> impl Iterator<Item = NativeTransfer> + '_ {
+    found
+        .moves
         .iter()
         .filter(|step| !step.amount.is_zero())
-        .map(|step| NativeTransfer::inner(step.from, step.to, step.amount))
+        .map(|step| {
+            NativeTransfer::inner(step.from, step.to, step.amount).told_by(found.source.clone())
+        })
 }
 
 struct Approval {
@@ -279,15 +283,15 @@ impl EthTxClassificator for FulliestEthTxClassificator {
 
         if tx.data().is_empty() {
             let forwarded = if receipt.succeeded() {
-                logs::inner_moves(&tx, &receipt).unwrap_or_default()
+                logs::sourced_moves(&tx, &receipt)
             } else {
-                Vec::new()
+                None
             };
             let transfer =
                 NativeTransfer::try_from(tx).map_err(|_| ClassificateError::InvariantNarushen)?;
 
             return Ok(std::iter::once(transfer)
-                .chain(inner_transfers(&forwarded))
+                .chain(forwarded.iter().flat_map(inner_transfers))
                 .map(|transfer| {
                     Interaction::new(receipt.clone(), InteractionKind::NativeTransfer(transfer))
                 })
@@ -376,7 +380,9 @@ impl EthTxClassificator for FulliestEthTxClassificator {
 #[cfg(test)]
 mod tests {
     use alloy_primitives::{B256, Bytes, TxHash};
-    use domain::eth::IssuedAsset;
+    use domain::eth::{IssuedAsset, SourceKind, TagSource};
+
+    use crate::eth::ports::{FoundMoves, NativeMoveSource};
 
     use super::*;
 
@@ -808,5 +814,56 @@ mod tests {
                 if native.amount() == U256::from(500) && !native.is_inner()
         ));
         assert_eq!(sent(false).await.len(), 1);
+    }
+
+    #[derive(Default)]
+    struct Counting(std::sync::atomic::AtomicUsize);
+
+    #[async_trait::async_trait]
+    impl NativeMoveSource for Counting {
+        fn source(&self) -> TagSource {
+            TagSource::new(SourceKind::Provider, "counting", 1)
+        }
+
+        async fn moves(
+            &self,
+            tx: &TxHash,
+            _block: u64,
+        ) -> Result<Option<Vec<FoundMoves>>, io::Error> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let moves = vec![domain::eth::NativeMove {
+                from: address(9),
+                to: address(1),
+                amount: U256::from(5),
+            }];
+            Ok(Some(vec![FoundMoves {
+                tx: *tx,
+                moves,
+                exact: true,
+            }]))
+        }
+    }
+
+    #[tokio::test]
+    async fn inner_transfers_name_their_source_and_a_failed_call_is_not_asked_about() {
+        let source = Arc::new(Counting::default());
+        let classificator = FulliestEthTxClassificator::new()
+            .with_native_moves(NativeMoves::of_sources(vec![source.clone()], None));
+        let run = |ok: bool| {
+            classificator.classificate(MinedTx::new(
+                call(9, 0, &[1, 2, 3, 4]),
+                EthReceipt::new(ok, None, Vec::new()),
+            ))
+        };
+
+        assert_eq!(run(false).await.unwrap().len(), 1);
+        assert_eq!(source.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        let found = run(true).await.unwrap();
+        assert!(matches!(
+            found[1].kind(),
+            InteractionKind::NativeTransfer(moved)
+                if moved.is_inner() && moved.source().is_some_and(|source| source.name() == "counting")
+        ));
     }
 }

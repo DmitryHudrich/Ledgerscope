@@ -1,6 +1,8 @@
 use alloy_primitives::{B256, U256, address, b256};
 
-use domain::eth::{EthAddress, EthLog, EthReceipt, EthTx, NativeMove};
+use domain::eth::{EthAddress, EthLog, EthReceipt, EthTx, NativeMove, SourceKind, TagSource};
+
+use crate::eth::ports::SourcedMoves;
 
 pub const TRANSFER_TOPIC: B256 =
     b256!("0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef");
@@ -12,6 +14,7 @@ pub const WITHDRAWAL_TOPIC: B256 =
     b256!("0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65");
 
 const WORD: usize = 32;
+const LOGGED_MOVES: &str = "event_log.eip7708";
 
 fn protocol() -> EthAddress {
     EthAddress::from(address!("0xfffffffffffffffffffffffffffffffffffffffe"))
@@ -53,6 +56,13 @@ pub fn wrapping_of(log: &EthLog, topic: B256) -> Option<(EthAddress, U256)> {
 
 pub fn is_native(log: &EthLog) -> bool {
     *log.address() == protocol() && log.topics().first() == Some(&TRANSFER_TOPIC)
+}
+
+pub fn sourced_moves(tx: &EthTx, receipt: &EthReceipt) -> Option<SourcedMoves> {
+    Some(SourcedMoves {
+        moves: inner_moves(tx, receipt)?,
+        source: TagSource::new(SourceKind::Provider, LOGGED_MOVES, 1),
+    })
 }
 
 pub fn inner_moves(tx: &EthTx, receipt: &EthReceipt) -> Option<Vec<NativeMove>> {

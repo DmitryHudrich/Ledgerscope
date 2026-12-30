@@ -8,11 +8,12 @@ use std::{collections::HashMap, io};
 
 use alloy_primitives::TxHash;
 use application::eth::ports::{
-    ActorRepository, EthTxIndex, EthTxRepository, NativeMoveRepository, PoolRepository,
+    ActorRepository, BlockMoves, EthTxIndex, EthTxRepository, NativeMoveRepository, PoolRepository,
+    SourcedMoves,
 };
 use domain::eth::{
     Actor, BlockBucket, BlockRange, BlockSource, EthAddress, IndexCoverage, MinedTx, NativeMove,
-    PoolInfo, PoolKey,
+    PoolInfo, PoolKey, SourceKind, TagSource,
 };
 use reqwest::{Client, Url, header::CONTENT_LENGTH};
 use serde::{Deserialize, Serialize};
@@ -95,8 +96,11 @@ const NATIVE_MOVES_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS native_moves (
     tx_hash String,
     froms Array(String),
     tos Array(String),
-    amounts Array(String)
+    amounts Array(String),
+    source LowCardinality(String) DEFAULT 'node'
 ) ENGINE = ReplacingMergeTree ORDER BY (chain_id, tx_hash)";
+
+const MOVES_SOURCE_COLUMN: &str = "source LowCardinality(String) DEFAULT 'node'";
 
 const POOLS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS pools (
     chain_id UInt64,
@@ -207,6 +211,13 @@ impl ClickhouseTxRepository {
         .await?;
         self.execute(POOLS_SCHEMA, String::new()).await?;
         self.execute(NATIVE_MOVES_SCHEMA, String::new()).await?;
+        self.execute(
+            &format!(
+                "ALTER TABLE {NATIVE_MOVES_TABLE} ADD COLUMN IF NOT EXISTS {MOVES_SOURCE_COLUMN}"
+            ),
+            String::new(),
+        )
+        .await?;
         for schema in quotes::QUOTE_SCHEMAS {
             self.execute(schema, String::new()).await?;
         }
@@ -639,17 +650,19 @@ struct NativeMovesRow {
     froms: Vec<String>,
     tos: Vec<String>,
     amounts: Vec<String>,
+    source: String,
 }
 
 impl NativeMovesRow {
-    fn into_moves(self) -> Result<Vec<NativeMove>, io::Error> {
+    fn into_moves(self) -> Result<SourcedMoves, io::Error> {
         if self.froms.len() != self.tos.len() || self.froms.len() != self.amounts.len() {
             return Err(io::Error::other(format!(
                 "the inner moves of {} are stored unevenly",
                 self.tx_hash
             )));
         }
-        self.froms
+        let moves = self
+            .froms
             .iter()
             .zip(&self.tos)
             .zip(&self.amounts)
@@ -660,35 +673,21 @@ impl NativeMovesRow {
                     amount: amount.parse().map_err(io::Error::other)?,
                 })
             })
-            .collect()
-    }
-}
-
-impl ClickhouseTxRepository {
-    pub async fn save_native_moves(
-        &self,
-        found: &[(TxHash, Vec<NativeMove>)],
-    ) -> Result<(), io::Error> {
-        let rows: Vec<NativeMovesRow> = found
-            .iter()
-            .map(|(tx, moves)| NativeMovesRow {
-                tx_hash: tx.to_string(),
-                froms: moves.iter().map(|step| step.from.to_string()).collect(),
-                tos: moves.iter().map(|step| step.to.to_string()).collect(),
-                amounts: moves.iter().map(|step| step.amount.to_string()).collect(),
-            })
-            .collect();
-        self.insert_chain_rows(NATIVE_MOVES_TABLE, &rows).await
+            .collect::<Result<_, io::Error>>()?;
+        Ok(SourcedMoves {
+            moves,
+            source: TagSource::new(SourceKind::Provider, self.source, 1),
+        })
     }
 }
 
 #[async_trait::async_trait]
 impl NativeMoveRepository for ClickhouseTxRepository {
-    async fn native_moves(&self, tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error> {
+    async fn native_moves(&self, tx: &TxHash) -> Result<Option<SourcedMoves>, io::Error> {
         let chain = self.chain_id;
         let rows: Vec<NativeMovesRow> = self
             .rows(&format!(
-                "SELECT tx_hash, froms, tos, amounts FROM {NATIVE_MOVES_TABLE} FINAL \
+                "SELECT tx_hash, froms, tos, amounts, source FROM {NATIVE_MOVES_TABLE} FINAL \
                  WHERE chain_id = {chain} AND tx_hash = '{tx}'"
             ))
             .await?;
@@ -700,17 +699,20 @@ impl NativeMoveRepository for ClickhouseTxRepository {
 
     async fn remember_native_moves(
         &self,
-        tx: &TxHash,
-        moves: &[NativeMove],
+        found: &[BlockMoves],
+        source: &TagSource,
     ) -> Result<(), io::Error> {
-        self.save_native_moves(&[(*tx, moves.to_vec())]).await
-    }
-
-    async fn remember_block_moves(
-        &self,
-        found: &[(TxHash, Vec<NativeMove>)],
-    ) -> Result<(), io::Error> {
-        self.save_native_moves(found).await
+        let rows: Vec<NativeMovesRow> = found
+            .iter()
+            .map(|(tx, moves)| NativeMovesRow {
+                tx_hash: tx.to_string(),
+                froms: moves.iter().map(|step| step.from.to_string()).collect(),
+                tos: moves.iter().map(|step| step.to.to_string()).collect(),
+                amounts: moves.iter().map(|step| step.amount.to_string()).collect(),
+                source: source.name().to_owned(),
+            })
+            .collect();
+        self.insert_chain_rows(NATIVE_MOVES_TABLE, &rows).await
     }
 }
 

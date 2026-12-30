@@ -687,6 +687,7 @@ pub enum InteractionResponse {
         to: String,
         amount: String,
         inner: bool,
+        source: Option<TagSourceResponse>,
     },
     AssetTransfer {
         asset_id: String,
@@ -777,6 +778,7 @@ impl InteractionResponse {
                 to: transfer.to().to_string(),
                 amount: transfer.amount().to_string(),
                 inner: transfer.is_inner(),
+                source: transfer.source().map(TagSourceResponse::from),
             },
             InteractionKind::AssetTransfer(transfer) => Self::AssetTransfer {
                 asset_id: transfer.asset().id().to_owned(),
@@ -989,7 +991,8 @@ mod tests {
                     "from": "0x1111111111111111111111111111111111111111",
                     "to": "0x2222222222222222222222222222222222222222",
                     "amount": "1500000000000000000",
-                    "inner": false
+                    "inner": false,
+                    "source": null
                 }),
                 json!({
                     "tx_hash": "0xabababababababababababababababababababababababababababababababab",

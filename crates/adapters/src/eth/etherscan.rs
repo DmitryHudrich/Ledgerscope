@@ -1,16 +1,22 @@
-use std::time::Duration;
+use std::{io, sync::Arc, time::Duration};
 
 use alloy_primitives::{TxHash, U256};
-use application::eth::ports::{AddressScreener, ScreenedActivity, ScreenerError};
-use domain::eth::{ActivityEvent, ActivityToken, EthAddress, NativeMove};
+use application::eth::ports::{
+    AddressScreener, FoundMoves, NativeMoveSource, ScreenedActivity, ScreenerError,
+};
+use domain::eth::{ActivityEvent, ActivityToken, EthAddress, NativeMove, SourceKind, TagSource};
 use reqwest::Url;
 use serde_json::Value;
 
-use crate::eth::screening::{
-    Attempt, Listing, covered, refused, sides, token_amount, tx_hash, unreachable, with_retries,
+use crate::eth::{
+    rate_limiter::RateLimiter,
+    screening::{
+        Attempt, Listing, covered, refused, sides, token_amount, tx_hash, unreachable, with_retries,
+    },
 };
 
 const NAME: &str = "Etherscan";
+const INNER_SOURCE: &str = "etherscan.txlistinternal";
 const API: &str = "https://api.etherscan.io/v2/api";
 const PAGE_SIZE: usize = 1_000;
 const WINDOW_LIMIT: usize = 10_000;
@@ -54,19 +60,34 @@ pub fn serves(chain_id: u64) -> bool {
     CHAINS.iter().any(|(served, _)| *served == chain_id)
 }
 
+#[derive(Clone)]
+pub struct EtherscanKey {
+    secret: String,
+    limiter: Arc<RateLimiter>,
+}
+
+impl EtherscanKey {
+    pub fn new(secret: &str, rps: u32) -> Option<Self> {
+        let secret = secret.trim();
+        (!secret.is_empty()).then(|| Self {
+            secret: secret.to_owned(),
+            limiter: Arc::new(RateLimiter::new(rps)),
+        })
+    }
+}
+
 pub struct EtherscanScreener {
     client: reqwest::Client,
     chain_id: u64,
-    api_key: String,
+    key: EtherscanKey,
 }
 
 impl EtherscanScreener {
-    pub fn new(client: reqwest::Client, chain_id: u64, api_key: String) -> Option<Self> {
-        let api_key = api_key.trim().to_owned();
-        (serves(chain_id) && !api_key.is_empty()).then_some(Self {
+    pub fn new(client: reqwest::Client, chain_id: u64, key: EtherscanKey) -> Option<Self> {
+        serves(chain_id).then_some(Self {
             client,
             chain_id,
-            api_key,
+            key,
         })
     }
 
@@ -82,13 +103,14 @@ impl EtherscanScreener {
     }
 
     async fn fetch(&self, params: &[(&str, String)]) -> Result<Value, ScreenerError> {
+        let _turn = self.key.limiter.acquire(1).await;
         let url = Url::parse(API).map_err(|error| ScreenerError::Upstream(error.to_string()))?;
         let response = self
             .client
             .get(url)
             .query(&[("chainid", self.chain_id.to_string())])
             .query(params)
-            .query(&[("apikey", self.api_key.as_str())])
+            .query(&[("apikey", self.key.secret.as_str())])
             .timeout(REQUEST_TIMEOUT)
             .send()
             .await
@@ -161,7 +183,7 @@ impl EtherscanScreener {
             .ok_or_else(|| ScreenerError::Upstream("no block for that time".to_owned()))
     }
 
-    pub async fn inner_moves(&self, tx_hash: &TxHash) -> Result<Vec<NativeMove>, ScreenerError> {
+    async fn inner_moves(&self, tx_hash: &TxHash) -> Result<Vec<NativeMove>, ScreenerError> {
         let body = self
             .call(&[
                 ("module", "account".to_owned()),
@@ -170,6 +192,22 @@ impl EtherscanScreener {
             ])
             .await?;
         moves(&body)
+    }
+}
+
+#[async_trait::async_trait]
+impl NativeMoveSource for EtherscanScreener {
+    fn source(&self) -> TagSource {
+        TagSource::new(SourceKind::Provider, INNER_SOURCE, 1)
+    }
+
+    async fn moves(&self, tx: &TxHash, _block: u64) -> io::Result<Option<Vec<FoundMoves>>> {
+        let moves = self.inner_moves(tx).await.map_err(io::Error::other)?;
+        Ok(Some(vec![FoundMoves {
+            tx: *tx,
+            moves,
+            exact: true,
+        }]))
     }
 }
 

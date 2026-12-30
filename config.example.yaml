@@ -67,6 +67,7 @@ screener:
   trongrid_api_key: ${TRONGRID_API_KEY:-}
   trongrid_rpc_api_key: ${TRONGRID_RPC_API_KEY:-}
   etherscan_api_key: ${ETHERSCAN_API_KEY:-}
+  etherscan_rps: ${ETHERSCAN_RPS:-3}
   max_events: ${SCREENER_MAX_EVENTS:-2000}
 
 prices:

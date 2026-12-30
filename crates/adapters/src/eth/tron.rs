@@ -10,11 +10,16 @@ use application::{
     BoxStream,
     eth::{
         methods::{is_token_method, selector_of},
-        ports::{EthRpcSource, EthTxSource, FoundLog, LogQuery, Reverted},
+        ports::{
+            EthRpcSource, EthTxSource, FoundLog, LogQuery, NativeMoveRepository, Reverted,
+        },
     },
 };
 use domain::{
-    eth::{BlockRef, EthAddress, EthLog, EthReceipt, EthTx, IssuedAsset, MinedTx, NativeMove},
+    eth::{
+        BlockRef, EthAddress, EthLog, EthReceipt, EthTx, IssuedAsset, MinedTx, NativeMove,
+        SourceKind, TagSource,
+    },
     native::NativeTransaction,
 };
 use futures::{StreamExt, TryStreamExt};
@@ -34,6 +39,7 @@ pub const TRON_TESTNETS: [u64; 2] = [TRON_NILE, TRON_SHASTA];
 
 const BLOCKS_IN_FLIGHT: usize = 4;
 const BLOCK_WITH_INNER_CALLS: u64 = 87_792_269;
+const INNER_SOURCE: &str = "tron_node.internal_transactions";
 const INNER_CALLS: &str = "internal_transactions";
 const SUCCESS: &str = "SUCCESS";
 const REVERT_PREFIX: &str = "REVERT";
@@ -420,6 +426,10 @@ fn receipt(info: Option<&Value>, succeeded: bool, deployed: bool) -> io::Result<
     ))
 }
 
+pub fn inner_source() -> TagSource {
+    TagSource::new(SourceKind::Provider, INNER_SOURCE, 1)
+}
+
 type InnerMoves = (TxHash, Vec<NativeMove>);
 
 fn moves_of_block(infos: &Value) -> Vec<InnerMoves> {
@@ -738,7 +748,7 @@ impl EthTxSource for TronTxSource {
                     let (mined, inner): (Vec<_>, Vec<_>) = blocks.into_iter().unzip();
                     if let Some(repository) = &self.archive {
                         let inner: Vec<InnerMoves> = inner.into_iter().flatten().collect();
-                        if let Err(error) = repository.save_native_moves(&inner).await {
+                        if let Err(error) = repository.remember_native_moves(&inner, &inner_source()).await {
                             tracing::warn!("inner transfers of blocks {lower_block}..{highest_block} were not stored: {error}");
                         }
                     }

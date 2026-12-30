@@ -6,6 +6,7 @@ use futures::stream::BoxStream;
 use domain::eth::{
     Actor, ActorHint, AddressLabel, BlockBucket, BlockRange, BlockRef, BlockSource, EthAddress,
     EthLog, EthReceipt, IndexCoverage, MinedTx, NativeMove, PoolCandidate, PoolInfo, PoolKey,
+    TagSource,
 };
 
 #[async_trait::async_trait]
@@ -279,22 +280,39 @@ pub trait EthRpcSource: Send + Sync {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SourcedMoves {
+    pub moves: Vec<NativeMove>,
+    pub source: TagSource,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FoundMoves {
+    pub tx: TxHash,
+    pub moves: Vec<NativeMove>,
+    pub exact: bool,
+}
+
+#[async_trait::async_trait]
+pub trait NativeMoveSource: Send + Sync {
+    fn source(&self) -> TagSource;
+
+    fn by_block(&self) -> bool {
+        false
+    }
+
+    async fn moves(&self, tx: &TxHash, block: u64) -> Result<Option<Vec<FoundMoves>>, io::Error>;
+}
+
 #[async_trait::async_trait]
 pub trait NativeMoveRepository: Send + Sync {
-    async fn native_moves(&self, tx: &TxHash) -> Result<Option<Vec<NativeMove>>, io::Error>;
+    async fn native_moves(&self, tx: &TxHash) -> Result<Option<SourcedMoves>, io::Error>;
 
     async fn remember_native_moves(
         &self,
-        tx: &TxHash,
-        moves: &[NativeMove],
+        found: &[BlockMoves],
+        source: &TagSource,
     ) -> Result<(), io::Error>;
-
-    async fn remember_block_moves(&self, found: &[BlockMoves]) -> Result<(), io::Error> {
-        for (tx, moves) in found {
-            self.remember_native_moves(tx, moves).await?;
-        }
-        Ok(())
-    }
 }
 
 #[async_trait::async_trait]

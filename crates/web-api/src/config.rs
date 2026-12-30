@@ -40,6 +40,7 @@ const DEFAULT_OBSERVER_SKEW_SECS: u64 = 5;
 const DEFAULT_MAX_API_KEYS: usize = 10;
 const DEFAULT_EVM_DEVNET_RPC: &str = "http://127.0.0.1:8545";
 const DEFAULT_TRON_DEVNET_RPC: &str = "http://127.0.0.1:9090";
+const DEFAULT_ETHERSCAN_RPS: u32 = 3;
 const DEFAULT_SCREENER_MAX_EVENTS: usize = 2_000;
 const DEFAULT_MIN_CONFIDENCE_PERCENT: u16 = 80;
 const MAX_SCREENER_EVENTS: usize = 20_000;
@@ -145,6 +146,7 @@ pub struct ScreenerConfig {
     pub trongrid_api_key: String,
     pub trongrid_rpc_api_key: String,
     pub etherscan_api_key: String,
+    pub etherscan_rps: u32,
     pub max_events: usize,
 }
 
@@ -155,6 +157,7 @@ impl Default for ScreenerConfig {
             trongrid_api_key: String::new(),
             trongrid_rpc_api_key: String::new(),
             etherscan_api_key: String::new(),
+            etherscan_rps: DEFAULT_ETHERSCAN_RPS,
             max_events: DEFAULT_SCREENER_MAX_EVENTS,
         }
     }
@@ -170,6 +173,7 @@ impl std::fmt::Debug for ScreenerConfig {
                 &(!self.trongrid_rpc_api_key.is_empty()),
             )
             .field("etherscan_api_key", &(!self.etherscan_api_key.is_empty()))
+            .field("etherscan_rps", &self.etherscan_rps)
             .field("max_events", &self.max_events)
             .finish()
     }
@@ -886,6 +890,9 @@ impl Config {
         if let Some(key) = env_set("ETHERSCAN_API_KEY") {
             self.screener.etherscan_api_key = key;
         }
+        if let Some(rps) = env_set("ETHERSCAN_RPS") {
+            self.screener.etherscan_rps = rps.parse().context("ETHERSCAN_RPS must be a number")?;
+        }
         if let Some(events) = env_set("SCREENER_MAX_EVENTS") {
             self.screener.max_events = events
                 .parse()
@@ -1122,6 +1129,7 @@ chains:
         assert_eq!(
             config.chain_rpc(1),
             ChainRpc {
+                debug_calls: false,
                 rps: 25,
                 chainlist: true,
                 chainlist_max_nodes: DEFAULT_CHAINLIST_MAX_NODES,
